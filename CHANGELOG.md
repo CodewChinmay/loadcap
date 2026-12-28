@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- `loadcap run` reports how long a queued command waited when it starts.
 - `loadcap sizes` and `loadcap run` show durations of at least 24 hours in days and hours.
 
 ### Added

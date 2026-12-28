@@ -406,6 +406,8 @@ def cmd_run(args):
                 print("loadcap run: lease refused: %s" % cur.get("reason", "unknown"), file=sys.stderr)
                 return 1
 
+        if status == "granted":
+            waiting.over()
         if not args.quiet and run_wait.alone(cur):
             print(run_wait.alone(cur), file=sys.stderr, flush=True)
         if workers.line() and not args.quiet:

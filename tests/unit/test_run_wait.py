@@ -42,6 +42,26 @@ def test_a_line_at_once_every_30_s_and_when_the_reason_changes():
     assert lines() == 3
 
 
+def test_start_line_counts_from_the_first_update():
+    t, out = [0.0], io.StringIO()
+    waiting = run_wait.Waiting(out=out, clock=lambda: t[0])
+    waiting.update(LEASE)
+    t[0] = 30.0
+    waiting.update(LEASE)
+    t[0] = 34.0
+    waiting.over()
+    assert out.getvalue().splitlines()[2:] == ["loadcap run: starting now, after 34 s in the queue"]
+
+
+def test_no_start_line_without_a_wait_or_when_quiet():
+    out = io.StringIO()
+    run_wait.Waiting(out=out).over()
+    quiet = run_wait.Waiting(quiet=True, out=out)
+    quiet.update(LEASE)
+    quiet.over()
+    assert out.getvalue() == ""
+
+
 def test_the_line_for_a_job_that_starts_below_the_headroom():
     assert run_wait.alone({"alone": None}) is run_wait.alone({}) is run_wait.alone(None) is None
     assert run_wait.alone({"alone": 0.42}).startswith("loadcap run: runs below the RAM headroom") and "about 0.4 GB" in run_wait.alone({"alone": 0.42})

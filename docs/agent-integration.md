@@ -494,10 +494,12 @@ Left out on purpose:
 ## What agents see while they wait
 
 While the machine is full, `loadcap run` prints one line to stderr at once, about every 30 seconds, and when the
-reason, its place in the queue or the job that holds the machine changes:
+reason, its place in the queue or the job that holds the machine changes.
+If it printed a queue update, it reports the total wait when the command starts:
 
 ```
 loadcap run: queued for 1 min, number 1 in the queue (would leave 3.6 GB free, under the 8 GB headroom); needs 2 cores and 25 GB, free for jobs: 16 cores and 20.6 GB; held by 'next build' (running 3 min)
+loadcap run: starting now, after 1 min in the queue
 ```
 
 "Free for jobs" is what is left after the headroom and after the memory promised to running jobs.
