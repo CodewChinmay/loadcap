@@ -44,6 +44,21 @@ def test_external_cap_reader(tmp_path):
     assert external_cap.read(str(p)) == (1.0, False)
 
 
+def test_the_cpu_use_is_the_same_from_every_thread(monkeypatch):
+    """The fast loop reads it in a pool of threads. psutil.cpu_percent says 0 in a new one."""
+    from concurrent.futures import ThreadPoolExecutor
+    from collections import namedtuple
+    from loadcap import sysmon
+    times, at = namedtuple("times", "user system idle"), {"busy": 0.0, "idle": 0.0}
+    monkeypatch.setattr(sysmon.psutil, "cpu_times", lambda *a, **k: times(at["busy"], 0.0, at["idle"]))
+    monkeypatch.setitem(sysmon._cpu, "times", times(0.0, 0.0, 0.0))
+    for busy in (30, 60, 90):
+        at["busy"], at["idle"] = at["busy"] + busy, at["idle"] + 100 - busy
+        with ThreadPoolExecutor(1) as new_thread:
+            assert new_thread.submit(sysmon.cpu_pct).result() == busy
+    assert sysmon.cpu_pct() == 90           # (no time has passed)
+
+
 def test_sysmon_sample_has_the_fields_the_guard_reads():
     from loadcap import sysmon
     s = sysmon.sample()

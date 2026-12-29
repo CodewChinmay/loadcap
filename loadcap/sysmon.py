@@ -111,7 +111,19 @@ def gpu_pct(max_age=6.0):
     return _gpu_cache["v"]
 
 
-psutil.cpu_percent(None)  # prime
+_cpu = {"times": psutil.cpu_times(), "pct": 0.0}
+
+
+def cpu_pct():
+    """CPU used since the last call, in percent of the machine. (psutil.cpu_percent remembers its last reading for each thread:
+    the fast loop reads in a pool of them, and got 0 from a new one, and an average over minutes from one long idle.)"""
+    old, new = _cpu["times"], psutil.cpu_times()
+    d = {k: max(0.0, getattr(new, k) - getattr(old, k)) for k in new._fields}
+    # (Linux: time for guests is in user and nice already, and waiting for a disk is no use of the CPU)
+    whole = sum(d.values()) - d.get("guest", 0) - d.get("guest_nice", 0)
+    if whole > 0:
+        _cpu.update(times=new, pct=round(100.0 * (whole - d["idle"] - d.get("iowait", 0)) / whole, 1))
+    return _cpu["pct"]
 
 
 class _VMStatistics64(ctypes.Structure):         # <mach/vm_statistics.h>
@@ -166,7 +178,7 @@ def sample():
     except Exception:
         pressure = "normal"
     return {
-        "cpu_pct": round(psutil.cpu_percent(None), 1),
+        "cpu_pct": cpu_pct(),
         "cores": psutil.cpu_count(logical=True),
         **_ram_kinds(),
         "ram_total_gb": round(vm.total / 1073741824.0, 2),
