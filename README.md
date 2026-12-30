@@ -222,7 +222,7 @@ With `--stop`, `--yes` skips the question; `--json` prints the list for scripts.
   and allows for 15% RAM headroom by default (between 1.5 and 8 GB). A job that needs that headroom can start
   alone after 30 seconds if no other loadcap job is running. `--priority 1` goes before 3.
 - **Memory pressure.** The guard can refuse new jobs and stop a low-priority job. On macOS and Linux
-  it monitors swap growth too. [How the guard works](docs/architecture.md#the-swapram-guard).
+  it monitors swap growth too, which counts only while memory is short. [How the guard works](docs/architecture.md#the-swapram-guard).
 - **Live CPU cap and fan limit.** `loadcap cap 40` keeps loadcap jobs near 40% of the machine. Undo with `loadcap cap off`.
   `loadcap fan quiet` slows jobs and can pause them until the fans quiet down. Undo with `loadcap fan full`.
 - **Sleep and wake.** On macOS, and on Linux with systemd, training jobs can checkpoint before the machine sleeps.

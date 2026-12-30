@@ -256,7 +256,8 @@ allowed. Test scripts refuse to run against port 7777 and do not print token val
 - The relay has no rate limiting; abuse of the public snapshot route costs only the deployer's quota,
   and responses are cached for 60 s.
 - SQLite runs with `synchronous=NORMAL`: an operating system crash can lose the last moments of commits.
-- In growth mode, a 64 MB swap growth threshold can trip on noise on a machine that already uses swap;
-  the RAM headroom and conservative admission are the main protection.
+- In growth mode, 64 MB of swap growth count only while memory is short (raised pressure, or free RAM below the headroom plus
+  a margin). In that state it can still trip on noise. On Linux without PSI, heavy swapping with a high
+  `MemAvailable` goes unnoticed. The RAM headroom and conservative admission are the main protection.
 - Paused Kaggle jobs are never released for keep-warm, because Kaggle resume has not been proven in a
   real run.

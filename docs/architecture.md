@@ -418,15 +418,31 @@ is stopped (Ctrl-Z) or slept through the night has not, and a clock change makes
 
 - available RAM below `ram_headroom_gb` (below half of `alone` while a job [runs alone](#a-job-that-fits-only-without-the-headroom));
 - `guard_mode: growth` (default): swap grew more than `swap_growth_mb` (default 64 MB) above a
-  baseline (the lowest swap use seen; it is kept in the database);
+  baseline, and memory is short: the system reports raised pressure (`warn` or `critical`), or available RAM is below
+  the headroom plus the margin (a quarter of the headroom, at most 1 GB);
 - `guard_mode: strict`: any swap in use;
 - memory pressure `critical`.
 
 On Windows, swap use doesn't trip it (`SWAP_GROWS_WHEN_SHORT` in `windows.py`): Windows always has something in its page
 file, and moves more there with plenty of RAM free. Free RAM and critical pressure decide.
 
-It trips after 2 bad samples in a row. A trip that involved free RAM ends only after 3 samples in a row
-with free RAM at least headroom + 1 GB; a swap or pressure trip ends with its cause.
+**Why growth alone doesn't count.** macOS and Linux move memory that nobody uses into swap with many GB free. Stopping
+a job then helps nobody. When memory really runs out, one of the two signs is there as well:
+
+- *Pressure*, also when "available" looks high: on macOS that number can include memory of running programs, and the
+  compressor may be busy; on Linux it includes file cache that programs may need all the time.
+- *Little RAM*, where nothing reports pressure: Linux without PSI. There, a machine that swaps heavily while `MemAvailable`
+  stays high is not noticed. With `ram_headroom_gb` 0, only pressure makes swap growth count.
+
+**The baseline** is the lowest swap use seen since the coordinator started, and it follows the swap use one to two minutes later while memory
+isn't short. So memory put away hours ago isn't taken for growth when RAM gets little. While memory is short it stays, and slow growth adds up.
+
+It trips after 2 bad samples in a row. Samples in which swap has grown count from the first on, so when RAM runs out or pressure
+rises after that, one more is enough. A trip that involved free RAM ends only after 3 samples in a row with free RAM at least headroom +
+margin; so does one while swap is above the baseline, which then moves up. Any other trip ends with its cause.
+
+The margin was 1 GB for every machine until 0.5.0. One of 8 GB keeps 1.5 GB free, and with a browser open it may never have 2.5 GB free
+again: its queue could stay closed. Now it opens at 1.9 GB, one of 16 GB at 3 GB, and from 27 GB of RAM on nothing has changed.
 
 When free RAM is the only trouble and no job of loadcap's has been there for 60 s, other programs hold the memory and
 there is nothing to stop. The guard then only watches (`watch`) instead of keeping the queue closed for as long as they
@@ -450,9 +466,9 @@ A job the coordinator has no authority to signal is never signalled: its session
 command through the outbox instead (at once if the job has no process on record). If that session has
 gone quiet for 10 minutes, the job is flagged `unconfirmed` and the guard stops waiting for it.
 
-In growth mode, the swap baseline is moved up to the current value only once the job it acted on is
+While memory stays short in growth mode, the swap baseline is moved up to the current value only once the job it acted on is
 really gone, or when there is no Mac job left that could be stopped (otherwise the guard would stay
-tripped until reboot, because swap rarely shrinks).
+tripped, because swap rarely shrinks).
 
 ### Whom the guard asks first
 

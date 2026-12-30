@@ -731,7 +731,8 @@ class Sim(object):
         # the queue: with no local lease granted, no job's process there and room for the first one, it moves
         q = [r for r in c.queue() if r["backend"] == "mac"]
         st = c.settings()
-        room = q and w.available() - q[0]["ram_gb"] >= st["ram_headroom_gb"] + 1.1 and w.pressure != "critical" and \
+        margin = min(1.0, st["ram_headroom_gb"] / 4.0) + 0.1
+        room = q and w.available() - q[0]["ram_gb"] >= st["ram_headroom_gb"] + margin and w.pressure != "critical" and \
             (st["guard_mode"] != "strict" or not w.swap)
         idle = room and not any(p.owner for p in w.procs.values()) and c.mac_awake and c.heat["status"] != "over" and \
             not c.db.one("SELECT 1 AS x FROM leases WHERE status='granted'")

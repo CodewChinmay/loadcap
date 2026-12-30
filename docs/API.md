@@ -332,8 +332,8 @@ Records written by older versions before the visibility boundary are withheld un
 
 ## Guard, signals and relaunch (behaviour clients can rely on)
 
-- The guard trips after 2 consecutive bad samples; a RAM trip normally clears after 3 samples at headroom
-  + 1 GB. [A job admitted below the headroom](architecture.md#a-job-that-fits-only-without-the-headroom)
+- The guard trips after 2 consecutive bad samples (one, if swap had already grown just before); a RAM trip normally clears after 3 samples at headroom
+  + 1 GB, or a quarter more than the headroom if that is less. [A job admitted below the headroom](architecture.md#a-job-that-fits-only-without-the-headroom)
   has lower thresholds. The guard asks one job at a time to save and stop (first
   [one that uses far more memory than it asked for](architecture.md#whom-the-guard-asks-first), then the newest job of the
   lowest-priority session; each job once per trip). After 45 s a job still running is force-stopped only if

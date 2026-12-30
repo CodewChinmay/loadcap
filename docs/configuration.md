@@ -154,8 +154,8 @@ Tier 3, learned sizes and the publish toggle) are logged in private events. Defa
 |---|---|---|---|
 | `backends` | `{"mac": true, "colab": true, "kaggle": true}` | object of booleans (merged) | Which backends accept leases. `mac` means local jobs, also on Linux. |
 | `ram_headroom_gb` | 15 % of the machine's RAM, at least 1.5 and at most 8 (8 GB machine: 1.5, 16 GB: 2.4, 32 GB: 4.8, 64 GB and up: 8) | number >= 0 | Free RAM to keep: a local lease is admitted only if it leaves at least this much free, and the guard trips below it. One exception: a job may use part of it after waiting 30 seconds with no other local job running ([how](architecture.md#a-job-that-fits-only-without-the-headroom)). What you set above the default is always kept. A value you save replaces the scaled default. |
-| `guard_mode` | `"growth"` | `growth`, `strict` | `growth`: the guard trips when swap grows more than `swap_growth_mb` above its baseline. `strict`: any swap in use trips it. On Windows, `strict` is refused and swap growth is ignored: the page file is always in use, so only free RAM and memory pressure count. |
-| `swap_growth_mb` | `64` | number >= 0 | Swap growth that trips the guard in growth mode. |
+| `guard_mode` | `"growth"` | `growth`, `strict` | `growth`: the guard trips when swap grows more than `swap_growth_mb` above its baseline while memory is short. `strict`: any swap in use trips it. On Windows, `strict` is refused and swap growth is ignored: the page file is always in use, so only free RAM and memory pressure count. |
+| `swap_growth_mb` | `64` | number >= 0 | Swap growth that trips the guard in growth mode, while memory is short. |
 | `pause_cloud_on_sleep` | `false` | boolean | Also pause cloud jobs when the machine sleeps. |
 | `keep_warm_minutes` | `20` | number >= 0 | How long a paused Colab job keeps its runtime before it saves and releases it (0 = release at once). Kaggle jobs are never released for keep-warm. |
 | `stall_steps` | `500` | number >= 0 | A metric with no new best for this many steps is flagged as stalled (0 = off). |

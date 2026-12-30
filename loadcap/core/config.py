@@ -155,6 +155,7 @@ GUARD_TERM_GRACE_S = 60              # ...then SIGTERM; this long after it, SIGK
 GUARD_KILL_WAIT_S = 10               # a process still there this long after SIGKILL is given up on
 PID_START_TOLERANCE_S = 0.001        # a pid is the job's process only if its creation time is exactly the stored one
 GUARD_IDLE_S = 60                    # free RAM is short, no job of ours is there: the trip is over after this (guard_tick)
+SWAP_SETTLE_S = 60                   # swap that grew this long ago with memory not short since is no sign of a shortage (guard_tick)
 ALONE_AFTER_S = 30                   # a job that fits, but not next to the headroom, starts alone after this (alone.py)
 ALONE_AFTER_STOP_S = 600             # ...and not before this long after the guard stopped a job
 COOP_ONLY = "its process wasn't started by the coordinator or by client.py"
