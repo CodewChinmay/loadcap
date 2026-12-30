@@ -747,10 +747,10 @@ after 30 seconds. It still needs a small reserve, normal memory pressure and no 
 loadcap run: runs below the RAM headroom, as no other loadcap job is running: as little as 0.4 GB may stay free, and nothing else is started next to it until there is more
 ```
 
-When it does not fit even then, the reason says that waiting is unlikely to help:
+When it does not fit even then, the line says that waiting is unlikely to help, and how much more has to become free:
 
 ```
-loadcap run: queued for 1 min, number 1 in the queue (needs 6.0 GB, and other programs leave 4.1 GB for a job: waiting is unlikely to help, close some of them, ask for less RAM); needs 2 cores and 6 GB, free for jobs: 3 cores and 2.9 GB; no loadcap job is running
+loadcap run: queued for 1 min, number 1 in the queue (needs 6.0 GB, and other programs leave 4.1 GB for a job: waiting is unlikely to help, close some of them, ask for less RAM); it starts by itself once about 1.9 GB more is free. Ctrl-C ends the wait
 ```
 
 A request that can never be granted:

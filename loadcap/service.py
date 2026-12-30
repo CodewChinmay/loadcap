@@ -324,7 +324,7 @@ def _cannot_start():
                 "if it already runs, `loadcap run` and `loadcap status` work in here, and only they: %s" % SANDBOX_DOC)
     if (port() != DEFAULT_PORT and not os.environ.get("LOADCAP_DB") and os.environ.get("LOADCAP_ISOLATED") != "0"
             and os.path.realpath(home()) == os.path.realpath(os.path.expanduser("~/.loadcap"))):
-        return ("LOADCAP_PORT=%d needs its own data folder (~/.loadcap belongs to port %d); set both\n%s"
+        return ("LOADCAP_PORT=%d needs its own data folder (~/.loadcap belongs to port %d); set LOADCAP_HOME too\n%s"
                 % (port(), DEFAULT_PORT, system.set_both_help(port())))
     return None
 

@@ -62,6 +62,16 @@ def test_no_start_line_without_a_wait_or_when_quiet():
     assert out.getvalue() == ""
 
 
+def test_when_other_programs_hold_the_memory_the_line_says_what_ends_the_wait():
+    reason = ("needs 2.0 GB, and other programs leave 0.1 GB for a job: waiting is unlikely to help, close some of them, ask for less RAM")
+    lease = {"reason": reason, "waiting_since": 1000.0, "position": 1, "cpu_cores": 2, "ram_gb": 2.0, "held_by": [],
+             "free": {"cpu_cores": 6, "ram_gb": 0.0}}
+    assert run_wait.describe(lease, 1045.0) == "loadcap run: queued for 45 s, number 1 in the queue (" + reason + "); " \
+        "it starts by itself once about 1.9 GB more is free. Ctrl-C ends the wait"
+    # (rounded in the reason, the two can be equal)
+    assert "about 0.1 GB more" in run_wait.describe(dict(lease, reason=reason.replace("0.1 GB", "2.0 GB")), 1045.0)
+
+
 def test_the_line_for_a_job_that_starts_below_the_headroom():
     assert run_wait.alone({"alone": None}) is run_wait.alone({}) is run_wait.alone(None) is None
     assert run_wait.alone({"alone": 0.42}).startswith("loadcap run: runs below the RAM headroom") and "as little as 0.4 GB" in run_wait.alone({"alone": 0.42})

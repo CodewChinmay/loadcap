@@ -29,6 +29,13 @@ def cores(n):
     return "%g core%s" % (n, "" if n == 1 else "s")
 
 
+def short_of(reason):
+    """What else has to become free, in GB, when only other programs are in the way (core/alone.py), or None. The wait has no
+    end that anybody knows, so the line says what ends it."""
+    m = re.match(r"needs ([\d.]+) GB, and other programs leave ([\d.]+) GB for a job", reason or "")
+    return max(0.1, float(m.group(1)) - float(m.group(2))) if m else None
+
+
 def describe(lease, now):
     """One line about a queued lease as GET /leases shows it. An older coordinator sends fewer fields: they are left out."""
     reason = lease.get("reason") or "machine busy"
@@ -41,6 +48,10 @@ def describe(lease, now):
     if lease.get("position"):
         head += ", number %d in the queue" % lease["position"]
     parts = ["%s (%s)" % (head, plain(reason, 200))]
+    more_gb = short_of(reason)
+    if more_gb is not None:         # (the reason names the sizes)
+        parts.append("it starts by itself once about %.1f GB more is free. Ctrl-C ends the wait" % more_gb)
+        return "loadcap run: %s" % "; ".join(parts)
     if lease.get("cpu_cores") is not None and lease.get("ram_gb") is not None:
         need = "needs %s and %g GB" % (cores(lease["cpu_cores"]), round(lease["ram_gb"], 1))
         free = lease.get("free")
