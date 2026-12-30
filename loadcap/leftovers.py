@@ -44,8 +44,8 @@ class Proc(object):
         self.ps, self.pid = p, p.pid
         self.birth = process_id.birth(p.pid)
         self.ppid, self.name = p.ppid(), p.name()
-        self.argv = _try(p.cmdline, [])
         self.exe = _try(p.exe, "")
+        self.argv = _own_words(_try(p.cmdline, []), self.exe)
         self.started = _try(p.create_time)
         self.env = None                 # (read only for the few processes that need it: read_env)
 
@@ -99,6 +99,13 @@ class Proc(object):
         if MAC:
             return core_procs.proc_footprint(self.pid) or 0
         return _try(lambda: self.ps.memory_full_info().pss) or _try(lambda: self.ps.memory_info().rss, 0)
+
+
+def _own_words(argv, exe):
+    """argv without what is not of it. A program that names itself (Node's process.title) writes over its arguments; when the name fills
+    their place, macOS gives the first variables of its environment in their stead (their names can be npm_config_//host/:x)."""
+    named = argv and os.path.basename(argv[0]) != os.path.basename(exe or "")
+    return argv[:1] if MAC and named and all(re.match(r"[^-=][^=]*=|$", a) for a in argv[1:]) else argv
 
 
 def _unit(text):

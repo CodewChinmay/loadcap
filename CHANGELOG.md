@@ -23,6 +23,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `loadcap agents install` and `uninstall` change only the files they name. With `--cursor`, a `.cursor` folder that is a link to a place outside the project is left as it is, and loadcap says so.
 - The agent hooks for Claude Code and Gemini CLI respect your permission rules that have `loadcap` in them only as the name of a folder or a package, such as `Bash(cd loadcap && cargo build)`. Only rules for `loadcap run` itself are treated differently.
 - A coordinator started by `loadcap start` or `loadcap run`, not at login, no longer takes over folders of the current project, any `.venv`, `venv` or `node_modules`, relative folders and temporary folders from `PATH` and `PYTHONPATH`. It keeps running for all your projects. The commands you queue keep their own `PATH`.
+- On macOS, `loadcap leftovers` shows a program that gave itself a name, as many MCP servers do, by that name alone. Text that isn't part of its command could follow the name.
 
 ## [0.5.0] - 2026-12-30
 
