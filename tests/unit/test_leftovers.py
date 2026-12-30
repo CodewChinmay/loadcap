@@ -251,6 +251,19 @@ def test_kinds(line, kind):
     assert leftover_kinds.kind(line.split()) == kind
 
 
+def test_a_program_that_named_itself_is_shown_by_its_name_alone(monkeypatch):
+    monkeypatch.setattr(leftovers, "MAC", True)
+
+    class Named(object):
+        pid = os.getpid()
+        ppid, name, create_time = (lambda s: 1), (lambda s: "node"), (lambda s: 1.0)
+        exe, cmdline = (lambda s: "/opt/bin/node"), (lambda s: ["mcp-server-we", "", "HOME=/h", "npm_config_//host/:x=1", "A=two\nlines"])
+    assert leftovers.Proc(Named()).argv == ["mcp-server-we"]
+    for argv, exe in ((["make", "CC=clang"], "/usr/bin/make"), (["python3", "a.py", "lr=1"], "/x/Python"),
+                      (["python3", "--port=1"], "/x/Python"), ([], "")):
+        assert leftovers._own_words(argv, exe) == argv
+
+
 def test_the_systemd_unit_of_a_process():
     assert leftovers._unit("0::/user.slice/user-1000.slice/user@1000.service/app.slice/web.service\n") == "web.service"
     assert leftovers._unit("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-term-7.scope\n") == ""
