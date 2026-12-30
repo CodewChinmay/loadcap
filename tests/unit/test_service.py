@@ -182,3 +182,50 @@ def test_unloading_waits_until_the_old_coordinator_is_gone(monkeypatch):
     monkeypatch.setattr(service.time, "sleep", lambda s: None)
     service.launchd_unload()
     assert states == []
+
+
+def test_a_coordinator_gets_no_folder_of_the_project_in_its_paths(home, tmp_path, monkeypatch):
+    """`loadcap start` in a terminal with the project's .venv: the coordinator goes on for days, for all projects."""
+    monkeypatch.setattr(service, "TEMPORARY", (), raising=False)           # (this test is in a temporary folder)
+    for k in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.setenv(k, str(tmp_path / "t"))
+    project, conda = home / "w" / "project", str(home / "miniconda3" / "bin")
+    venv = str(project / ".venv" / "bin")
+    system = "/usr/bin" if os.name != "nt" else os.path.join(os.environ["SYSTEMROOT"], "System32")
+    for d in (venv, conda, project / "web", project / ".git", tmp_path / "t" / "bin"):
+        os.makedirs(str(d))
+    others = [venv.upper(), venv.replace("\\", "/"), "\\\\?\\" + venv] if os.name == "nt" else [str(project / "link")]
+    if os.name != "nt":
+        (project / "link").symlink_to(conda)
+        (home / "to-project").symlink_to(project)
+        others.append(str(home / "to-project" / ".venv" / "bin"))
+        if os.path.exists(str(project).upper()):            # (macOS: capitals make no difference)
+            others.append(str(project).upper() + "/.venv/bin")
+    monkeypatch.setenv("PATH", os.pathsep.join([venv, "node_modules/.bin", "", str(tmp_path / "t" / "bin")] + others + [conda, system]))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(project), conda]))
+    for cwd in (project, project / "web"):
+        monkeypatch.chdir(cwd)
+        env = service.server_env()
+        assert env["PATH"].split(os.pathsep) == [conda, system]
+        assert env["PYTHONPATH"].split(os.pathsep) == [service.package_parent(), conda]
+    if os.name != "nt":                     # (git worktree remove, in another terminal)
+        (project / "gone").mkdir()
+        monkeypatch.chdir(project / "gone")
+        monkeypatch.setenv("PWD", str(project / "gone"))
+        (project / "gone").rmdir()
+        assert service.server_env()["PATH"].split(os.pathsep) == [conda, system]
+    else:
+        monkeypatch.chdir(system)
+        assert system in service.server_env()["PATH"].split(os.pathsep)
+    monkeypatch.setenv("PATH", os.pathsep.join([venv, conda, system]))
+    for cwd in (home, os.path.abspath(os.sep)):             # (then pyenv and conda are in "the project")
+        monkeypatch.chdir(cwd)
+        assert service.server_env()["PATH"].split(os.pathsep) == [conda, system]
+    (home / "w" / "other" / "src").mkdir(parents=True)      # (its .venv is still active in another folder, or above this one)
+    os.makedirs(str(home / "w" / "other" / "node_modules" / ".bin"))
+    monkeypatch.setenv("PATH", os.pathsep.join([venv, str(home / "w" / "other" / "node_modules" / ".bin"), conda, system]))
+    monkeypatch.chdir(home / "w" / "other" / "src")
+    assert service.server_env()["PATH"].split(os.pathsep) == [conda, system]
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("PATH", venv)
+    assert service.server_env()["PATH"] == (os.defpath if os.name != "nt" else "")

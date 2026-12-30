@@ -157,8 +157,64 @@ def package_parent():
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+TEMPORARY = ("/tmp", "/var/tmp", "/var/folders", "/dev/shm")
+
+
+def _outside(path):
+    """PATH or PYTHONPATH without the folders where a command in an agent's sandbox may be able to write: relative ones, those of
+    the project (the current folder, or the Git repository around it), temporary ones, and every .venv, venv and node_modules:
+    they may belong to another project, or lie above the current folder. When the project is the home folder itself, its other
+    folders stay, since pyenv and conda are there. (Nearly as in agents/hooks/run.sh.)"""
+    def real(p):
+        return os.path.normcase(os.path.realpath(p))
+
+    def up(p):
+        """p and the folders around it"""
+        while p:
+            yield p
+            p = os.path.dirname(p) if os.path.dirname(p) != p else ""
+
+    def same(p):
+        """What two names of one folder have in common, also with a link or other capitals in one of them"""
+        try:
+            st = os.stat(p)
+            return st.st_dev, st.st_ino
+        except (OSError, ValueError):
+            return None
+
+    try:
+        here = os.getcwd()
+    except OSError:                         # (deleted: git worktree remove in another terminal)
+        here = os.environ.get("PWD") or os.path.expanduser("~")
+    home_dir = real(os.path.expanduser("~"))
+    top = here = real(here)
+    for d in up(here):
+        if d == home_dir:
+            break
+        top = d if os.path.exists(os.path.join(d, ".git")) else top
+    in_home = top in up(home_dir)
+    never = TEMPORARY + tuple(os.environ[k] for k in ("TMPDIR", "TEMP", "TMP") if os.environ.get(k))
+    # (an administrator's shell on Windows opens in System32, which is no project)
+    if not in_home and not (os.name == "nt" and real(os.environ.get("SYSTEMROOT") or "C:\\Windows") in up(top)):
+        never += (top,)
+    never = {same(p) for p in never} - {None}
+
+    def stays(p):
+        if not os.path.isabs(p):
+            return False
+        names = (os.path.normcase(p), real(p))      # (a link in the project that leads out of it can be changed too)
+        if any({".venv", "venv", "node_modules"} & set(n.split(os.sep)) for n in names):
+            return False
+        return not any(same(d) in never for n in names for d in up(n))
+    return os.pathsep.join(p for p in path.split(os.pathsep) if stays(p))
+
+
 def server_env():
+    """For a coordinator that is started without a service. It goes on for days, outside of any sandbox, and starts programs by name."""
     env = dict(os.environ)
+    env.update({k: _outside(env[k]) for k in ("PATH", "PYTHONPATH") if env.get(k)})
+    if os.name != "nt":                     # (Windows' own default begins with the current folder)
+        env["PATH"] = env.get("PATH") or os.defpath
     pp = env.get("PYTHONPATH", "")
     if package_parent() not in pp.split(os.pathsep):
         env["PYTHONPATH"] = package_parent() + (os.pathsep + pp if pp else "")
