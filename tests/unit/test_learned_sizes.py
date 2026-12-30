@@ -298,6 +298,18 @@ def test_a_guess_starts_on_a_small_machine_where_other_programs_hold_the_memory(
     assert second["status"] == "queued"
 
 
+def test_a_guess_is_not_cut_to_memory_that_a_job_held_which_has_just_ended(core):
+    """The build got 1.4 of 6 GB, a test run started next to it, and then the guard had to stop the build."""
+    core.mac.update(cores=8, ram_total_gb=16.0, ram_available_gb=6.0)
+    first, build, tests = [ask(core, **dict(GUESS, cpu_cores=2, ram_gb=gb)) for gb in (4, 4, 2)]
+    assert [r["status"] for r in (first, build, tests)] == ["granted", "queued", "queued"]
+    core.mac["ram_available_gb"] = 3.8                  # the last sample; the memory is free again when the job has ended
+    core.ram_now = lambda: {"ram_available_gb": 6.0}
+    core.release_lease(first["lease_id"])
+    rows = {l["id"]: (l["status"], l["ram_gb"]) for l in core.db.q("SELECT * FROM leases")}
+    assert (rows[build["lease_id"]], rows[tests["lease_id"]]) == (("granted", 3.6), ("queued", 2.0))
+
+
 def test_the_first_run_of_an_unknown_command_starts_on_a_small_machine_too(core):
     core.mac.update(cores=2, ram_total_gb=3.8, ram_available_gb=3.4)        # (an idle computer with 4 GB)
     first = run_sizes.choose(None, None, None)

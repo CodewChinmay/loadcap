@@ -328,6 +328,12 @@ class SchedulerMixin(object):
                            private=local or bool(l.get("private")), job_id=l["job_id"])
                 continue
             ok, why, local = self._admit(l, granted)
+            if ok and (l["ram_gb"] or 0) < (asked or 0) and self.ram_now is not None:
+                # A guess cut to a sample up to 2 s old, in which a job that has just ended still held its memory: it would get
+                # far less than there is, and the next one would start in the rest. _admit has read the memory of this moment.
+                l["ram_gb"] = asked
+                self.fit_guess(l, granted)
+                ok, why, local = self._admit(l, granted)
             if l["backend"] == "mac":
                 ok, why = self._alone(l, granted, ok, why, asked or 0)
             if ok:
