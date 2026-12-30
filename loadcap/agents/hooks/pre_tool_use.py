@@ -628,8 +628,9 @@ MANAGED = ["/etc/claude-code", "/Library/Application Support/ClaudeCode", "/etc/
 
 def for_loadcap(text):
     """Is this rule for the command `loadcap run` itself? `*loadcap run * -- cargo *` is. `cd loadcap && cargo build`,
-    `./loadcap*/gradlew` and `pnpm --filter loadcap run build` only have a folder or a package with that name."""
-    return re.search(r"(?:^|[;&|])\s*(?:(?:\*|\S*/)?loadcap\s+(?:run(?![\w-])|\*)|\*?loadcap\*(?!\S*/))", text) is not None
+    `*loadcap* && cargo build`, `./loadcap*/gradlew` and `pnpm --filter loadcap run build` only have a folder or a package
+    with that name."""
+    return re.search(r"(?:^|[;&|])\s*(?:(?:\*|\S*/)?loadcap\s+(?:run(?![\w-])|\*)|\*?loadcap\*(?!\S*/|.*(?:;|&&|\|\|)))", text) is not None
 
 
 def _claude_rules(cwd):

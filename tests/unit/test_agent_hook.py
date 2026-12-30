@@ -304,6 +304,7 @@ def test_a_rule_cut_from_the_text_of_a_command_keeps_it_out(env, home, command):
     ("cargo build -p loadcap", "cargo build -p loadcap"), ("cargo build -p loadcap *", "cargo build -p loadcap --release"),
     ("cargo test --manifest-path loadcap/Cargo.toml:*", "cargo test --manifest-path loadcap/Cargo.toml --lib"),
     ("./loadcap/gradlew:*", "./loadcap/gradlew build"),
+    ("*loadcap* && cargo build", "cd loadcap && cargo build"), ("*loadcap*; cargo *", "cd loadcap-web; cargo build"),
     ("./loadcap*/gradlew build", "./loadcap-web/gradlew build")])
 @pytest.mark.parametrize("kind", ["deny", "ask"])
 def test_a_rule_with_a_folder_or_package_named_loadcap_counts(env, home, kind, rule, command):
