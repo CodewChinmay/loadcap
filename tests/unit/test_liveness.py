@@ -1,6 +1,7 @@
 """Bugs found by the simulation in liveness_sim.py (and by reading beside it), each as the smallest case that
 shows it: a queue that stands still, a job left frozen, too much running at once, a stop nobody follows up."""
 import json
+import re
 import time
 
 import pytest
@@ -399,8 +400,26 @@ def test_a_job_that_runs_alone_is_still_stopped_when_memory_runs_out(sim):
     assert not a.running()
     sim.w.sys_ram = 11.0                                # and the next one is not sent after it at once
     ticks(sim, 60)
-    assert status(sim, b) == "queued" and "10 min after the guard last stopped a job" in _lease(sim, b)["reason"]
+    assert status(sim, b) == "queued" and re.search(r"it starts alone in about \d+ min, as the guard stopped a job lately", _lease(sim, b)["reason"])
     ticks(sim, 300)
+    assert status(sim, b) == "granted"
+
+
+@pytest.mark.parametrize("spared", [True, False])
+def test_a_job_that_the_guard_picked_but_did_not_stop_makes_nobody_wait_ten_minutes(sim, spared):
+    """Memory was short for a few seconds: the job went on, or ended by itself before its SIGTERM."""
+    sim.w.sys_ram = 9.0
+    a = _client(sim, ram=4.0, grow=4, life=20)
+    sim.w.sys_ram = 11.0
+    ticks(sim, 4)
+    assert sim.core.guard["status"] == "tripped" and "asked '%s'" % sim.core.job(a.jid)["label"] in sim.core.guard["last_action"]
+    sim.w.sys_ram = 8.0 if spared else 11.0
+    ticks(sim, 30)
+    assert a.stage == "over" and sim.core.job(a.jid)["end_reason"] == "done"
+    sim.w.sys_ram = 11.5
+    b = _client(sim, ram=4.0)
+    assert "it starts alone if that stays so for 30 s" in _lease(sim, b)["reason"]
+    ticks(sim, ALONE_TICKS + 5)
     assert status(sim, b) == "granted"
 
 

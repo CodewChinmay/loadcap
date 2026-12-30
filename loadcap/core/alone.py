@@ -5,6 +5,7 @@ headroom when that has been so for ALONE_AFTER_S, and it is remembered on the le
 to stay free. Until the headroom is there again nothing else is let in (the ordinary rule sees to that), and the guard
 trips at half of what was expected to stay free (GuardMixin._ram_line) instead of stopping the job for being there.
 """
+import math
 import time
 
 from .config import ALONE_AFTER_S, ALONE_AFTER_STOP_S, default_ram_headroom_gb
@@ -33,7 +34,7 @@ class AloneMixin(object):
 
     def _guard_rested(self):
         """The guard has not had to stop a job lately."""
-        return now() - (self.guard.get("last_action_at") or 0) >= ALONE_AFTER_STOP_S
+        return now() - self._guard_stopped_at >= ALONE_AFTER_STOP_S
 
     def _alone_case(self, l, granted, why):
         """What becomes of a Mac lease that is not granted for the reason `why`. -> (may it start alone, the words)."""
@@ -51,7 +52,8 @@ class AloneMixin(object):
         if self.mac.get("pressure") != "normal":
             return False, "%s; it starts alone once memory pressure is normal" % why
         if not self._guard_rested():
-            return False, "%s; it starts alone %d min after the guard last stopped a job" % (why, ALONE_AFTER_STOP_S / 60)
+            left = self._guard_stopped_at + ALONE_AFTER_STOP_S - now()
+            return False, "%s; it starts alone in about %d min, as the guard stopped a job lately" % (why, math.ceil(left / 60))
         return True, "%s; it starts alone if that stays so for %d s" % (why, ALONE_AFTER_S)
 
     def _alone(self, l, granted, ok, why, asked):

@@ -682,7 +682,7 @@ class Sim(object):
                    not (j["pid"] or self.core._coop_running(j))} | {rows[0]["job_id"]}
         others = [p.owner for p in self.w.procs.values() if p.owner and p.owner not in queued]
         if len(rows) > 1 or others or left < self.reserve(st) - 0.02 or self.w.pressure != "normal" or \
-                self.w.t - (self.core.guard["last_action_at"] or 0) < 600:
+                self.w.t - self.core._guard_stopped_at < 600:
             raise Violation("started alone with %d leases, jobs %s, %.2f GB left, pressure %s, guard %s" % (
                 len(rows), others, left, self.w.pressure, self.core.guard))
 
@@ -747,7 +747,7 @@ class Sim(object):
         alone = q and w.available() - q[0]["ram_gb"] >= self.reserve(st) + 0.05 and w.pressure == "normal" and \
             (st["guard_mode"] != "strict" or not w.swap) and not any(p.owner for p in w.procs.values()) and c.mac_awake and \
             c.heat["status"] != "over" and not c.db.one("SELECT 1 AS x FROM leases WHERE status='granted'") and \
-            w.t - (c.guard["last_action_at"] or 0) > 600 and not told
+            w.t - c._guard_stopped_at > 600 and not told
         self.bad_since("alone", bool(alone), 60, "nothing runs, it fits alone, and %s waits: %s; guard %s" % (
             q and q[0]["id"], q and q[0]["reason"], c.guard))
         # a job that was started below the headroom is not stopped for being there

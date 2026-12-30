@@ -29,6 +29,7 @@ class CoreBase(object):
                       "headroom_gb": default_ram_headroom_gb(self.mac.get("ram_total_gb")), "free_gb": None, "last_action": "", "last_action_at": None}
         self._target = None            # the job the current trip waits for (see _guard_target)
         self._guard_asked = set()      # jobs already asked to stop during the current trip
+        self._guard_stopped_at = 0     # when it last stopped a job (last_action_at: also when it asked one and took that back)
         # The guard's stop requests, one record per job (see _stop_open): job id -> {gen, asked_at,
         # stage: asked|term|kill|coop, at, kind: group|pid|None, pid, started, prev}
         self._stops = {}

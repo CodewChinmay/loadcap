@@ -222,6 +222,8 @@ class GuardMixin(object):
         self._target = t["id"]
         self._guard_asked.add(t["id"])
         tell = r["kind"] is None and self._alive(j) is not True     # nothing to wait for and nothing to signal
+        if not self.plain_run(j):               # (a plain command hears nothing before the SIGTERM: it may well end by itself, or go on)
+            self._guard_stopped_at = now()
         g["last_action"] = "asked '%s' to save and stop to free memory (%s)%s%s" % (
             t["label"], "; ".join(reasons), why and ": " + why, "; it has no process on record, so its session was told to stop it" if tell else "")
         g["last_action_at"] = now()
@@ -375,6 +377,8 @@ class GuardMixin(object):
                 sent, what = self._signal_job(jid, r, signal.SIGTERM)
                 if sent:
                     r.update(stage="term", at=now())
+                    if not r.get("force_now"):
+                        self._guard_stopped_at = now()
                     tgrace = STOP_TERM_GRACE_S if r.get("force_now") else GUARD_TERM_GRACE_S
                     kernel = (" (it had reported exiting, but its process stayed alive, e.g. a notebook kernel: this ends that "
                               "process, the kernel)" if self._lingering(j) else "")
