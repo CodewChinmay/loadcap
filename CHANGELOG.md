@@ -42,6 +42,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `loadcap init --agents` with a name it doesn't know stops before it sets anything up. It installed the service first and complained afterwards. Thanks to @Fzufixer (#139).
 - `loadcap run` asks for a build's cores and memory only for `cmake --build`. Configuring and `cmake --install` get the default for unknown commands, 2 cores and 2 GB. Thanks to @ahmadkhan-csbs (#142).
 - A `LOADCAP_URL` without `http://` in front is said at once. loadcap took it for a coordinator that isn't running, and `loadcap run` ran commands outside the queue. Thanks to @AnkitPandit120 (#146).
+- Dashboard: an error message stays until you close it. It went away after a few seconds, also when it was long. Thanks to @Tushar7777op (#151).
 - Windows: a paused job stands still for as long as it is paused. Windows can start new threads in a program that is paused, and those worked on.
 
 ## [0.5.0] - 2026-12-30

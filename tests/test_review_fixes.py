@@ -158,6 +158,11 @@ def snap_text(core):
     return json.dumps(core.public_snapshot())
 
 
+def has_number(text, number):
+    """Whether `text` has this number, and not only its digits inside another one: 1798616517.25 is a time, not 17.25."""
+    return re.search(r"(?<![\d.])%s(?!\d)" % re.escape(number), text) is not None
+
+
 def raises(status, fn, *a, **kw):
     try:
         fn(*a, **kw)
@@ -300,7 +305,7 @@ def test_1_metric_rows_filtered_before_aggregating():
     c.insert_metric({"session_id": sid, "run": "MIXED", "step": 10, "name": "acc", "value": 4242.0, "private": True})
     m = c.public_snapshot()["metrics"].get("MIXED|acc")
     assert m is not None, "the public part of a mixed series disappeared"
-    assert "4242" not in json.dumps(m), "a private row leaked into the public series: %s" % m
+    assert not has_number(json.dumps(m), "4242"), "a private row leaked into the public series: %s" % m
     assert abs(m["best"] - 0.9) < 1e-9 and abs(m["last"] - 0.9) < 1e-9 and len(m["points"]) == 10, m
     assert c.build_state()["metrics"]["MIXED|acc"]["best"] == 4242.0
 
@@ -346,8 +351,9 @@ def test_1_capacity_panels_baselines_inherit_session_privacy():
     snap = c.public_snapshot()
     s = json.dumps(snap)
     assert snap["cloud"]["kaggle"] is None, "capacity of a private session is published: %s" % snap["cloud"]
-    for bad in ("PRIV-GPU-T4", "17.25", "PRIV-BASELINE", "PRIV-PANEL"):
+    for bad in ("PRIV-GPU-T4", "PRIV-BASELINE", "PRIV-PANEL"):
         assert bad not in s, "LEAK: " + bad
+    assert not has_number(s, "17.25"), "LEAK: the quota of a private session"
     assert "PUB-BASELINE" in s and "PUB-PANEL" in s
     st = c.build_state()
     assert [b for b in st["baselines"] if b.get("title") == "PRIV-BASELINE"][0]["session_id"] == ps
@@ -3028,7 +3034,7 @@ def test_34_anomaly_inputs_use_current_owner_visibility():
     c.insert_metric({"run": "r", "name": "loss", "step": 100, "value": 100.0})        # a public point of the same series
     flags = c.db.q("SELECT * FROM flags")
     assert not [f for f in flags if not f["private"]], "a public flag was computed from owner-private samples: %s" % [f["msg"] for f in flags]
-    assert "7.777" not in snap_text(c)
+    assert not has_number(snap_text(c), "7.777")
     for i in range(12):                                                                 # public samples do raise a public flag
         c.insert_metric({"run": "r", "name": "loss", "step": 200 + i, "value": 2.0})
     c.insert_metric({"run": "r", "name": "loss", "step": 300, "value": 50.0})

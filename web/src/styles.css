@@ -477,6 +477,9 @@ table.compact td, table.compact th { padding: 6px 8px; }
 .toast { background: var(--float); border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 14px; max-width: 520px; font-size: 13px; box-shadow: var(--shadow); overflow-wrap: anywhere; }
 .toast-ok { border-color: var(--ok-line); }
 .toast-bad { border-color: var(--bad-line); color: var(--toast-bad); }
+.toast-close { pointer-events: auto; margin-left: 12px; font: inherit; font-weight: 500; color: inherit; background: transparent; border: 1px solid var(--bad-line); border-radius: 7px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
+.toast-close:hover { border-color: var(--muted); }
+.toast-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* ---------- responsive ---------- */
 @media (max-width: 1080px) {

@@ -43,7 +43,8 @@ export function ControlsRoot({ mock, children }) {
   const toast = useCallback((msg, tone = 'neutral') => {
     const id = Math.random();
     setToasts((t) => [...t.slice(-3), { id, msg, tone }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4500);
+    // Errors stay until closed, so a long message can still be read; the rest go away by themselves.
+    if (tone !== 'bad') setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4500);
   }, []);
 
   // opts.quiet: HTTP statuses returned as { quietStatus } without a toast (e.g. a route an older coordinator lacks)
@@ -78,7 +79,14 @@ export function ControlsRoot({ mock, children }) {
     <ApiCtx.Provider value={{ call, toast, mock }}>
       {children}
       <div className="toasts" role="status" aria-live="polite">
-        {toasts.map((t) => <div key={t.id} className={`toast toast-${t.tone}`}>{t.msg}</div>)}
+        {toasts.map((t) => (
+          <div key={t.id} className={`toast toast-${t.tone}`}>
+            <span>{t.msg}</span>
+            {t.tone === 'bad' && (
+              <button type="button" className="toast-close" onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}>Close</button>
+            )}
+          </div>
+        ))}
       </div>
     </ApiCtx.Provider>
   );
