@@ -36,6 +36,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On an overloaded computer, `loadcap run` waits up to about a minute for a coordinator that is slow to answer or to start. After a few seconds it took its own coordinator for another program and ran every command at once, outside the queue. `loadcap status`, `loadcap doctor` and `loadcap init` no longer call it another program either. Commands that begin at the same moment no longer start two coordinators.
 - `loadcap status` no longer shows "CPU 0.0%" now and then on a busy computer. On macOS and Linux the CPU cap uses the same reading.
 - The agent hook understands a redirection whose file name stands on the next line (`> \`, then the name). It took that name for the command.
+- Windows: a paused job stands still for as long as it is paused. Windows can start new threads in a program that is paused, and those worked on.
 
 ## [0.5.0] - 2026-12-30
 

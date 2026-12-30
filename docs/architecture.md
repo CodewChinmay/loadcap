@@ -680,7 +680,9 @@ from `system.py`; on Windows these have the missing names added.
   it is set to end its processes when it is closed; the coordinator opens it by name for each call.
 - **Stop** is `TerminateJobObject`. There is no first step that asks: `STOPS_AT_ONCE`.
 - **Pause** suspends every process in the job with `NtSuspendProcess`, and looks again until all have come to a halt and no
-  new one has appeared. Windows counts suspensions, so each process is resumed exactly once.
+  new one has appeared. Windows counts suspensions, so each process is resumed exactly once. While a job is paused, a thread of
+  the coordinator keeps looking (`_keep_paused`): Windows adds threads to the thread pool of a suspended process when work
+  waits there, and they would do it.
 - **The CPU cap** uses no slices. Each second `_cap_by_rate` divides what other programs leave of the cap among the jobs, and
   sets it as their hard limit (`JOBOBJECT_CPU_RATE_CONTROL_INFORMATION`).
 - **The watchdog** is a small Python process with the same pipe protocol. When the coordinator is gone it resumes what was

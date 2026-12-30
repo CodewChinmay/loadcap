@@ -1,5 +1,6 @@
 """loadcap on Windows: real commands, real Job Objects, an isolated coordinator. (conftest.py lists which of the other
 tests do not apply to Windows, and why.)"""
+import ctypes
 import json
 import os
 import shutil
@@ -483,12 +484,66 @@ def test_what_starts_processes_all_the_time_is_held_completely(start, tmp_path):
         windows.killpg(p.pid, windows.SIGSTOP)
 
 
+POOL = """if True:
+    import ctypes, sys, time
+    k, ptr = ctypes.WinDLL("kernel32"), ctypes.c_void_p
+    k.CreateEventW.restype, k.CreateEventW.argtypes = ptr, [ptr, ctypes.c_int, ctypes.c_int, ctypes.c_wchar_p]
+    k.QueueUserWorkItem.argtypes = [ptr, ptr, ctypes.c_uint32]
+    for i in range(2000):       # (each only waits 50 ms and sets its event: no Python in it, so nothing holds the others up)
+        event = k.CreateEventW(None, 1, 0, "Local\\\\%s-%d" % (sys.argv[1], i))
+        k.QueueUserWorkItem(ctypes.cast(k.Sleep, ptr), 50, 0)
+        k.QueueUserWorkItem(ctypes.cast(k.SetEvent, ptr), event, 0)
+    time.sleep(120)"""
+
+
+def test_work_in_the_thread_pool_of_windows_stands_still_too():
+    """Windows adds threads to the pool of a suspended process, because its work isn't getting done. They must not do it."""
+    k = ctypes.WinDLL("kernel32")
+    k.OpenEventW.restype, k.OpenEventW.argtypes = ctypes.c_void_p, [ctypes.c_uint32, ctypes.c_int, ctypes.c_wchar_p]
+    k.WaitForSingleObject.argtypes, k.CloseHandle.argtypes = [ctypes.c_void_p, ctypes.c_uint32], [ctypes.c_void_p]
+    name = "loadcap-test-%d" % os.getpid()
+    p = windows.start([getattr(sys, "_base_executable", PY), "-c", POOL, name])
+    events = []
+    try:
+        k.CloseHandle(until(lambda: k.OpenEventW(0x100000, 0, "Local\\%s-1999" % name), "the last of the work to be handed in"))
+        events = [k.OpenEventW(0x100000, 0, "Local\\%s-%d" % (name, i)) for i in range(2000)]      # SYNCHRONIZE
+        assert all(events)
+
+        def done():
+            return sum(k.WaitForSingleObject(e, 0) == 0 for e in events)
+        until(lambda: done() > 20, "the first of the work")
+        windows.killpg(p.pid, windows.SIGSTOP)
+        before = done()
+        time.sleep(4)
+        after = done()
+        until(lambda: windows.group_stopped([p.pid]), "all threads to be suspended")
+        windows.killpg(p.pid, windows.SIGCONT)
+        until(lambda: done() > after + 100, "it to run on")
+        assert after - before < 300, "%d of 2000 were done during the pause" % (after - before)      # (over 750 without the looks)
+        assert not windows._paused and not windows.still_held(p.pid)
+    finally:
+        for e in events:
+            k.CloseHandle(e)
+        windows._paused.discard(p.pid)
+        windows._held.pop(p.pid, None)
+        p.kill()
+        p.wait()
+        windows.ended(p)
+
+
 @pytest.fixture
-def group():
+def no_later_looks(monkeypatch):
+    """For tests that bring about a certain state and look at it: nothing repairs it meanwhile."""
+    monkeypatch.setattr(windows, "_look_again", lambda: None)
+
+
+@pytest.fixture
+def group(no_later_looks):
     """A command in a job, without a coordinator. -> its Popen"""
     p = windows.start([getattr(sys, "_base_executable", PY), "-c", SLEEP])
     until(lambda: psutil.Process(p.pid).num_threads(), "its start")
     yield p
+    windows._paused.discard(p.pid)
     windows._held.pop(p.pid, None)
     windows._owed.pop(p.pid, None)
     p.kill()
@@ -588,7 +643,7 @@ def test_what_a_failed_pause_could_not_resume_is_resumed_by_the_coordinator(grou
         core._watchdog_retire(core._wd)
 
 
-def test_the_watchdog_resumes_also_what_was_only_half_suspended():
+def test_the_watchdog_resumes_also_what_was_only_half_suspended(no_later_looks):
     code = "import threading, time; threading.Thread(target=time.sleep, args=(60,), daemon=True).start(); " \
            "[print(n, flush=True) or time.sleep(0.05) for n in range(2000)]"
     real = getattr(sys, "_base_executable", PY)     # (in a virtual environment PY only starts it, and waits)
@@ -615,6 +670,7 @@ def test_the_watchdog_resumes_also_what_was_only_half_suspended():
         windows._TerminateJob(job, 1)
         windows._CloseHandle(job)
         windows._held.clear()
+        windows._paused.clear()
         p.communicate()
 
 
