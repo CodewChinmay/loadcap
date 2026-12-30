@@ -288,6 +288,24 @@ def test_a_guess_runs_whenever_the_default_would(core, total, free):
     assert r["status"] == "granted" and r["ram_gb"] >= 2, r
 
 
+@pytest.mark.parametrize("total, free, gets", [(8.0, 1.5, 1), (8.0, 2.2, 1), (8.0, 3.0, 1.5), (16.0, 2.4, 1), (16.0, 4.0, 1.6)])
+def test_a_guess_starts_on_a_small_machine_where_other_programs_hold_the_memory(core, monkeypatch, total, free, gets):
+    monkeypatch.setattr(core_pkg.alone, "ALONE_AFTER_S", 0)
+    core.mac.update(cores=8, ram_total_gb=total, ram_available_gb=free)
+    r = ask(core, job_id=start(core)["job_id"], **dict(GUESS, ram_gb=4))
+    assert lease(core, r)[::2] == ("granted", gets)
+    second = ask(core, **dict(GUESS, ram_gb=4))         # (one at a time, as before)
+    assert second["status"] == "queued"
+
+
+def test_a_guess_known_to_need_more_than_there_is_waits_for_it(core, monkeypatch):
+    monkeypatch.setattr(core_pkg.alone, "ALONE_AFTER_S", 0)
+    run(core, 1.9)
+    core.mac.update(cores=8, ram_total_gb=8.0, ram_available_gb=2.0)
+    r = ask(core, job_id=start(core)["job_id"], **dict(GUESS, ram_gb=2.5))
+    assert r["status"] == "queued" and "needs 2.0 GB, and other programs leave 1.7 GB" in r["reason"]
+
+
 def test_a_cap_lowered_while_a_guess_waits_does_not_refuse_it(core):
     first = ask(core, cpu_cores=18)
     r = ask(core, **GUESS)

@@ -207,6 +207,9 @@ class LearnedMixin(object):
                         room = min(room, st["max_ram_gb"] - sum(g["ram_gb"] or 0 for g in mine))
                 else:
                     room += self._held_gb(mine)
-                ram = min(ram, max(PLAIN["ram_gb"], _down(room)))
+                # With nothing of ours running, only other programs are in the way: then less than PLAIN is asked for, or on a
+                # small machine with a browser open nothing would ever start. Not when it is known to need more than there is.
+                alone = not mine and self.used_before(l["job_id"]) + self._alone_reserve() <= self.mac["ram_available_gb"]
+                ram = min(ram, max(1.0 if alone else PLAIN["ram_gb"], _down(room)))
             ram = min(ram, max(0.0, _down(self.mac["ram_total_gb"] - head)))
             l["ram_gb"] = min(ram, st["max_ram_gb"] or ram)
