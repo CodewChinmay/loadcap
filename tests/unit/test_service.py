@@ -1,4 +1,5 @@
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -6,7 +7,7 @@ import time
 
 import pytest
 
-from loadcap import service
+from loadcap import cli, doctor, service
 
 
 def test_url_and_port_come_from_the_environment(monkeypatch):
@@ -126,6 +127,93 @@ def test_a_taken_port_is_named(instance, capsys):
         other.listen(16)
         err = failed_start(capsys)
     assert "port %d is in use" % instance in err and ("setx LOADCAP_PORT " if os.name == "nt" else "export LOADCAP_PORT=") in err
+
+
+@pytest.fixture
+def stopped_one(instance, monkeypatch):
+    """A real coordinator that has its port and gives no answer. -> its pid"""
+    assert service.start(quiet=True, wait=60)
+    with open(service.pid_file()) as f:
+        pid = int(f.read())
+    os.kill(pid, signal.SIGSTOP)
+    with monkeypatch.context() as m:
+        m.setattr(service, "healthy", lambda *a, **k: False)      # (as it would say after its time is up)
+        m.setattr(service, "server_argv", lambda: pytest.fail("a second one was started"))
+        yield pid
+    os.kill(pid, signal.SIGCONT)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="stops a process with SIGSTOP")
+@pytest.mark.parametrize("named", (False, True))
+def test_loadcap_run_waits_for_a_coordinator_that_is_only_slow(stopped_one, instance, monkeypatch, named):
+    """It was taken for some other program, and every command ran outside the queue at once. named: inside a command of `loadcap run`,
+    which sets LOADCAP_URL."""
+    if named:
+        monkeypatch.setenv("LOADCAP_URL", "http://127.0.0.1:%d" % instance)
+    assert cli.ensure_up() is True        # (from here on run_retry.Patient waits)
+    assert service.start(quiet=True, wait=0) is False
+    for words in (service.problem, cli.connection_error_text(ConnectionResetError()), doctor.check_coordinator()[2]):
+        assert "run" in words and "again" in words and "not a loadcap" not in words and "does not look like" not in words, words
+    with open(service.pid_file()) as f:
+        assert int(f.read()) == stopped_one
+    monkeypatch.setenv("LOADCAP_URL", "http://127.0.0.1:1")
+    assert cli.ensure_up() is False       # (another one than ours)
+
+
+def test_a_start_that_took_too_long_is_still_waited_for(monkeypatch):
+    slow = iter((False, True))
+    monkeypatch.setattr(service, "healthy", lambda **k: False)
+    monkeypatch.setattr(service, "start", lambda **k: False)
+    monkeypatch.setattr(service, "only_slow", lambda **k: next(slow))
+    assert cli.ensure_up() is True
+
+
+def test_one_that_is_still_starting_is_waited_for(instance, monkeypatch):
+    """No port yet when the time was up: every command ran at once, and the next one started a second coordinator."""
+    code = "import time; time.sleep(120)"
+    monkeypatch.setattr(service, "server_argv", lambda: [sys.executable, "-c", code, "-m", "loadcap.server"])
+    monkeypatch.setattr(service, "healthy", lambda *a, **k: False)
+    start = service.start
+    monkeypatch.setattr(service, "start", lambda **k: start(quiet=True, wait=0.5))
+    try:
+        assert cli.ensure_up() is True
+        with open(service.pid_file()) as f:
+            pid = int(f.read())
+        assert cli.ensure_up() is True
+        with open(service.pid_file()) as f:
+            assert int(f.read()) == pid
+    finally:
+        service.stop_detached()
+    monkeypatch.setattr(service, "server_argv", lambda: [sys.executable, "-c", "raise SystemExit(1)"])
+    assert cli.ensure_up() is False       # (this one has ended)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows gives a timeout")
+@pytest.mark.parametrize("error", (ConnectionResetError, socket.timeout))
+def test_a_port_where_too_many_wait_is_taken(instance, monkeypatch, error):
+    def full(*a, **k):
+        raise error()
+    monkeypatch.setattr(socket, "create_connection", full)
+    assert service.port_busy() is True
+    monkeypatch.setenv("LOADCAP_URL", "http://192.0.2.1:7777")
+    assert service.port_busy() is False
+
+
+def test_a_lock_that_names_nobody_yet_is_respected(instance, monkeypatch):
+    """Two commands at the same moment each started a coordinator, and the pid file could name the one that ended."""
+    os.makedirs(os.path.join(service.home(), "run", "start.lock"))
+    monkeypatch.setattr(service, "server_argv", lambda: pytest.fail("a second one was started"))
+    assert service.start(quiet=True, wait=0.5) is False
+
+
+def test_none_is_started_when_another_callers_has_just_come_up(instance, monkeypatch):
+    """Its number would have replaced that of the one that runs."""
+    with monkeypatch.context() as m:
+        busy, answers = iter((False, True)), iter((False, True))
+        m.setattr(service, "port_busy", lambda: next(busy))
+        m.setattr(service, "healthy", lambda *a, **k: next(answers))
+        m.setattr(service, "server_argv", lambda: pytest.fail("a second one was started"))
+        assert service.start(quiet=True) is True and not os.path.exists(service.pid_file())
 
 
 def test_an_unusable_data_folder_is_named(instance, tmp_path, monkeypatch, capsys):

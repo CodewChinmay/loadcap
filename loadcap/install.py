@@ -179,7 +179,7 @@ def install_service(say=print, load=True):
     if not service.is_default():
         return ("skipped: only the default port (7777) and data folder (~/.loadcap) get one; "
                 "`loadcap run` starts the coordinator when it is needed")
-    if load and not service.healthy() and service.port_busy():
+    if load and not service.healthy() and service.port_busy() and not service.only_slow():
         return "skipped: port %d is already used by another program" % service.port()
     if system.login_start is not None:
         return system.login_start(service.home(), service.package_parent())

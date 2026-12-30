@@ -96,6 +96,8 @@ def check_coordinator():
             return TODO, name, "loadcap %s is still running, and %s is installed: %s" % (version, __version__, service.how_to_restart())
     elif service.sandboxed():
         return TODO, name, "can't be reached from inside this agent's sandbox: run `loadcap doctor` in a terminal"
+    elif service.only_slow():
+        return TODO, name, "loadcap runs, but does not answer at the moment. Try again in a few seconds"
     elif os.environ.get("LOADCAP_URL"):
         return TODO, name, "nothing answers at LOADCAP_URL=%s" % url
     elif not _port_busy(service.port()):
