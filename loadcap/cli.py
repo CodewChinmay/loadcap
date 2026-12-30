@@ -467,6 +467,8 @@ def cmd_run(args):
             print(run_wait.alone(cur), file=sys.stderr, flush=True)
         if workers.line() and not args.quiet:
             print(workers.line(), file=sys.stderr, flush=True)
+        if status == "granted":
+            waiting.over()
         env = workers.apply(dict(os.environ, LOADCAP_SESSION_ID=sid, LOADCAP_JOB_ID=jid, LOADCAP_URL=base_url()))
         usage = run_sizes.Usage()
         early = []              # from here on a signal is for the command
