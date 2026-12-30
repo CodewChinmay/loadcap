@@ -7,7 +7,7 @@ import psutil
 from .. import system
 from .config import (CPU_DUTY_FLOOR, CPU_RECOVER_S, CPU_RECOVER_STEP, FAN_PRESETS, HEAT_ATLIMIT_S, HEAT_COOL_STEP_S,
     HEAT_DUTY, HEAT_MARGIN_RPM, HEAT_MIN_MARGIN_RPM, HEAT_NODATA_S, HEAT_OVER_S, HEAT_PAUSE_S, HEAT_RESUME_S,
-    HEAT_STALE_S, HEAT_STEP_S, LOG)
+    HEAT_STALE_S, HEAT_STEP_S, LOCAL, LOG, THE_MACHINE)
 from .procs import (group_members, now)
 from .validate import (ApiError, fnum)
 
@@ -339,7 +339,7 @@ class FansMixin(object):
             # no fan limit, or asleep: fan level goes to 0 (CPU cap still syncs below when awake)
             m.update(above=None, below=None, atlimit=None, nodata=None, suspended=False)
             if h["level"]:
-                self._heat_level(0, t, "the fan limit is off" if limit is None else "the Mac is asleep")
+                self._heat_level(0, t, "the fan limit is off" if limit is None else "%s is asleep" % THE_MACHINE)
             if limit is None:
                 self._heat_resume(t, "the fan limit was switched off", everything=True)
             self._heat_status("cooling" if m["paused"] else "ok", t)
@@ -356,8 +356,8 @@ class FansMixin(object):
                 if h["level"]:
                     self._heat_level(0, t, "no fan readings for %d min" % (HEAT_NODATA_S / 60))
                 self._heat_resume(t, "fan readings unavailable for %d min" % (HEAT_NODATA_S / 60), everything=True)
-                self.event("Fan readings unavailable for %d min; limit suspended: Mac jobs run at full speed, and jobs "
-                           "paused for the fans are resumed, until readings return" % (HEAT_NODATA_S / 60),
+                self.event("Fan readings unavailable for %d min; limit suspended: %sjobs run at full speed, and jobs "
+                           "paused for the fans are resumed, until readings return" % (HEAT_NODATA_S / 60, LOCAL),
                            level="warn", private=True)
             self._heat_status("no_readings", t)
             self._throttle_sync(t)
@@ -368,7 +368,7 @@ class FansMixin(object):
         m["atlimit"] = (m["atlimit"] or t) if rpm <= limit else None
         if m["above"] is not None and t - m["above"] >= HEAT_OVER_S:
             if h["status"] != "over" and not h["level"]:
-                self.event("Fans over your limit (%d RPM, limit %d): slowing the Mac jobs that can be slowed" % (rpm, limit),
+                self.event("Fans over your limit (%d RPM, limit %d): slowing the %sjobs that can be slowed" % (rpm, limit, LOCAL),
                            level="warn", private=True)
             self._heat_status("over", t)
             if h["level"] == 0:
@@ -393,7 +393,7 @@ class FansMixin(object):
                     self._heat_resume(t, "the fans have stayed at or under your limit")
             status = "cooling" if (h["level"] or m["paused"]) else "ok"
             if status == "ok" and h["status"] in ("over", "cooling"):
-                self.event("Fans are back under your limit: Mac jobs run at full speed", private=True)
+                self.event("Fans are back under your limit: %sjobs run at full speed" % LOCAL, private=True)
             self._heat_status(status, t)
         self._throttle_sync(t)
 
@@ -409,8 +409,8 @@ class FansMixin(object):
             return
         h["level"] = level
         m["stepped"], m["level5"] = t, (t if level == 5 else None)
-        h["action"] = ("Mac jobs run at full speed" if level == 0 else "Mac jobs moved to background priority" if level == 1
-                       else "Mac jobs run %d%% of the time, at background priority" % round(HEAT_DUTY[level] * 100)) + (
+        h["action"] = ((LOCAL + "jobs run at full speed") if level == 0 else (LOCAL + "jobs moved to background priority") if level == 1
+                       else "%sjobs run %d%% of the time, at background priority" % (LOCAL, round(HEAT_DUTY[level] * 100))) + (
                            " (%s)" % why if why else "")
         self.changed()
 
@@ -431,7 +431,7 @@ class FansMixin(object):
                  and not j.get("relaunch_wait") and not j["cancel_requested"]
                  and (j["pid"] or not self._lease_queued(j))]       # (one that is still queued makes no heat)
         if not cands:
-            h["action"] = "every Mac job is slowed or paused; nothing more can be done"
+            h["action"] = "every %sjob is slowed or paused; nothing more can be done" % LOCAL
             return
         cands.sort(key=lambda j: (-(pri.get(j["session_id"]) or 2), -(j["created_at"] or 0)))
         j = cands[0]

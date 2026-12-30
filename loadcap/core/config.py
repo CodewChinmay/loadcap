@@ -230,6 +230,7 @@ EXTERNAL_CAP_PATH = os.path.join(RUN_DIR, "external_cap.json")
 # The local backend is called "mac" in the API; what people read names the machine they are on
 ON_MAC = platform.system() == "Darwin"
 THE_MACHINE = "the Mac" if ON_MAC else "this machine"
+MACHINE = "Mac" if ON_MAC else "Machine"             # at the start of a sentence
 LOCAL = "Mac " if ON_MAC else ""                 # "one Mac job at a time" / "one job at a time"
 ONE_AT_A_TIME = "one %sjob at a time (your setting)" % LOCAL
 LOG = logging.getLogger("loadcap")

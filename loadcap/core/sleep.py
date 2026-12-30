@@ -1,6 +1,7 @@
 """Sleep and wake: checkpoint and pause Mac jobs before sleep, resume what sleep paused."""
 import time
 
+from .config import LOCAL, MACHINE, THE_MACHINE
 from .procs import now
 from .snapshot import _PUB_J
 
@@ -10,7 +11,7 @@ class SleepMixin(object):
 
     # ------------------------------------------------------------------ sleep / wake
     def on_sleep(self):
-        self.heat_release_all("the Mac is going to sleep")     # nothing sleeps stopped, and jobs save at full speed
+        self.heat_release_all("%s is going to sleep" % THE_MACHINE)     # nothing sleeps stopped, and jobs save at full speed
         if not self.mac_awake:
             return []
         self.mac_awake = False
@@ -30,9 +31,10 @@ class SleepMixin(object):
                 self.relay_dirty.add(j["id"])
         # (the line that may be published counts publishable jobs only; the total goes into a private line)
         shown = len(self._publishable(waiting))
-        self.event("Mac is going to sleep: paused %d Mac job(s)" % shown)
+        self.event("%s is going to sleep: paused %d %sjob(s)" % (MACHINE, shown, LOCAL))
         if shown != len(waiting):
-            self.event("Mac is going to sleep: paused %d Mac job(s) in all, %d of them private" % (len(waiting), len(waiting) - shown),
+            self.event("%s is going to sleep: paused %d %sjob(s) in all, %d of them private"
+                       % (MACHINE, len(waiting), LOCAL, len(waiting) - shown),
                        private=True)
         return waiting
 
@@ -54,7 +56,7 @@ class SleepMixin(object):
         stands still while the Mac sleeps, so 60 s of it with mac_awake still false means the Mac has
         been up and running that long (or never went to sleep after all). Run the wake path."""
         if not self.mac_awake and time.monotonic() - self._asleep_mono > 60:
-            self.on_wake("no wake notification, but the Mac has been awake for a minute")
+            self.on_wake("no wake notification, but %s has been awake for a minute" % THE_MACHINE)
 
     def on_wake(self, why="wake"):
         self.last_wake_at = now()
@@ -73,16 +75,16 @@ class SleepMixin(object):
                 r["at"] = now()
         woken = []
         for j in self.db.q("SELECT id FROM jobs WHERE state IN ('paused','pausing') AND reason='sleep'"):
-            self.request_resume(j["id"], actor="Mac woke up")
+            self.request_resume(j["id"], actor="%s woke up" % MACHINE)
             woken.append(j["id"])
         n = len(woken)
         for j in self.active_jobs(cloud=True):
             self.relay_dirty.add(j["id"])
         if was_asleep or n:
             shown = len(self._publishable(woken))
-            self.event("Mac woke up (%s): resumed %d sleep-paused job(s); user-paused jobs stay paused" % (why, shown))
+            self.event("%s woke up (%s): resumed %d sleep-paused job(s); user-paused jobs stay paused" % (MACHINE, why, shown))
             if shown != n:
-                self.event("Mac woke up (%s): resumed %d sleep-paused job(s) in all, %d of them private" % (why, n, n - shown),
+                self.event("%s woke up (%s): resumed %d sleep-paused job(s) in all, %d of them private" % (MACHINE, why, n, n - shown),
                            private=True)
         self.changed()
         return n
