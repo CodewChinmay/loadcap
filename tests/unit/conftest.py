@@ -44,6 +44,7 @@ WINDOWS_SKIPS = {
     "test_cli.py::test_awake_number_points_to_minutes_flag": _REFUSED,
     "test_cli.py::test_awake_separator_still_runs_numeric_command": _REFUSED,
     "test_cli.py::test_awake_says_so_when_the_inhibitor_refuses": _REFUSED,
+    "test_cli.py::test_awake_reports_an_existing_longer_hold": _REFUSED,
     "test_cli.py::test_a_refused_awake_leaves_an_older_hold_alone": _REFUSED,
     "test_cli.py::test_awake_hold_goes_on_after_loadcap_ends": _REFUSED,
     "test_install.py::test_service_file_survives_a_homebrew_upgrade": _SERVICE,
