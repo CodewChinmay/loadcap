@@ -571,3 +571,11 @@ def test_approx_cpu_rejects_invalid_values_naming_the_option(bad, capsys):
         cli.build_parser().parse_args(["run", "--approx-cpu=%s" % bad, "--", "x"])
     assert e.value.code == 2
     assert "--approx-cpu" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("args", [("status",), ("run", "--", "true")])
+def test_coordinator_url_requires_a_scheme(args, monkeypatch, capsys):
+    monkeypatch.setenv("LOADCAP_URL", "127.0.0.1:7801")
+
+    assert run_cli(*args) == 1
+    assert "LOADCAP_URL must begin with http:// or https://" in capsys.readouterr().err

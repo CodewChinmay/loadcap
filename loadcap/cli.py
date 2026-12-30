@@ -1119,6 +1119,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         service.port()          # (a bad LOADCAP_PORT is said before anything is done)
+        service.url()
         sys.exit(args.fn(args))
     except UsageError as e:
         print("loadcap %s" % e, file=sys.stderr)
