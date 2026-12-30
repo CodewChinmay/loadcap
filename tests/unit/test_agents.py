@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from loadcap import agents
+from loadcap import agent_hooks, agents
 
 
 def test_install_adds_block_with_markers_and_keeps_existing_text(home):
@@ -313,3 +313,59 @@ def test_a_linked_skill_or_rule_is_neither_written_nor_removed(home, capsys):
     rule.symlink_to(home / "gone.mdc")
     agents.install([], cursor_dir=str(home))
     assert rule.is_symlink() and not (home / "gone.mdc").exists() and "is a link to" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need a right of their own on Windows")
+def test_only_the_named_files_are_written(home, tmp_path):
+    mine = tmp_path / "mine.txt"
+    mine.write_text("mine")
+    rule, hooks = tmp_path / "proj" / agents.CURSOR_RULE, home / ".codex" / "hooks.json"
+    for path in (rule, hooks):
+        path.parent.mkdir(parents=True)
+        (path.parent / (path.name + ".loadcap-tmp")).symlink_to(mine)
+    agents.install([], cursor_dir=str(tmp_path / "proj"))
+    agent_hooks.install("codex")
+    assert mine.read_text() == "mine"
+    for path in (rule, hooks):
+        assert "loadcap" in path.read_text() and not path.is_symlink()
+        assert os.listdir(path.parent) == [path.name]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need a right of their own on Windows")
+def test_a_backup_is_a_new_file(home, tmp_path, monkeypatch):
+    monkeypatch.setattr(agents.time, "strftime", lambda *_: "20270102-120000")
+    rule = tmp_path / "proj" / agents.CURSOR_RULE
+    rule.parent.mkdir(parents=True)
+    rule.write_text("old rule")
+    first = rule.parent / "loadcap.mdc.loadcap-backup-20270102-120000"
+    first.symlink_to(tmp_path / "gone.txt")
+    agents.install([], cursor_dir=str(tmp_path / "proj"))
+    assert not (tmp_path / "gone.txt").exists()
+    assert (rule.parent / (first.name + "-2")).read_text() == "old rule"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need a right of their own on Windows")
+@pytest.mark.parametrize("folder", [".cursor", os.path.join(".cursor", "rules")])
+def test_a_cursor_folder_outside_the_project_is_left_alone(home, tmp_path, capsys, folder):
+    proj, outside = tmp_path / "proj", tmp_path / "outside"
+    rule = outside / os.path.relpath(agents.CURSOR_RULE, folder)
+    rule.parent.mkdir(parents=True)
+    rule.write_text("mine")
+    (proj / folder).parent.mkdir(parents=True)
+    (proj / folder).symlink_to(outside, target_is_directory=True)
+    for change in (agents.install, agents.uninstall):
+        change([], cursor_dir=str(proj))
+        assert "outside the project, so it was left as it is" in capsys.readouterr().out
+        assert os.listdir(rule.parent) == [rule.name] and rule.read_text() == "mine"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need a right of their own on Windows")
+def test_a_cursor_folder_linked_inside_the_project_gets_the_rule(home, tmp_path):
+    proj = tmp_path / "proj"
+    (proj / "shared").mkdir(parents=True)
+    (proj / ".cursor").symlink_to("shared", target_is_directory=True)
+    (tmp_path / "way").symlink_to(proj, target_is_directory=True)       # (the project itself may be named through a link)
+    agents.install([], cursor_dir=str(tmp_path / "way"))
+    assert (proj / "shared" / "rules" / "loadcap.mdc").read_text() == agents.cursor_rule_text()
+    agents.uninstall([], cursor_dir=str(tmp_path / "way"))
+    assert not (proj / "shared" / "rules" / "loadcap.mdc").exists()

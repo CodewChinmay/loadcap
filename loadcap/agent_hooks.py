@@ -194,10 +194,11 @@ def _read(path):
 
 def _write(path, text):
     """Through a symlink (dotfiles), and with the old file's permissions (settings can hold secrets)."""
+    from .agents import _new_file
     path = os.path.realpath(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".loadcap-tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = _new_file(tmp, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
         f.write(text)
     if os.path.exists(path):

@@ -414,7 +414,8 @@ loadcap agents install --cursor .
 
 This writes `.cursor/rules/loadcap.mdc` with `alwaysApply: true` front matter followed by the rules
 text (without the HTML markers; the whole file belongs to loadcap). `loadcap agents uninstall --cursor .`
-removes it after writing a backup.
+removes it after writing a backup. A rule that is a link, or a `.cursor` folder that links to a place outside the
+project, is left as it is.
 
 ## Other agents
 
