@@ -339,13 +339,27 @@ run `loadcap start`. [Check jobs that finished during the outage](docs/faq.md#wh
 **Where is the dashboard?** `loadcap start` prints its URL. If the default port is taken,
 [change the port and data folder together](docs/configuration.md#another-port) in your shell profile so your agents see both.
 
-[FAQ](docs/faq.md) · [Configuration](docs/configuration.md) · [Website and guides](https://ibrahem-al.github.io/loadcap/) ·
-[Diagnose a slow Mac](https://ibrahem-al.github.io/loadcap/mac-slow-parallel-coding-agents/) ·
-[Limit CPU](https://ibrahem-al.github.io/loadcap/limit-cpu-of-a-build-macos/) ·
-[Limit memory](https://ibrahem-al.github.io/loadcap/limit-memory-of-a-process-macos/) ·
-[Codex and memory](https://ibrahem-al.github.io/loadcap/codex-subagents-memory-mac/) ·
-[Cargo in Codex worktrees](https://ibrahem-al.github.io/loadcap/codex-worktrees-cargo-target/) ·
-[Exit code 137 in Codex](https://ibrahem-al.github.io/loadcap/codex-exit-code-137/)
+[FAQ](docs/faq.md) · [Configuration](docs/configuration.md) · [Website](https://ibrahem-al.github.io/loadcap/)
+
+### Guides, also for people who don’t use loadcap
+
+- [My Mac gets slow when several coding agents work](https://ibrahem-al.github.io/loadcap/mac-slow-parallel-coding-agents/) ·
+  [What happens when four agents build at once, measured](https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/)
+- [Claude Code subagents and memory](https://ibrahem-al.github.io/loadcap/claude-code-subagents-memory/) ·
+  [Codex subagents and memory](https://ibrahem-al.github.io/loadcap/codex-subagents-memory-mac/) ·
+  [/tmp is in RAM on Ubuntu 26.04](https://ibrahem-al.github.io/loadcap/tmp-in-ram-ubuntu-coding-agents/)
+- [Exit code 137, “Killed”](https://ibrahem-al.github.io/loadcap/exit-code-137-killed/) ·
+  [Exit code 137 in Codex](https://ibrahem-al.github.io/loadcap/codex-exit-code-137/) ·
+  [“Your system has run out of application memory”](https://ibrahem-al.github.io/loadcap/mac-out-of-application-memory/)
+- [Cargo: “Blocking waiting for file lock on build directory”](https://ibrahem-al.github.io/loadcap/cargo-build-directory-lock/) ·
+  [Cargo in Codex worktrees](https://ibrahem-al.github.io/loadcap/codex-worktrees-cargo-target/) ·
+  [xcodebuild: “database is locked”](https://ibrahem-al.github.io/loadcap/xcodebuild-parallel-agents/)
+- [One limit for Turborepo, Nx and pnpm in all terminals](https://ibrahem-al.github.io/loadcap/monorepo-concurrency-turbo-nx-pnpm/) ·
+  [Eight ways to queue builds](https://ibrahem-al.github.io/loadcap/build-queue-for-coding-agents/)
+- [Limit CPU on macOS](https://ibrahem-al.github.io/loadcap/limit-cpu-of-a-build-macos/) ·
+  [Limit memory on macOS](https://ibrahem-al.github.io/loadcap/limit-memory-of-a-process-macos/) ·
+  [Limit both on Linux](https://ibrahem-al.github.io/loadcap/limit-memory-cpu-linux-command/)
+- [All guides](https://ibrahem-al.github.io/loadcap/#guides)
 
 ## Roadmap
 
