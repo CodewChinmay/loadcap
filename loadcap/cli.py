@@ -469,6 +469,8 @@ def cmd_run(args):
             print(run_wait.alone(cur), file=sys.stderr, flush=True)
         if workers.line() and not args.quiet:
             print(workers.line(), file=sys.stderr, flush=True)
+        if status == "granted":
+            waiting.over()
         env = workers.apply(dict(os.environ, LOADCAP_SESSION_ID=sid, LOADCAP_JOB_ID=jid, LOADCAP_URL=base_url()))
         # MSBuild's server (.NET 11) and workers would build for other jobs too: Pause and Stop then miss a build, or hit another's
         env.setdefault("MSBUILDDISABLENODEREUSE", "1")

@@ -735,6 +735,7 @@ reason, its place in the queue or the first job holding it up changes (at most o
 
 ```
 loadcap run: queued for 1 min, number 1 in the queue (would leave 3.6 GB free, under the 8 GB headroom); needs 2 cores and 25 GB, free for jobs: 16 cores and 20.6 GB; held by 'next build' (running 3 min)
+loadcap run: starting now, after 1 min in the queue
 ```
 
 "Free for jobs" is what is left after the headroom and after the memory promised to running jobs.

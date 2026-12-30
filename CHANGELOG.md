@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+- `loadcap run` reports how long a queued command waited when it starts. Thanks to @tahaakkbar (#92).
 
 ## [0.5.1] - 2027-01-02
 

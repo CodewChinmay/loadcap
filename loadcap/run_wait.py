@@ -70,7 +70,7 @@ class Waiting(object):
 
     def __init__(self, quiet=False, out=None, clock=time.monotonic):
         self.quiet, self.out, self.clock = quiet, out, clock
-        self.at = self.last = None
+        self.first = self.at = self.last = None
 
     def update(self, lease):
         if self.quiet:
@@ -82,5 +82,12 @@ class Waiting(object):
         t = self.clock()
         if self.at is not None and t - self.at < (EVERY_S if key == self.last else CHANGE_S):
             return
+        if self.first is None:
+            self.first = t
         self.at, self.last = t, key
         print(describe(lease, time.time()), file=self.out or sys.stderr, flush=True)
+
+    def over(self):
+        if self.first is not None:
+            elapsed = ago(self.clock() - self.first)
+            print("loadcap run: starting now, after %s in the queue" % elapsed, file=self.out or sys.stderr, flush=True)
