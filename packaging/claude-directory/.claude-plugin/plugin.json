@@ -11,5 +11,6 @@
   "documentationUrl": "https://github.com/Ibrahem-al/loadcap/blob/main/packaging/claude-directory/README.md",
   "supportUrl": "https://github.com/Ibrahem-al/loadcap/issues",
   "privacyPolicyUrl": "https://github.com/Ibrahem-al/loadcap/blob/main/packaging/claude-directory/README.md#privacy",
+  "termsOfServiceUrl": "https://github.com/Ibrahem-al/loadcap/blob/main/packaging/claude-directory/TERMS.md",
   "keywords": ["builds", "cpu", "memory", "scheduler", "parallel-agents"]
 }

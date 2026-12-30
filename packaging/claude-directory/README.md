@@ -22,6 +22,12 @@ there, shows you the line that fits, and asks before it starts anything.
 
 In a cloud session there is no other agent to share the computer with, so the plugin is of no use there.
 
+## Before you install it
+
+loadcap can pause or end the commands that go through it, for example when memory runs short. So save your work, and keep a backup of
+what you can't lose. It is free, comes without a warranty, and you use it at your own risk: [terms of use](TERMS.md). It isn't made or
+endorsed by Anthropic.
+
 ## Three things to try
 
 1. **"Build the web app and run the tests."** Claude runs the build as `loadcap run ... -- npm run build`. If a second agent is

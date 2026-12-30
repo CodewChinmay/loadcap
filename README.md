@@ -355,4 +355,4 @@ There is a [Code of Conduct](CODE_OF_CONDUCT.md), and vulnerabilities go through
 
 ## License
 
-Apache-2.0. Copyright the loadcap authors.
+Apache-2.0: free, without a warranty, at your own risk. [What that means here](packaging/claude-directory/TERMS.md). Copyright the loadcap authors.
