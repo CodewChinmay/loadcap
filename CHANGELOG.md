@@ -19,6 +19,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `loadcap doctor` says when the plugin of Claude Code or Codex is older than loadcap, and names the lines that update it.
 - `loadcap status` no longer shows "CPU 0.0%" now and then on a busy computer. On macOS and Linux the CPU cap uses the same reading.
 - Claude Code's permission rules and the agent hook: in a Git worktree the hook also reads `.claude/settings.local.json` of the main checkout, where Claude Code keeps your "don't ask again" rules. And a command that only a broad allow rule such as `Bash(/opt/homebrew/bin/*)` or `Bash(* run *)` would allow in its queued form is left as it was, so Claude Code asks about it as before; it isn't queued then.
+- The agent hook understands a redirection whose file name stands on the next line (`> \`, then the name). It took that name for the command.
 
 ## [0.5.0] - 2026-12-30
 

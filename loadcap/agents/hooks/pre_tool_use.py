@@ -158,8 +158,8 @@ def parse(s):
             i += 1
             while i < len(s) and s[i] in ">&|":
                 i += 1
-            while i < len(s) and s[i] in " \t":
-                i += 1
+            while s[i:i + 1] in (" ", "\t") or s[i:i + 2] == "\\\n":
+                i += 1 if s[i] != "\\" else 2          # (else a file on the next line would pass for the command)
             target = _read_word(s, i)
             if target.end == i:
                 raise Unsure("redirection")

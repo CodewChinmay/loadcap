@@ -329,6 +329,12 @@ def claude_rules(folder, name="settings.json", **rules):
     (folder / ".claude" / name).write_text(json.dumps({"permissions": {k: ["Bash(%s)" % r for r in v] for k, v in rules.items()}}))
 
 
+def test_a_file_named_on_the_line_after_the_redirection_is_no_command(env):
+    for command in ("> \\\n  cargo build", "CI=1 >\\\ncargo build", "ls; 2>&1 >> \\\n \\\n next build"):
+        assert wrapped(command, env) is None, command
+    assert wrapped("cargo build > \\\n  log.txt 2>&1", env) == "<q cargo build>cargo build > \\\n  log.txt 2>&1"
+
+
 def test_an_allow_rule_that_fits_only_the_new_line_keeps_the_command_out(env, home):
     folder = os.path.dirname(hook.find_loadcap())
     commands = ("cargo build", "cd web && CI=1 cargo build --release 2>&1 | tail", "PYTHONPATH=src cargo test", "cargo build > log")
