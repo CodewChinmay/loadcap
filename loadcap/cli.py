@@ -901,7 +901,7 @@ def cmd_init(args):
 
 # ----------------------------------------------------------------------------------------------- main
 _MEMORY_UNITS = (("gb", 1.0), ("mb", 1.0 / 1024), ("g", 1.0), ("m", 1.0 / 1024))
-_MEMORY_OPTIONS = ("--ram", "--vram")
+_MEMORY_OPTIONS = ("--ram", "--approx-ram", "--vram")
 
 
 def _parse_memory_gb(text):
@@ -979,8 +979,8 @@ def build_parser():
                    help="end the command and everything it started when they use more than this, with exit code %d "
                         "(0: no limit; default: %s in config.json, else none)" % (run_memory.EXIT, run_memory.KEY))
     # estimates (the agents' hook): a size learned from earlier runs is better, and they are cut to fit
-    r.add_argument("--approx-cpu", type=float, default=None, help=argparse.SUPPRESS)
-    r.add_argument("--approx-ram", type=float, default=None, metavar="GB",
+    r.add_argument("--approx-cpu", type=_non_negative_finite("--approx-cpu"), default=None, help=argparse.SUPPRESS)
+    r.add_argument("--approx-ram", type=_non_negative_finite("--approx-ram"), default=None, metavar="GB",
                    help="like --ram, for a guess: past runs count more, and it is cut to what fits")
     r.add_argument("--no-worker-limits", action="store_true",
                    help="don't tell cargo, go, cmake and pytest-xdist to start about --cpu workers "

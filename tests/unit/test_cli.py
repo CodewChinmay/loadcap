@@ -13,7 +13,7 @@ def test_run_cpu_and_ram_are_not_given_by_default():
     a = cli.build_parser().parse_args(["run", "--", "echo", "hi"])
     # None, not 2.0: "not given" must be told apart from a --cpu 2 the user typed,
     # so the per-command table can fill in only what was left out.
-    assert (a.cpu, a.ram, a.gpu) == (None, None, False)
+    assert (a.cpu, a.ram, a.approx_cpu, a.approx_ram, a.gpu) == (None, None, None, None, False)
     assert a.cmd[-2:] == ["echo", "hi"]
 
 
@@ -547,3 +547,27 @@ def test_non_memory_flags_still_reject_units(flag):
     with pytest.raises(SystemExit) as e:
         cli.build_parser().parse_args(["run", flag, "4GB", "--", "x"])
     assert e.value.code == 2
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("4", 4.0), ("3.5", 3.5), ("4GB", 4.0), ("512M", 0.5),
+])
+def test_approx_ram_accepts_the_same_units_as_ram(text, expected):
+    args = cli.build_parser().parse_args(["run", "--approx-ram", text, "--", "x"])
+    assert args.approx_ram == expected
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-1", "-1GB", "lots"])
+def test_approx_ram_rejects_invalid_values_naming_the_option(bad, capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.build_parser().parse_args(["run", "--approx-ram=%s" % bad, "--", "x"])
+    assert e.value.code == 2
+    assert "--approx-ram" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-1", "4GB"])
+def test_approx_cpu_rejects_invalid_values_naming_the_option(bad, capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.build_parser().parse_args(["run", "--approx-cpu=%s" % bad, "--", "x"])
+    assert e.value.code == 2
+    assert "--approx-cpu" in capsys.readouterr().err
