@@ -1,7 +1,5 @@
 """Check that scripts/demo_instance.py cleans up on SIGTERM and SIGHUP."""
 import os
-import re
-import shutil
 import signal
 import socket
 import subprocess
@@ -33,19 +31,6 @@ def _port_open(port):
         return False
 
 
-def _stop_pid_from_home(home):
-    if not home or not os.path.isdir(home):
-        return
-    for name in ("coordinator.pid", "server.pid"):
-        pid_file = os.path.join(home, name)
-        if os.path.exists(pid_file):
-            try:
-                os.kill(int(open(pid_file).read().strip()), signal.SIGKILL)
-            except Exception:
-                pass
-    shutil.rmtree(home, ignore_errors=True)
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal test")
 @pytest.mark.parametrize("sig", SIGNALS, ids=lambda s: s.name)
 def test_demo_instance_cleans_up_on_signal(tmp_path, sig):
@@ -58,15 +43,11 @@ def test_demo_instance_cleans_up_on_signal(tmp_path, sig):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        start_new_session=True,         # a group of its own, with the coordinator: see the end
     )
-    home = None
     try:
         line = proc.stdout.readline()
         assert line.startswith("demo instance:"), "unexpected output: %r (stderr: %s)" % (line, proc.stderr.read())
-        match = re.search(r"\(home ([^;]+);", line)
-        assert match, line
-        home = match.group(1)
-
         proc.send_signal(sig)
         proc.wait(timeout=20)
 
@@ -77,7 +58,8 @@ def test_demo_instance_cleans_up_on_signal(tmp_path, sig):
         leftovers = [n for n in os.listdir(tmp_path) if n.startswith("loadcap-demo-")]
         assert leftovers == [], "demo folders left behind: %r" % leftovers
     finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait(timeout=5)
-        _stop_pid_from_home(home)
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)     # when the test fails, this ends the coordinator too
+        except ProcessLookupError:
+            pass
+        proc.wait(timeout=5)
