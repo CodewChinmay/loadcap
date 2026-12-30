@@ -57,3 +57,25 @@ def test_list_does_not_run_suites(selected, monkeypatch, capsys):
     assert run_all.main() == 0
     assert selected == []
     assert capsys.readouterr().out.splitlines() == list(run_all.SUITES)
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_help_does_not_run_suites(flag, selected, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["run_all.py", flag])
+    assert run_all.main() == 0
+    assert selected == []
+    assert run_all.__doc__.strip() in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("args", [["--smoke"], ["-j"], ["-j", "x"], ["-j", "-v"], ["--list", "--oops"]])
+def test_invalid_options_do_not_run_suites(args, selected, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["run_all.py", *args])
+    assert run_all.main() == 2
+    assert selected == []
+    assert capsys.readouterr().err.strip()
+
+
+def test_joined_jobs_option(selected, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["run_all.py", "-j3", "e2e"])
+    assert run_all.main() == 0
+    assert selected == ["e2e"]
