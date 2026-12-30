@@ -9,6 +9,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `loadcap run --approx-ram` accepts a unit like `--ram`: `4GB` or `512M`. It and `--approx-cpu` refuse `nan`, `inf` and negative numbers. Thanks to @shubham17290 (#147).
 - `loadcap run --max-wait` and `LOADCAP_MAX_WAIT` accept a unit: `90s`, `5m` or `1.5h`. A number alone still means seconds, and `0` still means no limit. Thanks to @shubham17290 (#135).
 - Show NVIDIA GPU load on Linux using `nvidia-smi`, together with AMD: the busiest card counts. Thanks to @crypto09killer (#131).
 - Show AMD GPU load on Linux using sysfs, with the highest utilisation when several cards are present. A sleeping card is left asleep. Thanks to @crypto09killer (#126).
@@ -18,6 +19,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `loadcap init --agents` with a name it doesn't know stops before it sets anything up. It installed the service first and complained afterwards. Thanks to @Fzufixer (#139).
 - `loadcap run` asks for a build's cores and memory only for `cmake --build`. Configuring and `cmake --install` get the default for unknown commands, 2 cores and 2 GB. Thanks to @ahmadkhan-csbs (#142).
+- A `LOADCAP_URL` without `http://` in front is said at once. loadcap took it for a coordinator that isn't running, and `loadcap run` ran commands outside the queue. Thanks to @AnkitPandit120 (#146).
 - Windows: a paused job stands still for as long as it is paused. Windows can start new threads in a program that is paused, and those worked on.
 
 ## [0.5.0] - 2026-12-30
