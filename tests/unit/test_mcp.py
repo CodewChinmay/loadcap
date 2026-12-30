@@ -128,7 +128,8 @@ def session(coordinator):
 def test_handshake_and_tool_list(session):
     res = session.initialize("2025-06-18")
     assert res["protocolVersion"] == "2025-06-18" and res["capabilities"] == {"tools": {}}
-    assert res["serverInfo"]["version"] == __version__ and "loadcap run" in res["instructions"]
+    assert res["serverInfo"]["version"] == __version__ and "loadcap run -- " in res["instructions"]
+    assert "--approx-ram" in res["instructions"]        # (as in agents/rules.md: a guess given as --ram can wait for ever)
     assert session.send("ping")["result"] == {}
     tools = {t["name"]: t for t in session.send("tools/list")["result"]["tools"]}
     assert list(tools) == TOOL_NAMES

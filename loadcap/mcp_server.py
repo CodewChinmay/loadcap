@@ -26,7 +26,8 @@ TIMEOUT_S = 10
 SERVER_INFO = {"name": "loadcap", "title": "loadcap", "version": __version__}
 INSTRUCTIONS = ("loadcap schedules heavy work on this machine. Before a build, test run or other heavy command, "
                 "would_fit says whether it could start now; run the command itself as "
-                "`loadcap run --cpu N --ram GB -- <command>`, which waits for its turn. pause_job, stop_job and "
+                "`loadcap run -- <command>`, which finds out its size and waits for its turn. A guess of its memory goes into "
+                "`--approx-ram GB`; `--ram` is fixed, only for a number that the user gave. pause_job, stop_job and "
                 "set_cpu_cap affect work that other agents and the user may be waiting for: use them when the user asks.")
 
 # the coordinator is local: a proxy from the environment (http_proxy) must not see or swallow these requests
