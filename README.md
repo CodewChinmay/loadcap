@@ -17,6 +17,9 @@ On macOS. [Linux and Windows](#install) · [Try the queue](#quickstart) · [When
 </picture>
 <br><sub>Real output in real time: <code>scripts/readme_demo.py</code> starts three commands of this repository in place of the agents.</sub>
 
+On a Linux machine with 16 GB of RAM, the kernel killed 21 of 88 jobs started all at once, and none of 88 through
+loadcap. Jobs that would have fit anyway finish later with it. [All results](docs/benchmark.md)
+
 [![CI](https://github.com/Ibrahem-al/loadcap/actions/workflows/ci.yml/badge.svg)](https://github.com/Ibrahem-al/loadcap/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
