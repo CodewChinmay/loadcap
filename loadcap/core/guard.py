@@ -8,6 +8,7 @@ from .. import system
 from ..system import os, signal
 from .config import (COOP_ONLY, COOP_QUIET_S, GUARD_GRACE_S, GUARD_IDLE_S, GUARD_KILL_WAIT_S, GUARD_TERM_GRACE_S,
     PID_START_TOLERANCE_S, STOP_TERM_GRACE_S, SWAP_SETTLE_S)
+from .learned import _down
 from .procs import (group_members, now, proc_started, proc_state)
 from .validate import ApiError
 
@@ -77,7 +78,7 @@ class GuardMixin(object):
         line, enough = self._ram_line(st["ram_headroom_gb"])
         ram_short = sample["ram_available_gb"] < line
         if ram_short:
-            reasons.append("only %.1f GB free, under the %g GB headroom" % (sample["ram_available_gb"], st["ram_headroom_gb"]))
+            reasons.append("only %.1f GB free, under the %g GB headroom" % (_down(sample["ram_available_gb"]), st["ram_headroom_gb"]))
         elif sample["ram_available_gb"] < st["ram_headroom_gb"] * 1.25:
             watch.append("free RAM close to the headroom")
         if st["guard_mode"] == "strict" and sw > 0 and system.SWAP_GROWS_WHEN_SHORT:

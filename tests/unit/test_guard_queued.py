@@ -100,3 +100,10 @@ def test_a_job_says_what_it_needs_also_while_the_guard_is_active_for_what_other_
     core.schedule()
     row = core.db.one("SELECT status, reason FROM leases WHERE id=?", (small["lease_id"],))
     assert (row["status"], row["reason"]) == ("queued", "swap/RAM guard is active: only 0.6 GB free, under the 2.4 GB headroom")
+
+
+def test_a_little_too_little_memory_does_not_read_as_enough(core):
+    """It said "only 2.4 GB free, under the 2.4 GB headroom"."""
+    for _ in range(3):
+        core.guard_tick(sample(2.36))
+    assert core.guard["status"] == "tripped" and core.guard["reason"] == "only 2.3 GB free, under the 2.4 GB headroom"
