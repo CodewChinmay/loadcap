@@ -280,6 +280,19 @@ def test_a_guess_is_cut_to_what_fits(world):
     assert world.core.db.q("SELECT * FROM leases")[0]["ram_gb"] <= 64
 
 
+@pytest.mark.parametrize("used, alone", [(6.5, 1.0), (9.0, None)])
+def test_a_guess_known_not_to_fit_gets_no_part_of_the_headroom(world, used, alone):
+    """What earlier runs used counts here too (alone.py): else the guard would let such a run use up the memory."""
+    world.core.update_settings({"ram_headroom_gb": 5.0})
+    world.core.mac["ram_available_gb"] = 8.0
+    teach(world, ram=used)
+    p = world.run("--", sys.executable, "-c", BUSY)
+    world.until(lambda: p.poll() is not None)
+    lease, = world.core.db.q("SELECT * FROM leases")
+    assert (p.returncode, lease["ram_gb"], lease["alone"]) == (0, 3.0, alone)
+    assert world.core.sandbox_keys == {}
+
+
 def test_with_learning_off_there_are_no_sizes(world):
     teach(world)
     world.core.update_settings({"learn_sizes": False})

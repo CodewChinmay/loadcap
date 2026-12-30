@@ -182,7 +182,7 @@ behind), is held until you press Resume again (which sets `fresh_start` or `acce
   not be finished and must run on the same backend (400 otherwise). `guessed` lists the sizes (`cpu_cores`,
   `ram_gb`) that nobody declared: they are cut to fit instead of being refused
   ([Leases and admission](architecture.md#leases-and-admission)); the reply has the sizes after that.
-  `alone` (also in `GET /leases`): null, or the GB expected to stay free next to a job that was
+  `alone` (also in `GET /leases`): null, or the least GB expected to stay free next to a job that was
   [started below the headroom](architecture.md#a-job-that-fits-only-without-the-headroom).
   `place: {key, agent}` (optional, `loadcap run` sends it): if a [place is kept](architecture.md#places-that-are-kept)
   for this command, the lease gets it, and the reply has `asked_at`, when it was first asked for.

@@ -101,7 +101,8 @@ class LearnedMixin(object):
 
     def used_before(self, jid):
         """The most memory in GB that earlier runs of this job's command used; 0 when none is known."""
-        for key in (self._learning.get(jid) or {"keys": ()})["keys"]:
+        r = self._learning.get(jid)
+        for key in r["keys"] if r else self.sandbox_keys.get(jid, ()):
             row = self.db.one("SELECT data FROM command_sizes WHERE key=? AND updated_at > ?", (key, now() - SIZE_KEEP_DAYS * 86400.0))
             data = row["data"] if row and isinstance(row["data"], dict) else {}
             runs = (data.get("full") or []) + ([data["low"]] if data.get("low") else [])

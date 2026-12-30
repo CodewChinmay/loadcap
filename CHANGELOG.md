@@ -14,7 +14,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Pause and Stop work on .NET 11 builds. These share an MSBuild server by default, so Pause and Stop could miss a build, and stopping one job could end another's. `loadcap run` now sets `MSBUILDDISABLENODEREUSE=1`, as it did on Windows; set it to `0` to share the server again.
-- On a computer with little free memory, the memory guard no longer stops the only running build just for using more than the part of its guessed size that was free. With the usual 8 GB for `cargo build`, that could happen in every run.
+- On a computer with little free memory, the memory guard no longer stops the only running build just for using more than the part of its guessed size that was free. With the usual 8 GB for `cargo build`, that could happen in every run. When earlier runs are known to need more than there is, it still keeps the headroom free.
 - After an upgrade, `loadcap shutdown` also stops an older loadcap whose pid file names another process. It said "left it alone", and the old version kept running.
 - `loadcap doctor` says when the plugin of Claude Code or Codex is older than loadcap, and names the lines that update it.
 - `loadcap status` no longer shows "CPU 0.0%" now and then on a busy computer. On macOS and Linux the CPU cap uses the same reading.

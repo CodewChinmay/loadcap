@@ -857,6 +857,8 @@ class Server(object):
         if op == "sizes" and jid:
             # Read, never taught: anyone can name the keys of any project's commands, and what a run "needs" is up to it.
             c["learned"] = core.learned_for(m["keys"])
+            if c["learned"]:
+                core.sandbox_keys[jid] = m["keys"]
             return None
         if op == "place" and jid:       # (boxed: what it says about itself is not enough to get a kept place, see places.py)
             c["place"] = {"key": m["key"], "agent": m["agent"], "boxed": True}
@@ -964,6 +966,7 @@ class Server(object):
         self._try(core.report_state, jid, {"state": "finished", "exited": True, "end_reason": how, "reason": why,
                                            "wrapper": how not in ("cancelled", "refused", "not_started") and stays})
         core.sandbox_jobs.pop(jid, None)
+        core.sandbox_keys.pop(jid, None)
         if first:
             if c.get("lease_id"):
                 self._try(core.release_lease, c["lease_id"])
@@ -993,6 +996,7 @@ class Server(object):
         elif c.get("session_id") and not c.get("over"):
             self._try(core.end_session, c["session_id"])
         core.sandbox_jobs.pop(c.get("job_id"), None)
+        core.sandbox_keys.pop(c.get("job_id"), None)
         del self.clients[n]
         self.orphans.pop(n, None)
         self.heard.pop(n, None)
