@@ -44,6 +44,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A `LOADCAP_URL` without `http://` in front is said at once. loadcap took it for a coordinator that isn't running, and `loadcap run` ran commands outside the queue. Thanks to @AnkitPandit120 (#146).
 - Dashboard: an error message stays until you close it. It went away after a few seconds, also when it was long. Thanks to @Tushar7777op (#151).
 - Windows: a paused job stands still for as long as it is paused. Windows can start new threads in a program that is paused, and those worked on.
+- macOS: Pause and Stop also reach a process that the job is starting at that very moment. Now and then one ran on until it ended by itself. After Stop it ends within about 30 seconds.
 
 ## [0.5.0] - 2026-12-30
 

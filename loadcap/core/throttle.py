@@ -62,12 +62,40 @@ class ThrottleMixin(object):
             self._frozen.pop(jid, None)
             self._watchdog_sync()
             return False
+        for _ in range(5):          # (what is left then has its turn with every tick: _continue_leftovers)
+            if self._freeze_late(self._frozen[jid]):
+                break
         g = self.groups.get(jid)
         if kind == "group" and g is not None:       # (what is frozen starts nothing: these are all there will be)
             g["known"] = [(m, proc_started(m)) for m in group_members(pid) or []]
         LOG.info("froze job %s (%s %d)", jid, kind, int(pid))
         self.changed()
         return True
+
+    def _freeze_late(self, fr):
+        """Stop what the SIGSTOP for a frozen job has missed: macOS loses one that comes while a process is being started, and a
+        group's misses a member that is forked at that moment. -> True once all of the job has come to a halt. From then on it
+        isn't looked at: if something runs later, somebody has continued it."""
+        if fr.get("still") or system.group_stopped is not None or self._pid_reused(fr["pid"], fr["started"]):   # (Windows: _hold_late)
+            return True
+        if fr["kind"] == "group":
+            who = [(p, proc_started(p)) for p in group_members(fr["pid"]) or []]
+        else:
+            who = [(fr["pid"], fr["started"])] + [p for p in fr["extra"] if ("pid", p[0]) in self._stopped_now]
+        with self._throttle_lock:       # (all on record already, as itself or with its group. One that can't be stopped, sudo, isn't waited for)
+            late = [p for p in who if self._runs(p[0]) and
+                    (self._throttle_signal("pid", p[0], p[1], signal.SIGSTOP) or not self._runs(p[0]))]
+        fr["still"] = not late
+        return fr["still"]
+
+    @staticmethod
+    def _runs(pid):
+        """(Linux, disk sleep: it stops when it comes out of that. A make whose child was stopped before its exec stays there.)"""
+        try:
+            return psutil.Process(pid).status() not in (psutil.STATUS_STOPPED, psutil.STATUS_TRACING_STOP, psutil.STATUS_ZOMBIE,
+                                                        psutil.STATUS_DISK_SLEEP)
+        except psutil.Error:
+            return False
 
     def _unfreeze_job(self, jid):
         """Continue a frozen job (SIGCONT via _continue) and update the watchdog."""
@@ -427,6 +455,8 @@ class ThrottleMixin(object):
                 self._unfreeze_job(jid)
         if self._frozen:
             self._watchdog_sync()       # (one that has died is replaced)
+            for fr in list(self._frozen.values()):
+                self._freeze_late(fr)
         with self._throttle_lock:
             plan = self.throttle_plan
             inplan = {(k, p) for k, p, _s in plan[1]} if plan else set()
