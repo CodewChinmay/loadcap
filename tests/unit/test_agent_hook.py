@@ -299,6 +299,30 @@ def test_a_rule_cut_from_the_text_of_a_command_keeps_it_out(env, home, command):
             assert [line for line in lines if wrapped(line, env)] == [], rule
 
 
+@pytest.mark.parametrize("rule, command", [
+    ("cd loadcap && cargo build", "cd loadcap && cargo build"), ("cd loadcap && cargo *", "cd loadcap && cargo build --release"),
+    ("cargo build -p loadcap", "cargo build -p loadcap"), ("cargo build -p loadcap *", "cargo build -p loadcap --release"),
+    ("cargo test --manifest-path loadcap/Cargo.toml:*", "cargo test --manifest-path loadcap/Cargo.toml --lib"),
+    ("./loadcap/gradlew:*", "./loadcap/gradlew build"),
+    ("*loadcap* && cargo build", "cd loadcap && cargo build"), ("*loadcap*; cargo *", "cd loadcap-web; cargo build"),
+    ("./loadcap*/gradlew build", "./loadcap-web/gradlew build")])
+@pytest.mark.parametrize("kind", ["deny", "ask"])
+def test_a_rule_with_a_folder_or_package_named_loadcap_counts(env, home, kind, rule, command):
+    (home / ".claude").mkdir()
+    settings = home / ".claude" / "settings.json"
+    assert wrapped(command, env)
+    settings.write_text(json.dumps({"permissions": {kind: ["Bash(%s)" % rule]}}))
+    assert wrapped(command, env) is None
+
+
+@pytest.mark.parametrize("rule", ["loadcap run * -- cargo *", "*loadcap run * -- cargo *", "*/loadcap run -- cargo build", "loadcap * -- cargo *",
+                                  "*loadcap*cargo*", "cd * && loadcap run -- cargo build"])
+def test_a_rule_for_loadcap_run_itself_keeps_no_command_out(env, home, rule):
+    (home / ".claude").mkdir()
+    (home / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"allow": ["Bash(%s)" % rule]}}))
+    assert wrapped("cargo build", env) and wrapped("cd web && cargo build", env)
+
+
 def test_a_codex_rule_for_a_whole_line(env):
     (env / ".codex" / "rules").mkdir(parents=True)
     (env / ".codex" / "rules" / "a.rules").write_text('prefix_rule(pattern=["/bin/zsh", "-lc", "cd web && cargo build > log"], decision="allow")')

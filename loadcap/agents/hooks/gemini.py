@@ -57,11 +57,12 @@ def prefix_rules(cwd):
     """`run_shell_command(npm run)` in settings.json, and commandPrefix in policy files."""
     for text in _texts(cwd, "settings.json"):       # (may hold comments: read as text)
         for m in re.finditer(r'"(?:run_shell_command|ShellTool)\(((?:[^"\\]|\\.)*)\)"', text):
-            if "loadcap" not in m.group(1):
-                yield json.loads('"%s"' % m.group(1)).split()
+            rule = json.loads('"%s"' % m.group(1))
+            if not hook.for_loadcap(rule):
+                yield rule.split()
     for text in _policies(cwd):
         for prefix in _toml_strings(text, "commandPrefix"):
-            if "loadcap" not in prefix:
+            if not hook.for_loadcap(prefix):
                 yield prefix.split()
 
 
@@ -71,13 +72,15 @@ def _policies(cwd):
             yield text
 
 
-def regex_rule(cwd, commands):
-    """Does a commandRegex or argsPattern of the user match one of these commands?"""
+def regex_rule(cwd, commands, new):
+    """Does a commandRegex or argsPattern of the user match one of these commands? (One with the word loadcap that matches the
+    new line too, `.*(loadcap run|cargo) .*`, does its work there.)"""
     for text in _policies(cwd):
         for key, form in (("commandRegex", r'\x00"command":"(?:%s)'), ("argsPattern", "%s")):
             for pattern in _toml_strings(text, key):
-                if "loadcap" not in pattern and any(
-                        re.search(form % pattern, '\x00"command":%s\x00' % json.dumps(c, ensure_ascii=False)) for c in commands):
+                def matches(c):
+                    return re.search(form % pattern, '\x00"command":%s\x00' % json.dumps(c, ensure_ascii=False))
+                if any(map(matches, commands)) and not ("loadcap" in pattern and matches(new)):
                     return True
     return False
 
@@ -166,7 +169,7 @@ def before_tool(event):
     if not new:
         return None
     cmds = [c for c in hook.parse(command) if c.words]
-    if regex_rule(cwd or "/", [command] + [command[c.words[0].start:c.words[-1].end] for c in cmds]) \
+    if regex_rule(cwd or "/", [command] + [command[c.words[0].start:c.words[-1].end] for c in cmds], new) \
             or rules_elsewhere(cwd or "/") or rules_in_flags():
         return None
     if any(os.path.basename(w.text) in BUILD_TOOLS for c in cmds for w in c.words) and changed_build_file(event):

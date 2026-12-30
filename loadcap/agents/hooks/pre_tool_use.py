@@ -626,6 +626,13 @@ def _rule_words(text):
 MANAGED = ["/etc/claude-code", "/Library/Application Support/ClaudeCode", "/etc/codex"]        # (where an administrator sets rules)
 
 
+def for_loadcap(text):
+    """Is this rule for the command `loadcap run` itself? `*loadcap run * -- cargo *` is. `cd loadcap && cargo build`,
+    `*loadcap* && cargo build`, `./loadcap*/gradlew` and `pnpm --filter loadcap run build` only have a folder or a package
+    with that name."""
+    return re.search(r"(?:^|[;&|])\s*(?:(?:\*|\S*/)?loadcap\s+(?:run(?![\w-])|\*)|\*?loadcap\*(?!\S*/|.*(?:;|&&|\|\|)))", text) is not None
+
+
 def _claude_rules(cwd):
     import glob
     base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
@@ -643,7 +650,7 @@ def _claude_rules(cwd):
         for kind in ("allow", "ask", "deny"):
             for r in perms.get(kind) or []:
                 m = re.match(r"Bash\((.*)\)$", r, re.S)
-                if m and "loadcap" not in m.group(1):
+                if m and not for_loadcap(m.group(1)):
                     text = re.sub(r"\\([\\()])", r"\1", m.group(1))       # (it writes `(`, `)` and `\` with a backslash in front)
                     if "*" in text:         # (`cargo 2>/dev/null b*`: parse() has no redirections among the words)
                         text = re.sub(r"\d*[<>].*", "*", text, flags=re.S)

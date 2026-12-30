@@ -19,6 +19,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `loadcap doctor` says when the plugin of Claude Code or Codex is older than loadcap, and names the lines that update it.
 - `loadcap status` no longer shows "CPU 0.0%" now and then on a busy computer. On macOS and Linux the CPU cap uses the same reading.
 - `loadcap agents install` and `uninstall` change only the files they name. With `--cursor`, a `.cursor` folder that is a link to a place outside the project is left as it is, and loadcap says so.
+- The agent hooks for Claude Code and Gemini CLI respect your permission rules that have `loadcap` in them only as the name of a folder or a package, such as `Bash(cd loadcap && cargo build)`. Only rules for `loadcap run` itself are treated differently.
 
 ## [0.5.0] - 2026-12-30
 

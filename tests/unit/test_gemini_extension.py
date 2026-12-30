@@ -180,6 +180,25 @@ def test_rules_that_do_not_name_the_command_do_not_matter(proj, home):
     assert ask(proj, "cargo build")
 
 
+@pytest.mark.parametrize("file, text, wrapped", [
+    ("settings.json", '{"tools": {"exclude": ["run_shell_command(cd loadcap && cargo build)"]}}', False),
+    ("policies/a.toml", '[[rule]]\ncommandPrefix = "cd loadcap && cargo"\ndecision = "deny"\n', False),
+    ("policies/a.toml", '[[rule]]\ncommandPrefix = "cargo build -p loadcap"\ndecision = "ask_user"\n', False),
+    ("policies/a.toml", '[[rule]]\ncommandRegex = "cd loadcap && cargo.*"\ndecision = "deny"\n', False),
+    ("policies/a.toml", '[[rule]]\ncommandRegex = "cargo .*-p loadcap"\ndecision = "deny"\n', False),
+    ("settings.json", '{"tools": {"allowed": ["run_shell_command(loadcap run)"]}}', True),
+    ("policies/a.toml", '[[rule]]\ncommandRegex = "\\\\S*loadcap\\\\s+run .*cargo"\n', True),
+    ("policies/a.toml", '[[rule]]\ncommandRegex = ".*(loadcap run|cargo) .*"\n', True),        # (fits the new line as well)
+])
+def test_only_rules_for_loadcap_run_itself_are_passed_over(proj, home, file, text, wrapped):
+    command = "cd loadcap && cargo build -p loadcap"
+    assert ask(proj, command)
+    path = home / ".gemini" / file
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    assert bool(ask(proj, command)) is wrapped
+
+
 def test_rules_given_as_flags(proj, monkeypatch):
     """`gemini -p --allowed-tools ...`: the hook finds the flag in the process above its shell."""
     monkeypatch.undo()
