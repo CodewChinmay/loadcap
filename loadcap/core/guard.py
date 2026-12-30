@@ -550,6 +550,11 @@ class GuardMixin(object):
                         if sig == signal.SIGTERM:
                             g["known"] = [(m, proc_started(m)) for m in left]
                         os.killpg(pid, sig)
+                        if sig == signal.SIGTERM and not system.WINDOWS:
+                            # macOS: a member that is forked at that moment doesn't get it. When all the others have gone, only this
+                            # says that it is the job's, and it gets the SIGKILL.
+                            time.sleep(0.02)
+                            g["known"] += [(m, proc_started(m)) for m in group_members(pid) or [] if m not in left]
                         if was_frozen and sig == signal.SIGTERM:
                             self._unfreeze_job(jid)     # SIGTERM then SIGCONT so the process runs its TERM handler
                         return True, "its process group"

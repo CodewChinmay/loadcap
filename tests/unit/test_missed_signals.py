@@ -9,7 +9,7 @@ import time
 import psutil
 import pytest
 
-from loadcap.core import Core
+from loadcap.core import Core, procs
 from loadcap.db import DB
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
@@ -99,3 +99,24 @@ def test_one_that_cannot_be_stopped_is_not_waited_for(job, monkeypatch):
     job.core.request_pause(job.id)
     until(lambda: job.core._continue_leftovers() or job.core._frozen[job.id]["still"])
     assert job.stopped() == job.pids[1:]
+
+
+def test_a_process_that_the_sigterm_has_missed_gets_the_sigkill(job, monkeypatch):
+    """With its parent gone nobody knew it any more."""
+    core, real = job.core, os.killpg
+
+    def misses_one(pgid, sig):
+        if sig != signal.SIGTERM:
+            return real(pgid, sig)
+        os.kill(pgid, signal.SIGUSR1)
+        job.pids.append(int(job.proc.stdout.readline()))
+        for pid in job.pids[:2]:
+            os.kill(pid, sig)
+    monkeypatch.setattr(os, "killpg", misses_one)
+    core.db.update("jobs", "id", job.id, {"desired": "paused", "exit_after_save": 1, "stop_gen": 1})
+    r = {"gen": 1, "kind": "group", "pid": job.proc.pid, "started": core.groups[job.id]["started"]}
+    assert core._signal_job(job.id, r, signal.SIGTERM)[0]
+    job.proc.wait(20)
+    assert core._authority(core.job(job.id)) == (r["kind"], r["pid"], r["started"])
+    assert core._signal_job(job.id, r, signal.SIGKILL)[0]
+    until(lambda: not procs.group_members(job.proc.pid))
