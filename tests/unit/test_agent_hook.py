@@ -324,6 +324,44 @@ def test_the_rules_of_the_session_count_after_a_cd(env, home, monkeypatch):
     assert wrapped("cargo build", env / "repo")
 
 
+def claude_rules(folder, name="settings.json", **rules):
+    (folder / ".claude").mkdir(exist_ok=True)
+    (folder / ".claude" / name).write_text(json.dumps({"permissions": {k: ["Bash(%s)" % r for r in v] for k, v in rules.items()}}))
+
+
+def test_an_allow_rule_that_fits_only_the_new_line_keeps_the_command_out(env, home):
+    folder = os.path.dirname(hook.find_loadcap())
+    commands = ("cargo build", "cd web && CI=1 cargo build --release 2>&1 | tail", "PYTHONPATH=src cargo test", "cargo build > log")
+    for rule in (folder + "/*", folder + "/load*", "* run *", "* -- *", folder + "/* build", folder + "/* > log"):
+        claude_rules(home, allow=[rule])
+        left = [c for c in commands if wrapped(c, env) is None]
+        assert left == {"build": [commands[0], commands[3]], "log": [commands[3]]}.get(rule.split()[-1], list(commands)), rule
+        claude_rules(home, deny=[rule])
+        assert wrapped("cargo build", env), rule
+    for rule in ("*", ":*", "* --release", "cd *", folder, "loadcap run *", "*loadcap run * -- cargo build *", "*loadcap*cargo*",
+                 folder + "/loadcap *", folder + "/loadcap:*"):
+        claude_rules(home, allow=[rule])
+        assert wrapped("cargo build --release", env), rule
+
+
+def test_the_local_rules_of_the_main_checkout_count_in_a_worktree(env, home, tmp_path):
+    """Claude Code reads .claude/settings.local.json there (and writes "don't ask again" there), and settings.json in the worktree."""
+    main, tree = env / "main", tmp_path / "tree"
+    (main / ".git" / "worktrees" / "tree").mkdir(parents=True)
+    (tree / "web").mkdir(parents=True)
+    for gitdir in (os.path.realpath(str(main)), "../proj/main"):         # (the second with worktree.useRelativePaths)
+        (tree / ".git").write_text("gitdir: %s/.git/worktrees/tree\n" % gitdir)
+        claude_rules(main, "settings.local.json", deny=["cargo build:*"])
+        claude_rules(main, deny=["next build:*"])
+        for where in (tree, tree / "web"):
+            assert wrapped("cargo build", where) is None and wrapped("next build", where)
+        (main / ".claude" / "settings.local.json").unlink()
+        assert wrapped("cargo build", tree)
+    (tree / ".git").write_text("gitdir: %s/.git/worktrees/tree\n" % os.path.realpath(str(home)))       # (then it stays with the session)
+    claude_rules(home, "settings.local.json", deny=["cargo build:*"])
+    assert wrapped("cargo build", tree)
+
+
 @pytest.mark.parametrize("command", ["cargo build", "cd web && cargo build", 'cd "$DIR" && cargo build', "cd - && cargo build",
                                      "pushd web && cargo build", "cd /tmp && cargo build", "cd vendor/lib && cargo build"])
 def test_the_rules_of_the_sessions_project_count_wherever_a_command_runs(env, command, monkeypatch):

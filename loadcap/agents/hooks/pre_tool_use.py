@@ -59,7 +59,7 @@ class Command(object):
     """One simple command: its words, whether it has redirections, and the pipeline it belongs to."""
 
     def __init__(self, pipeline):
-        self.words, self.redirected, self.pipeline = [], False, pipeline
+        self.words, self.redirected, self.pipeline, self.end = [], False, pipeline, 0
 
 
 def _expansion(s, i):
@@ -164,7 +164,7 @@ def parse(s):
             if target.end == i:
                 raise Unsure("redirection")
             cmds[-1].redirected = True
-            i = target.end
+            i = cmds[-1].end = target.end
         elif c in "&()":
             raise Unsure("background job or subshell")
         else:
@@ -175,6 +175,7 @@ def parse(s):
                     raise Unsure("extra file descriptor")
                 continue
             cmds[-1].words.append(w)
+            cmds[-1].end = w.end
     cmds = [c for c in cmds if c.words or c.redirected]
     for c in cmds:
         if c.words and s[c.words[0].start:c.words[0].end] in SYNTAX:
@@ -599,10 +600,10 @@ def _same_prefix(rule, words):
 _session = []       # the folders of the agent's session: its rules count wherever the command does its `cd`
 
 
-def _project_dirs(cwd):
+def _project_dirs(cwd, session=_session):
     """cwd, the session's folders, and the parents of each up to its repository root; never the home folder (that is the user level)."""
     home, seen = os.path.realpath(os.path.expanduser("~")), set()
-    for d in [cwd] + _session:
+    for d in [cwd] + list(session):
         d = os.path.realpath(d)
         while d != home and os.path.dirname(d) != d and d not in seen:
             seen.add(d)
@@ -610,6 +611,18 @@ def _project_dirs(cwd):
             if os.path.exists(os.path.join(d, ".git")):
                 break
             d = os.path.dirname(d)
+
+
+def _repository(cwd):
+    """The main checkout of the Git repository that cwd is in, also when that is another worktree of it."""
+    for d in _project_dirs(cwd, ()):
+        dot = os.path.join(d, ".git")
+        if os.path.isfile(dot):
+            with open(dot, encoding="utf-8") as f:
+                return os.path.join(d, f.read(4096).partition("gitdir:")[2].strip()).split("/.git/worktrees/")[0]
+        if os.path.exists(dot):
+            return d
+    return cwd
 
 
 def _rule_words(text):
@@ -626,7 +639,8 @@ def _rule_words(text):
 MANAGED = ["/etc/claude-code", "/Library/Application Support/ClaudeCode", "/etc/codex"]        # (where an administrator sets rules)
 
 
-def _claude_rules(cwd):
+def _claude_rules(cwd, allowed=None):
+    """The words of each rule for a shell command. allowed: a list that gets the text of the allow rules."""
     import glob
     base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
     files = [os.path.join(base, n) for n in ("settings.json", "remote-settings.json")]          # (the second from Anthropic's server)
@@ -635,7 +649,9 @@ def _claude_rules(cwd):
     home = os.path.realpath(os.path.expanduser("~"))
     for d in list(_project_dirs(cwd)) + [d for d in _session if os.path.realpath(d) == home]:       # (a session in the home folder)
         files += [os.path.join(d, ".claude", n) for n in ("settings.json", "settings.local.json")]
-    for path in files:
+    # (in a Git worktree Claude Code has the second in the main checkout, "Yes, and don't ask again" too)
+    files += [os.path.join(d, ".claude", "settings.local.json") for d in map(_repository, _session or [cwd]) if os.path.realpath(d) != home]
+    for path in dict.fromkeys(files):
         if not os.path.isfile(path):
             continue
         with open(path, encoding="utf-8") as f:
@@ -643,6 +659,8 @@ def _claude_rules(cwd):
         for kind in ("allow", "ask", "deny"):
             for r in perms.get(kind) or []:
                 m = re.match(r"Bash\((.*)\)$", r, re.S)
+                if m and kind == "allow" and allowed is not None:
+                    allowed.append(re.sub(r"\\([\\()])", r"\1", m.group(1)))
                 if m and "loadcap" not in m.group(1):
                     text = re.sub(r"\\([\\()])", r"\1", m.group(1))       # (it writes `(`, `)` and `\` with a backslash in front)
                     if "*" in text:         # (`cargo 2>/dev/null b*`: parse() has no redirections among the words)
@@ -731,6 +749,25 @@ def line_has_rule(agent, cwd, line):
         if list(rule) in whole or (several and any(_same_prefix(rule, w + [""]) for w in whole)):
             return True
     return False
+
+
+def _fits(rule, text):
+    """Does Claude Code take this rule for this command? `*` is any text, and ` *` or `:*` at the end can be nothing."""
+    rule = rule[:-2] + " *" if rule.endswith(":*") else rule
+    text += " " if rule.endswith(" *") else ""
+    return bool(re.fullmatch(".*".join(map(re.escape, rule.split("*"))), text, re.S))
+
+
+def allows_only_new(agent, cwd, pairs):
+    """Is there an allow rule, `Bash(/opt/homebrew/bin/*)` or `Bash(* run *)`, that fits a command only behind `loadcap run`?
+    Claude Code is to ask about the command as before. pairs: (command, new command). A rule for loadcap itself is meant so."""
+    if agent != "claude":
+        return False
+    allowed, ours = [], r"(^|[/*])loadcap(\s+(run\b|\*)|:\*)|^\*?loadcap\*"
+    list(_claude_rules(cwd or "/", allowed))
+    pairs = pairs + [[" ".join(_rule_words(t)) for t in pair] for pair in pairs]        # (it compares without the quotes too)
+    return any(_fits(rule, new) and not _fits(rule, old)
+               for rule in allowed if not re.search(ours, rule) for old, new in pairs)
 
 
 # ----------------------------------------------------------------------------------------- loadcap itself
@@ -867,15 +904,18 @@ def rewrite(command, cwd, agent, env=os.environ):
     if not st:
         return None
     approx = "approx-" if takes_estimates(exe, st, env) else ""
+    pairs = []
     for c, (pos, prefix, label, cpu, ram) in reversed(found):
         size = lease_size(cpu, ram, st, bool(approx))
         if not size:
             return None
         # no "queued" line on stderr where the command's own output is captured or filtered
         quiet = "-q " if c.redirected or sum(1 for x in cmds if x.pipeline == c.pipeline) > 1 else ""
-        command = "%s%s run %s--%scpu %d --%sram %g --label %s -- %s%s" % (
-            command[:pos], quote(exe), quiet, approx, size[0], approx, size[1], quote(label), prefix, command[pos:])
-    return command
+        head = "%s run %s--%scpu %d --%sram %g --label %s -- %s" % (
+            quote(exe), quiet, approx, size[0], approx, size[1], quote(label), prefix)
+        pairs += [(command[pos:end], head + command[pos:end]) for end in (c.words[-1].end, c.end)]
+        command = command[:pos] + head + command[pos:]
+    return None if allows_only_new(agent, folder, pairs) else command
 
 
 def nobody_to_ask(mode, env=os.environ):

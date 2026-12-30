@@ -276,12 +276,14 @@ used until loadcap has measured the command itself.
   the project that the session is in count wherever a `cd` leads, and a rule for `npx` also counts for `timeout 300 npx next build`. So does one for a whole line, `Bash(cd web && cargo build)`.
   Rules of an administrator count too when they are in a file; the hook doesn't see those of a device management profile. In
   the new form a deny rule would no longer match, and an allow rule would no longer apply. "Yes, and don't ask again" in Claude
-  Code writes such a rule into `.claude/settings.local.json` of the project: from then on that command is not queued. To have it
+  Code writes such a rule into `.claude/settings.local.json` of the project (in a Git worktree, into that of the main checkout): from then on that command is not queued. To have it
   queued, **replace** the rule `Bash(cargo build:*)` with `Bash(loadcap run -- cargo build *)`. With both, it stays out. The new rule counts
   only when the agent itself writes `loadcap run -- cargo build` without options, so tell it to, for example in `CLAUDE.md`. For the longer line that the hook
   writes, Claude Code asks you.
   Never allow a rule with a `*` before the `--`, such as `Bash(loadcap run *)` or `Bash(*loadcap run * -- cargo build *)`: any other command can stand in
   its place. Earlier versions of this page suggested the second one. If you added it, replace it.
+- In Claude Code, commands that one of your allow rules would fit only in the new form, such as `Bash(/opt/homebrew/bin/*)` when loadcap is in that folder,
+  or `Bash(* run *)`. Claude Code goes on asking about them as before. To have them queued, make that rule narrower.
 - Everything when loadcap is not installed, when its coordinator does not answer within 3 seconds, or when
   `LOADCAP_HOOK=off` is set (also for one command: `LOADCAP_HOOK=off cargo build`).
 
