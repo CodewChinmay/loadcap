@@ -186,7 +186,7 @@ def test_unloading_waits_until_the_old_coordinator_is_gone(monkeypatch):
 
 def test_a_coordinator_gets_no_folder_of_the_project_in_its_paths(home, tmp_path, monkeypatch):
     """`loadcap start` in a terminal with the project's .venv: the coordinator goes on for days, for all projects."""
-    monkeypatch.setattr(service, "TEMPORARY", ())           # (this test is in a temporary folder)
+    monkeypatch.setattr(service, "TEMPORARY", (), raising=False)           # (this test is in a temporary folder)
     for k in ("TMPDIR", "TEMP", "TMP"):
         monkeypatch.setenv(k, str(tmp_path / "t"))
     project, conda = home / "w" / "project", str(home / "miniconda3" / "bin")
@@ -221,6 +221,11 @@ def test_a_coordinator_gets_no_folder_of_the_project_in_its_paths(home, tmp_path
     for cwd in (home, os.path.abspath(os.sep)):             # (then pyenv and conda are in "the project")
         monkeypatch.chdir(cwd)
         assert service.server_env()["PATH"].split(os.pathsep) == [conda, system]
+    (home / "w" / "other" / "src").mkdir(parents=True)      # (its .venv is still active in another folder, or above this one)
+    os.makedirs(str(home / "w" / "other" / "node_modules" / ".bin"))
+    monkeypatch.setenv("PATH", os.pathsep.join([venv, str(home / "w" / "other" / "node_modules" / ".bin"), conda, system]))
+    monkeypatch.chdir(home / "w" / "other" / "src")
+    assert service.server_env()["PATH"].split(os.pathsep) == [conda, system]
     monkeypatch.chdir(project)
     monkeypatch.setenv("PATH", venv)
     assert service.server_env()["PATH"] == (os.defpath if os.name != "nt" else "")

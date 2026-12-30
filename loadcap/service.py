@@ -162,8 +162,9 @@ TEMPORARY = ("/tmp", "/var/tmp", "/var/folders", "/dev/shm")
 
 def _outside(path):
     """PATH or PYTHONPATH without the folders where a command in an agent's sandbox may be able to write: relative ones, those of
-    the project (the current folder, or the Git repository around it) and temporary ones. When the project is the home folder
-    itself, its folders stay, since pyenv and conda are there, but no .venv, venv or node_modules. (As in agents/hooks/run.sh.)"""
+    the project (the current folder, or the Git repository around it), temporary ones, and every .venv, venv and node_modules:
+    they may belong to another project, or lie above the current folder. When the project is the home folder itself, its other
+    folders stay, since pyenv and conda are there. (Nearly as in agents/hooks/run.sh.)"""
     def real(p):
         return os.path.normcase(os.path.realpath(p))
 
@@ -202,7 +203,7 @@ def _outside(path):
         if not os.path.isabs(p):
             return False
         names = (os.path.normcase(p), real(p))      # (a link in the project that leads out of it can be changed too)
-        if in_home and any({".venv", "venv", "node_modules"} & set(n.split(os.sep)) for n in names):
+        if any({".venv", "venv", "node_modules"} & set(n.split(os.sep)) for n in names):
             return False
         return not any(same(d) in never for n in names for d in up(n))
     return os.pathsep.join(p for p in path.split(os.pathsep) if stays(p))
