@@ -28,7 +28,10 @@ class WaitingMixin(object):
             j = self.job(g["job_id"], must=False) if g["job_id"] else None
             by.append({"job_id": g["job_id"], "label": j["label"] if j else None, "since": g["granted_at"],
                        "cpu_cores": g["cpu_cores"], "ram_gb": g["ram_gb"]})
+        head = self._guess_head
         for l in waiting:
             if l["backend"] == "mac":
+                self.fit_guess(l, held)         # (its reason speaks of the size that it would start with)
+                self._guess_head = head         # (looking changes nothing: the scheduler counts how long the first one waits)
                 l.update(free=free, held_by=by)
         return rows

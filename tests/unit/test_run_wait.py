@@ -144,3 +144,16 @@ def test_no_line_says_that_less_than_nothing_would_stay_free(tmp_path):
     c.request_lease({"session_id": sid, "cpu_cores": 1, "ram_gb": 30})
     lease = c.request_lease({"session_id": sid, "cpu_cores": 1, "ram_gb": 30})
     assert (lease["status"], lease["reason"]) == ("queued", "would leave 0.0 GB free, under the 8 GB headroom")
+
+
+def test_a_waiting_guess_is_shown_with_the_size_that_its_reason_speaks_of(tmp_path):
+    """One line said "needs 1.0 GB, and other programs leave 0.9 GB" and the next, of the same wait, "needs 2 cores and 2 GB"."""
+    c = Core(DB(str(tmp_path / "w.db")))
+    c.mac = dict(c.mac, cores=8, ram_total_gb=8.0, ram_available_gb=1.4)
+    sid = c.register_session({"name": "a"})["session_id"]
+    ids = [c.request_lease({"session_id": sid, "cpu_cores": 2, "ram_gb": 2, "guessed": ["ram_gb"]})["lease_id"] for _ in range(2)]
+    first = c._guess_head
+    rows = c.explain_waits(c.db.q("SELECT * FROM leases WHERE status='queued' ORDER BY created_at"))
+    assert rows[0]["reason"].startswith("would leave 0.4 GB free") and rows[0]["ram_gb"] == 1.0
+    # (what it asks for is kept, and so is how long the first one has waited)
+    assert c.db.one("SELECT ram_gb FROM leases WHERE id=?", (ids[0],))["ram_gb"] == 2.0 and c._guess_head == first and first[0] == ids[0]
