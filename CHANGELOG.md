@@ -17,7 +17,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On a computer with little free memory, the memory guard no longer stops the only running build just for using more than the part of its guessed size that was free. With the usual 8 GB for `cargo build`, that could happen in every run.
 - After an upgrade, `loadcap shutdown` also stops an older loadcap whose pid file names another process. It said "left it alone", and the old version kept running.
 - `loadcap doctor` says when the plugin of Claude Code or Codex is older than loadcap, and names the lines that update it.
-- On an overloaded computer, `loadcap run` waits up to about a minute for a coordinator that is slow to answer. After a few seconds it took its own coordinator for another program and ran every command at once, outside the queue. `loadcap status` and `loadcap doctor` no longer call it another program either.
+- On an overloaded computer, `loadcap run` waits up to about a minute for a coordinator that is slow to answer or to start. After a few seconds it took its own coordinator for another program and ran every command at once, outside the queue. `loadcap status`, `loadcap doctor` and `loadcap init` no longer call it another program either. Commands that begin at the same moment no longer start two coordinators.
 - `loadcap status` no longer shows "CPU 0.0%" now and then on a busy computer. On macOS and Linux the CPU cap uses the same reading.
 
 ## [0.5.0] - 2026-12-30

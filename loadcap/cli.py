@@ -73,7 +73,7 @@ def ensure_up():
     if service.sandboxed():
         service.problem = "it cannot be started from inside this agent's sandbox"
         return False        # (it may well run: sandbox_queue.connect finds out)
-    return service.start(quiet=True, wait=20) or service.only_slow()
+    return service.start(quiet=True, wait=20) or service.only_slow(started=True)
 
 
 # --------------------------------------------------------------------------------------------- status

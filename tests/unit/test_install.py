@@ -96,7 +96,7 @@ def test_init_after_an_upgrade_restarts_the_running_agent(default_instance, monk
     def launchctl(*args):
         calls.append(args[0])
         if args[0] == "print":
-            return subprocess.CompletedProcess(args, 0 if loaded[0] else 113, "", "")
+            return subprocess.CompletedProcess(args, 0 if loaded[0] else 113, "state = running" if loaded[0] else "", "")
         loaded[0] = args[0] != "bootout"
         return subprocess.CompletedProcess(args, 0, "", "")
     monkeypatch.setattr(service, "_launchctl", launchctl)
@@ -104,6 +104,9 @@ def test_init_after_an_upgrade_restarts_the_running_agent(default_instance, monk
     calls.clear()
     assert install.install_service().startswith("launchd agent")        # the file has not changed
     assert [c for c in calls if c != "print"] == ["bootout", "bootstrap"]
+    monkeypatch.setattr(service, "is_mac", lambda: True)
+    monkeypatch.setattr(service, "port_busy", lambda: True)             # (ours, too slow to answer: no other program)
+    assert install.install_service().startswith("launchd agent")
 
 
 def test_install_replaces_a_coordinator_started_without_the_service(home, monkeypatch):

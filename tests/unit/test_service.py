@@ -164,8 +164,28 @@ def test_a_start_that_took_too_long_is_still_waited_for(monkeypatch):
     slow = iter((False, True))
     monkeypatch.setattr(service, "healthy", lambda **k: False)
     monkeypatch.setattr(service, "start", lambda **k: False)
-    monkeypatch.setattr(service, "only_slow", lambda: next(slow))
+    monkeypatch.setattr(service, "only_slow", lambda **k: next(slow))
     assert cli.ensure_up() is True
+
+
+def test_one_that_is_still_starting_is_waited_for(instance, monkeypatch):
+    """No port yet when the time was up: every command ran at once, and the next one started a second coordinator."""
+    code = "import time; time.sleep(120)"
+    monkeypatch.setattr(service, "server_argv", lambda: [sys.executable, "-c", code, "-m", "loadcap.server"])
+    monkeypatch.setattr(service, "healthy", lambda *a, **k: False)
+    start = service.start
+    monkeypatch.setattr(service, "start", lambda **k: start(quiet=True, wait=0.5))
+    try:
+        assert cli.ensure_up() is True
+        with open(service.pid_file()) as f:
+            pid = int(f.read())
+        assert cli.ensure_up() is True
+        with open(service.pid_file()) as f:
+            assert int(f.read()) == pid
+    finally:
+        service.stop_detached()
+    monkeypatch.setattr(service, "server_argv", lambda: [sys.executable, "-c", "raise SystemExit(1)"])
+    assert cli.ensure_up() is False       # (this one has ended)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows gives a timeout")
@@ -177,6 +197,13 @@ def test_a_port_where_too_many_wait_is_taken(instance, monkeypatch, error):
     assert service.port_busy() is True
     monkeypatch.setenv("LOADCAP_URL", "http://192.0.2.1:7777")
     assert service.port_busy() is False
+
+
+def test_a_lock_that_names_nobody_yet_is_respected(instance, monkeypatch):
+    """Two commands at the same moment each started a coordinator, and the pid file could name the one that ended."""
+    os.makedirs(os.path.join(service.home(), "run", "start.lock"))
+    monkeypatch.setattr(service, "server_argv", lambda: pytest.fail("a second one was started"))
+    assert service.start(quiet=True, wait=0.5) is False
 
 
 def test_none_is_started_when_another_callers_has_just_come_up(instance, monkeypatch):

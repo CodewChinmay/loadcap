@@ -203,25 +203,43 @@ def port_busy():
         return False
 
 
-def only_slow():
+def _service_runs():
+    owner = _service_owns_default()
+    return (owner == "launchd" and not _between_restarts(owner) or
+            owner == "systemd" and subprocess.run(["systemctl", "--user", "is-active", "--quiet", UNIT], capture_output=True,
+                                                  timeout=20).returncode == 0)
+
+
+def _starting():
+    """Is the coordinator that was started without a service, and gave no answer in time, still there? (_spawn_detached keeps its lock.)"""
+    try:
+        with open(os.path.join(home(), "run", "start.lock", "pid")) as f:
+            return is_our_coordinator(int(f.read()))
+    except (OSError, ValueError):
+        return False
+
+
+def only_slow(started=False):
     """Asked when there was no answer: does our own coordinator run all the same, as far as its process says, and have the port? On
-    a machine that is out of breath it takes its time, and that is when the queue matters most."""
-    if not _own_url() or not port_busy():
+    a machine that is out of breath it takes its time, and that is when the queue matters most. started: start() has just been
+    tried, and one that is still starting has no port yet."""
+    if not _own_url():
+        return False
+    busy = port_busy()
+    if not busy and not started:
         return False
     try:
-        owner = _service_owns_default()
-        runs = (owner == "launchd" and not _between_restarts(owner) or
-                owner == "systemd" and subprocess.run(["systemctl", "--user", "is-active", "--quiet", UNIT], capture_output=True,
-                                                      timeout=20).returncode == 0)
+        if _service_runs():
+            return True
     except subprocess.TimeoutExpired:       # (as slow as everything else there)
-        runs = True
-    if not runs:
-        try:
-            with open(pid_file()) as f:
-                runs = is_our_coordinator(int(f.read()))
-        except (OSError, ValueError):
-            pass
-    return runs
+        return True
+    if not busy:
+        return _starting()
+    try:
+        with open(pid_file()) as f:
+            return is_our_coordinator(int(f.read()))
+    except (OSError, ValueError):
+        return False
 
 
 def port_taken():
@@ -345,7 +363,8 @@ def _wait_for_other(lock, wait):
 
 def _spawn_detached(wait):
     """Start the coordinator without a service. -> (it answers, it exited by itself). A lock directory (mkdir is
-    atomic) keeps two callers from each starting one; a lock older than a minute, or whose owner is gone, is stale."""
+    atomic) keeps two callers from each starting one; a lock older than a minute, or whose owner is gone, is stale. One that
+    names no owner yet was made just now, unless it is older than 5 s."""
     run_dir = os.path.join(home(), "run")
     os.makedirs(run_dir, exist_ok=True)
     os.makedirs(os.path.dirname(log_path()), exist_ok=True)
@@ -353,22 +372,21 @@ def _spawn_detached(wait):
     try:
         os.mkdir(lock)
     except FileExistsError:
+        age = 999
         try:
             age = time.time() - os.stat(lock).st_mtime
             with open(os.path.join(lock, "pid")) as f:
                 owner = int(f.read().strip() or 0)
         except (OSError, ValueError):
-            age, owner = 999, 0
-        alive = False
-        if owner:
-            alive = system.pid_exists(owner)
-        if age < 60 and alive:
+            owner = 0
+        if (age < 60 and system.pid_exists(owner)) if owner else age < 5:
             return _wait_for_other(lock, wait)
         shutil.rmtree(lock, ignore_errors=True)
         try:
             os.mkdir(lock)
         except FileExistsError:
             return _wait_for_other(lock, wait)
+    p, up = None, False
     try:
         with open(os.path.join(lock, "pid"), "w") as f:
             f.write(str(os.getpid()))
@@ -381,9 +399,11 @@ def _spawn_detached(wait):
             f.write(str(p.pid))
         with open(os.path.join(lock, "pid"), "w") as f:
             f.write(str(p.pid))
-        return wait_healthy(wait, until=lambda: p.poll() is not None), p.poll() is not None
+        up = wait_healthy(wait, until=lambda: p.poll() is not None)
+        return up, p.poll() is not None
     finally:
-        shutil.rmtree(lock, ignore_errors=True)
+        if up or p is None or p.poll() is not None:     # (else it is still starting, and nobody is to start another)
+            shutil.rmtree(lock, ignore_errors=True)
 
 
 def stop(quiet=False):
