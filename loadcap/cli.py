@@ -148,7 +148,7 @@ def cmd_status(args):
             if position:
                 extra.append("number %s in the queue" % position)
             if reason:
-                extra.append(reason)
+                extra += filter(None, [reason, state == "queued" and run_wait.ends(reason)])
             tag = " [%s]" % ", ".join(extra) if extra else ""
             pid = "-" if gone else str(j.get("pid") or "-")     # (an exited job's last pid may belong to someone else now)
             label = run_wait.plain(j["label"], 200)

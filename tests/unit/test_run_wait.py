@@ -1,6 +1,8 @@
 """The line `loadcap run` prints while its lease is queued, and the fields GET /leases has for it."""
 import io
 
+import pytest
+
 from loadcap import run_wait
 from loadcap.core import Core
 from loadcap.db import DB
@@ -100,3 +102,22 @@ def test_ago_switches_to_days_at_24_hours():
     assert run_wait.ago(86400) == "1 d 0 h"
     assert run_wait.ago(21 * 86400 + 600) == "21 d 0 h"
     assert run_wait.ago(21 * 86400 + 7200) == "21 d 2 h"
+
+
+@pytest.mark.parametrize("reason,ends", [
+    ("swap/RAM guard is active: only 0.4 GB free, under the 1.5 GB headroom", "it starts by itself once enough memory is free"),
+    ("needs 4.0 GB, and other programs leave 2.2 GB for a job: waiting is unlikely to help", "it starts by itself once about 1.8 GB more is free"),
+    ("swap/RAM guard is active: swap in use (300 MB)", None), ("would leave 2.9 GB free, under the 8 GB headroom", None), (None, None)])
+def test_what_ends_a_wait_for_memory(reason, ends):
+    assert run_wait.ends(reason) == ends
+    assert (ends or "by itself") in run_wait.describe(dict(LEASE, reason=reason, held_by=[]), 1065.0) or not ends
+
+
+def test_status_says_it_too(monkeypatch, capsys):
+    from loadcap import cli
+    reason = "swap/RAM guard is active: only 0.4 GB free, under the 1.5 GB headroom"
+    st = {"jobs": [{"id": "j_1", "state": "queued", "label": "npm test", "pid": None}], "leases": [dict(LEASE, id="l", job_id="j_1", reason=reason)],
+          "queue": [{"id": "l", "job_id": "j_1", "position": 1, "reason": reason}], "mac": {"cores": 8}, "settings": {}}
+    monkeypatch.setattr(cli, "api", lambda *a, **kw: st)
+    cli.cmd_status(None)
+    assert reason + ", it starts by itself once enough memory is free]" in capsys.readouterr().out

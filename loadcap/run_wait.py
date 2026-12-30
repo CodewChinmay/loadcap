@@ -36,6 +36,16 @@ def short_of(reason):
     return max(0.1, float(m.group(1)) - float(m.group(2))) if m else None
 
 
+def ends(reason):
+    """What ends a wait for memory whose end nobody knows, or None: "waiting is unlikely to help" and "guard is active" alone
+    sound as if somebody had to start the job again."""
+    more_gb = short_of(reason)
+    if more_gb is not None:
+        return "it starts by itself once about %.1f GB more is free" % more_gb
+    # (in strict mode, swap that is in use counts too: more free memory doesn't end that)
+    return "it starts by itself once enough memory is free" if "guard is active" in (reason or "") and "swap in use" not in reason else None
+
+
 def describe(lease, now):
     """One line about a queued lease as GET /leases shows it. An older coordinator sends fewer fields: they are left out."""
     reason = lease.get("reason") or "machine busy"
@@ -48,9 +58,8 @@ def describe(lease, now):
     if lease.get("position"):
         head += ", number %d in the queue" % lease["position"]
     parts = ["%s (%s)" % (head, plain(reason, 200))]
-    more_gb = short_of(reason)
-    if more_gb is not None:         # (the reason names the sizes)
-        parts.append("it starts by itself once about %.1f GB more is free. Ctrl-C ends the wait" % more_gb)
+    if short_of(reason) is not None:        # (the reason names the sizes)
+        parts.append(ends(reason) + ". Ctrl-C ends the wait")
         return "loadcap run: %s" % "; ".join(parts)
     if lease.get("cpu_cores") is not None and lease.get("ram_gb") is not None:
         need = "needs %s and %g GB" % (cores(lease["cpu_cores"]), round(lease["ram_gb"], 1))
@@ -65,6 +74,7 @@ def describe(lease, now):
         parts.append("held by '%s' (running %s)%s" % (plain(first.get("label")) or "a job", ago(now - (first.get("since") or now)), more))
     elif held is not None:
         parts.append("no loadcap job is running")
+    parts += filter(None, [ends(reason)])
     return "loadcap run: %s" % "; ".join(parts)
 
 
