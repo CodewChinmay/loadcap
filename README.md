@@ -1,15 +1,21 @@
 # loadcap
 
-**A local queue for builds and tests across coding agents and terminals.**
+**Your coding agents all build at once. loadcap makes them take turns.**
 
 Several builds at once can slow a computer to a crawl or run it out of memory. Put `loadcap run --` before each one:
-it starts when its CPU and RAM requests fit, and waits when they don't. Agents can [do this themselves](#how-agents-use-it).
+it starts when its CPU and RAM requests fit, and waits when they don't. For Claude Code and Codex, a
+[hook](#a-hook-that-wraps-commands-for-the-agent) can do that.
+
+**See a job wait, without installing anything.** On macOS or Linux with [uv](https://docs.astral.sh/uv/getting-started/installation/).
+It takes a few seconds, changes no agent's files and stops loadcap again; a small folder, `~/.loadcap`, stays.
 
 ```bash
-brew install ibrahem-al/tap/loadcap
+uvx --from git+https://github.com/Ibrahem-al/loadcap \
+  sh -c 'loadcap start && loadcap doctor; loadcap shutdown'
 ```
 
-On macOS. [Linux and Windows](#install) · [Try the queue](#quickstart) · [When it helps, when it only costs time](#benchmark)
+**Keep it:** `brew install ibrahem-al/tap/loadcap`, then `loadcap init`, which asks before it sets up your agents.
+[Linux and Windows](#install) · [When it helps, when it only costs time](#benchmark) · [Remove it](#uninstall)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/assets/readme-demo-dark.svg">
@@ -57,6 +63,9 @@ an `ok` line for the queue. If it’s busy, `loadcap status` shows what’s runn
 [Troubleshooting](docs/faq.md#it-does-not-start-or-loadcap-run-says-coordinator-unavailable)
 
 Keep the coordinator running for the examples below. To end the trial, run `loadcap shutdown`.
+
+Tried it? [One sentence](https://github.com/Ibrahem-al/loadcap/discussions/103) about your computer and your agents helps us,
+also when loadcap didn't help you.
 
 <a id="watch-a-build-wait-for-just-enough-room"></a>
 ### Run a build of your own
