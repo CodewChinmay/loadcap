@@ -55,25 +55,17 @@ an `ok` line for the queue. If it’s busy, `loadcap status` shows what’s runn
 
 Keep the coordinator running for the examples below. To end the trial, run `loadcap shutdown`.
 
-### Watch a build wait for just enough room
+<a id="watch-a-build-wait-for-just-enough-room"></a>
+### Run a build of your own
 
-With a fresh queue, try this in a project where you already run `npm run build`.
-Two placeholders each ask for half the cores, then sleep. The last line runs your real build.
-loadcap picks the memory for it: the usual amount for such a build, or less if there is less.
+In several projects or Git worktrees at once:
 
 ```bash
-half=$(( $(getconf _NPROCESSORS_ONLN) / 2 ))
-loadcap run --strict --cpu "$half" --ram 0.1 --label api -- sleep 6 &
-loadcap run --strict --cpu "$half" --ram 0.1 --label ui -- sleep 10 &
-sleep 1
-loadcap status
-loadcap run --strict --cpu 2 --label web -- npm run build
+loadcap run -- npm run build
 ```
 
-Look for `api` and `ui` running together, then `queued` and `waiting for CPU cores` from the build.
-Once `api` finishes, `web` can start while `ui` is still running. If memory is short, it starts when both have ended,
-up to 30 seconds later.
-This works across separate terminals too.
+It says how much room it takes, such as `4 cores and 4 GB (usual for npm run build)`. Builds that fit run side by side, so on a big
+computer none may have to wait. One that waits says for what. You get its output and exit code.
 
 ### Size a job and set limits
 
@@ -191,7 +183,8 @@ loadcap agents install --codex --claude --hooks
 - In [Codex’s default sandbox](docs/agent-integration.md#codex-and-its-sandbox), `loadcap run` can queue
   if the coordinator is already running. `loadcap status` shows a short view there. Use a regular terminal for the other controls.
 - Review and trust the hook when Codex next starts.
-- Time spent in the queue counts toward the agent's own command timeout.
+- A long wait is normally no problem for Codex and Claude Code. For an agent that ends slow commands, `export LOADCAP_MAX_WAIT=90` before you
+  start it: the command then [gives up in time and keeps its place](docs/agent-integration.md#giving-up-after-a-while---max-wait).
 
 Alternatively, install the hook and skill as a plugin. Choose the line for your agent.
 
@@ -258,16 +251,12 @@ agent / shell ──loadcap run──▶ coordinator (127.0.0.1:7777, SQLite in 
 - **Local only.** The coordinator binds `127.0.0.1`. Requests whose `Host` or `Origin` is not local are
   refused, so a web page in your browser cannot drive it (DNS rebinding, cross-site requests).
 - **No root.** It runs as you and only signals your own processes.
-- **Which processes can it signal?** The coordinator's signals go out from two functions only (`_signal_job` and
-  `_throttle_signal`, enforced by a test that walks the source). For queued jobs the target is a process group the
-  coordinator launched, or a pid or process group a job reported as its own (`self_pid` / `self_pgid`:
-  the training client and `loadcap run` do this), and is bound to its exact start time, so a reused pid
-  is never hit. If the coordinator dies while something is frozen, a tiny watchdog process continues it.
-  If you enable [`throttle_agent_duty`](docs/faq.md#does-loadcap-throttle-applications-it-did-not-launch),
-  loadcap can also pause and continue busy agent children outside the queue.
-  `loadcap leftovers --stop` asks before ending processes outside the queue.
+- **Which processes can it pause or end?** Only jobs that run through it or report to it, each checked by its start time, so a new process with an old number is never hit.
+  Two exceptions: `loadcap leftovers --stop` ends what agents left running, after a question, and
+  [`throttle_agent_duty`](docs/faq.md#does-loadcap-throttle-applications-it-did-not-launch), off by default, pauses agents' busy commands for moments.
+  If the coordinator dies while a job is paused, a small watchdog lets it go on. [How that is made sure](docs/architecture.md)
 - **What that does and does not protect against.** The API has no authentication: any program running as
-  you can call it, and the pid binding is a safety invariant against mistakes (a stale pid, a reused pid,
+  you can call it, and that check guards against mistakes (a stale pid, a reused pid,
   a job that ended), not proof of who is calling. A local process that lies in a report can get loadcap to
   signal a process of yours, which it could also signal itself.
 - **Relaunching is off by default.** Pressing Resume on a job whose process has exited could have the
