@@ -24,8 +24,8 @@ loadcap run --cpu 4 --ram 6 --label "web build" -- npm run build
   start the command a second time, and don't go around the queue. If your shell tool has a time limit, run it in the background.
 - Leave quick commands alone, and servers that stay up, such as a dev server.
 
-If `loadcap` isn't installed, run the command as usual. You can mention once that `/loadcap:setup` helps to set it up. Don't
-install it yourself. If the person wants a command without the queue, do that.
+If `loadcap` isn't installed or doesn't run, run the command as usual. You can mention once that this plugin's README says how to set
+it up. Don't install or start it yourself. If the person wants a command without the queue, do that.
 
 ## Show and steer jobs
 

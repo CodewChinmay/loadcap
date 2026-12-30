@@ -244,7 +244,7 @@ def test_directory_plugin_holds_only_what_claudes_directory_takes():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     top = os.path.join(root, "packaging", "claude-directory")
     files = sorted(os.path.relpath(os.path.join(d, f), top).replace(os.sep, "/") for d, _, fs in os.walk(top) for f in fs)
-    texts = ["README.md", "TERMS.md", "skills/loadcap/SKILL.md", "skills/setup/SKILL.md"]
+    texts = ["README.md", "TERMS.md", "skills/loadcap/SKILL.md"]       # no setup skill: the directory refuses what changes the computer
     assert files == sorted([".claude-plugin/icon.png", ".claude-plugin/plugin.json"] + texts)
     with open(os.path.join(top, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
         manifest = json.load(f)
