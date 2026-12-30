@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,9 @@ def api(url, method, path, body=None):
 
 
 def main():
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, signal.default_int_handler)
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=7870)
     ap.add_argument("--hold", type=float, default=900)
