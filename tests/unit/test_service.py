@@ -93,6 +93,22 @@ def test_start_shows_the_reason_when_the_coordinator_exits(instance, tmp_path, m
     assert "refusing: because" in err and "coordinator.log" in err and "old line" not in err
 
 
+def test_shutdown_ends_a_coordinator_that_the_pid_file_does_not_name(instance, monkeypatch, tmp_path):
+    """A second one that ended at once can have left its pid there. After an upgrade the old version could then not be stopped,
+    although `loadcap doctor` said to."""
+    assert service.start(quiet=True, wait=60)
+    with open(service.pid_file()) as f:
+        pid = int(f.read())
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    with open(service.pid_file(), "w") as f:
+        f.write(str(gone.pid))
+    with monkeypatch.context() as m:        # (one that works in another data folder is not ours to stop)
+        m.setenv("LOADCAP_HOME", str(tmp_path))
+        assert service.stop(quiet=True) is False and service.is_our_coordinator(pid)
+    assert service.stop(quiet=True) and not service.is_our_coordinator(pid)
+
+
 def test_a_port_without_its_own_data_folder_says_to_set_both(instance, home, monkeypatch, capsys):
     monkeypatch.delenv("LOADCAP_HOME")
     err = failed_start(capsys, at_most=5)

@@ -371,6 +371,21 @@ def stop(quiet=False):
     return True
 
 
+def _unnamed():
+    """Our coordinator, when the pid file doesn't name it: a `loadcap run` that gets no answer for a moment starts another one,
+    whose pid is written there and which ends at once, as the port is taken. The one that answers says who it is; it counts
+    only if it works in this data folder. -> its pid, or None"""
+    if _service_owns_default():         # (the login service's: only that ends it for good)
+        return None
+    try:
+        import psutil
+        with urlopen(url() + "/state", timeout=5) as r:
+            pid = json.loads(r.read().decode())["server"]["pid"]
+        return pid if is_our_coordinator(pid) and os.path.samefile(psutil.Process(pid).cwd(), home()) else None
+    except Exception:
+        return None
+
+
 def stop_detached(say=lambda *a: None):
     """Stop the coordinator that was started without a service, if there is one. -> was there one?"""
     stopped, pid = False, None
@@ -379,7 +394,9 @@ def stop_detached(say=lambda *a: None):
             pid = int(f.read().strip())
     except (OSError, ValueError):
         pid = None
-    if pid and is_our_coordinator(pid):
+    if not pid or not is_our_coordinator(pid):
+        pid = _unnamed()
+    if pid:
         wait_for_rest = system.when_ended(pid)
         os.kill(pid, signal.SIGTERM)
         for _ in range(20):
