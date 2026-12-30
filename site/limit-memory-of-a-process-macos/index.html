@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Limit memory per process on macOS: why ulimit -v fails</title>
-<meta name="description" content="ulimit -v fails on macOS with “invalid argument”. Here is what works instead: runtime heap limits, fewer workers, a Linux container, or not starting the job yet.">
+<meta name="description" content="ulimit -v fails on macOS with “invalid argument”. taskpolicy -m limits one program, but not what it starts. For builds: a heap limit, fewer workers or a container.">
 <link rel="canonical" href="https://ibrahem-al.github.io/loadcap/limit-memory-of-a-process-macos/">
 <meta property="og:url" content="https://ibrahem-al.github.io/loadcap/limit-memory-of-a-process-macos/">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="loadcap">
 <meta property="og:title" content="Limit memory per process on macOS: why ulimit -v fails">
-<meta property="og:description" content="ulimit -v fails on macOS with “invalid argument”. Here is what works instead: runtime heap limits, fewer workers, a Linux container, or not starting the job yet.">
+<meta property="og:description" content="ulimit -v fails on macOS with “invalid argument”. taskpolicy -m limits one program, but not what it starts. For builds: a heap limit, fewer workers or a container.">
 <meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -26,7 +26,7 @@
   "@context": "https://schema.org",
   "@type": "TechArticle",
   "headline": "Limit the memory of a process on macOS",
-  "description": "ulimit -v fails on macOS with \u201cinvalid argument\u201d. Here is what works instead: runtime heap limits, fewer workers, a Linux container, or not starting the job yet.",
+  "description": "ulimit -v fails on macOS with \u201cinvalid argument\u201d. taskpolicy -m limits one program, but not what it starts. For builds: a heap limit, fewer workers or a container.",
   "url": "https://ibrahem-al.github.io/loadcap/limit-memory-of-a-process-macos/",
   "image": "https://ibrahem-al.github.io/loadcap/og.png",
   "datePublished": "2026-12-25",
@@ -55,7 +55,9 @@
 <div class="head"><div class="wrap">
 <h1>Limit the memory of a process on macOS</h1>
 <div class="answer">
-<p>macOS has no dependable command for this. <code>ulimit -v</code> fails with “invalid argument”. What works is a limit inside the program, such as Node’s <code>--max-old-space-size</code>, fewer parallel workers, or running the job in a Linux container that has a memory limit.</p>
+<p>For one program, use <code>taskpolicy</code>. The number is in MiB:</p>
+<div class="code"><pre tabindex="0"><code>taskpolicy -m 4096 ./program</code></pre></div>
+<p>macOS kills it when it needs more. But the limit does not cover other programs that it starts, so it does nothing for <code>npm run build</code>. There, set a limit inside the tool, use fewer workers, or run the job in a Linux container. <code>ulimit -v</code> fails with “invalid argument”.</p>
 </div>
 </div></div>
 <div class="wrap cols">
@@ -71,18 +73,28 @@
 <div class="text">
 <h2 id="what-does-not-work">What does not work</h2>
 <h3>ulimit</h3>
-<p>The option exists, but the system refuses the value. On macOS 27.2:</p>
+<p>The option exists, but the system refuses any useful value. On macOS 27.2:</p>
 <pre tabindex="0"><code>$ ulimit -v 4000000
 zsh:ulimit:1: setrlimit failed: invalid argument
 $ ulimit -v
 unlimited</code></pre>
-<p>In bash the message is <code>cannot modify limit: Invalid argument</code>. We got the same refusal for <code>ulimit -d</code>, and zsh does not accept <code class="flag">-m</code> at all. In a script this is easy to miss: the error scrolls past, and the next command runs without a limit.</p>
+<p>In bash the message is <code>cannot modify limit: Invalid argument</code>. We got the same refusal for <code>ulimit -d</code> and, in bash, for <code>ulimit -m</code> (zsh does not know <code class="flag">-m</code>). Python’s <code>resource.setrlimit</code> is refused too, with a misleading text: <code>current limit exceeds maximum limit</code>.</p>
+<p>The reason: <code class="flag">-v</code> counts reserved addresses, not used memory. On Apple silicon even a small program has about 400 GB of them, and macOS <a href="https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_resource.c">refuses a limit below what is already reserved</a>. It accepted 500000000, which is 477 GB and of no use.</p>
+<p>In a script this is easy to miss: the error scrolls past, and the next command runs without a limit.</p>
 <p><code>ulimit -t</code>, for CPU seconds, does work. It is useful against a process that hangs in a loop, but it says nothing about memory.</p>
 
-<h3>taskpolicy -m</h3>
-<p>The manual page describes <code class="flag">-m</code> as a memory limit in MiB. In our test, <code>taskpolicy -m 100</code> did not stop a Python script from filling 300 MB and exiting normally. Do not count on it.</p>
-
 <h2 id="what-works">What works</h2>
+<h3>taskpolicy -m, for a single program</h3>
+<div class="code"><pre tabindex="0"><code>taskpolicy -m 4096 node build.js</code></pre></div>
+<p>It needs no <code>sudo</code>. In our test with <code class="flag">-m 100</code>, a Python script that filled 300 MB was killed at 100 MB, with <a href="/loadcap/exit-code-137-killed/">exit code 137</a>. The program gets no chance to clean up.</p>
+<p>The limit holds only for the program that you name. These ran past it as if it were not there:</p>
+<ul>
+<li>a command that starts others: <code>npm run build</code>, <code>sh -c "…"</code>, or a program’s own worker processes;</li>
+<li>a script whose first line is <code>#!/usr/bin/env node</code>. Write <code>node</code> and the path of the script instead;</li>
+<li>Apple’s own <code>python3</code>, which starts a second program. A Python from uv was stopped.</li>
+</ul>
+<p>In <code>package.json</code>, put it directly before the program: <code>"build": "taskpolicy -m 4096 node build.js"</code>. Try it once with a limit that is too low, to see that it really stops your program.</p>
+
 <h3>A limit inside the runtime</h3>
 <p>For Node, including Next.js, Vite and most JavaScript tools:</p>
 <div class="code"><pre tabindex="0"><code>NODE_OPTIONS=--max-old-space-size=4096 npm run build</code></pre></div>
@@ -94,22 +106,24 @@ unlimited</code></pre>
 
 <h3>A Linux container</h3>
 <p>Linux can enforce a hard limit. With Docker on a Mac:</p>
-<div class="code"><pre tabindex="0"><code>docker run --rm -m 4g --memory-swap 4g -v "$PWD":/app -w /app node:24 npm run build</code></pre></div>
+<div class="code"><pre tabindex="0"><code>docker run --rm -m 4g --memory-swap 4g \
+  -v "$PWD":/app -w /app node:24 npm run build</code></pre></div>
 <p>The second number is memory and swap together. Without it, the container may use <a href="https://docs.docker.com/engine/containers/resource_constraints/">as much swap again</a>, so a build that is too large can go on slowly instead of stopping. If the container goes over 4 GB, the kernel ends a process inside it (<a href="/loadcap/exit-code-137-killed/">exit code 137</a>) and your Mac is left alone. The virtual machine behind Docker has its own memory setting, which must be larger than this. Dependencies with native code have to be installed for Linux.</p>
 <p>On a Linux machine with systemd <a href="/loadcap/limit-memory-cpu-linux-command/">you do not need a container</a>:</p>
-<div class="code"><pre tabindex="0"><code>systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 npm run build</code></pre></div>
+<div class="code"><pre tabindex="0"><code>systemd-run --user --scope \
+  -p MemoryMax=4G -p MemorySwapMax=0 npm run build</code></pre></div>
 
 <h2 id="find-out-how-much-it-needs">Find out how much it needs</h2>
 <div class="code"><pre tabindex="0"><code>/usr/bin/time -l npm run build</code></pre></div>
-<p>At the end, <code>maximum resident set size</code> is printed in bytes. It describes the largest single process, not the sum, so for a build with many workers also <a href="/loadcap/see-what-is-using-memory-mac/">watch the total while it runs</a>.</p>
+<p>At the end, <code>maximum resident set size</code> is printed in bytes. It describes the largest single process, not the sum. Ignore <code>peak memory footprint</code> below it: that leaves out everything the command started. So for a build with many workers also <a href="/loadcap/see-what-is-using-memory-mac/">watch the total while it runs</a>.</p>
 
 <section class="with">
 <h2 id="where-loadcap-fits">Where loadcap fits</h2>
 <p><a href="/loadcap/">loadcap</a> is a queue for heavy commands. You say how much memory a job needs, and it does not start until that much is free. With <code class="flag">--max-ram</code> it also ends a job that takes too much:</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --ram 6 --max-ram 8 -- npm run build</code></pre></div>
-<p>macOS does not hold this limit; a small process measures the build and everything it started many times a second. A build that fills memory fast gets a little past 8 GB before it is ended (<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/agent-integration.md#a-hard-memory-limit">how far, measured</a>). loadcap cannot make a job fit that needs more memory than your Mac has.</p>
+<p>Unlike <code>taskpolicy</code>, this covers everything the command starts. macOS does not hold this limit; a small process measures the whole build many times a second. A build that fills memory fast gets a little past 8 GB before it is ended (<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/agent-integration.md#a-hard-memory-limit">how far, measured</a>). loadcap cannot make a job fit that needs more memory than your Mac has.</p>
 </section>
-<p class="meta">macOS commands checked on macOS 27.2.1 with Apple silicon, 29 December 2026. The Docker line follows Docker’s documentation.</p>
+<p class="meta">macOS commands checked on macOS 27.2.1 with Apple silicon, 30 December 2026. The Docker line follows Docker’s documentation.</p>
 </div>
 </div>
 </article></main>

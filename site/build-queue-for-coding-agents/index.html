@@ -30,7 +30,7 @@
   "url": "https://ibrahem-al.github.io/loadcap/build-queue-for-coding-agents/",
   "image": "https://ibrahem-al.github.io/loadcap/og.png",
   "datePublished": "2026-12-28",
-  "dateModified": "2026-12-28",
+  "dateModified": "2026-12-30",
   "inLanguage": "en",
   "author": {
     "@type": "Person",
@@ -55,7 +55,9 @@
 <div class="head"><div class="wrap">
 <h1>Which build queue should coding agents share?</h1>
 <div class="answer">
-<p><strong>One build at a time?</strong> Use a lock file. For two similar builds from different terminals, use GNU <code>sem</code>. If you want to close the terminal and come back later, use Task Spooler or Pueue.</p>
+<p><strong>One build at a time?</strong> Start every build through the same lock file. The next one waits, and you still get its exit code:</p>
+<div class="code"><pre tabindex="0"><code>lockf -k /tmp/builds.lock npm run build</code></pre></div>
+<p>That is for macOS. On Linux, write <code>flock</code> instead of <code>lockf -k</code>. For two similar builds from different terminals, use GNU <code>sem</code>. If you want to close the terminal and come back later, use Task Spooler or Pueue.</p>
 <p>If a link step takes ten times the memory of a test, counting jobs can let two linkers start together. Choose Robosled for a memory budget, or loadcap, our own tool, to reserve cores as well.</p>
 </div>
 </div></div>
@@ -79,7 +81,7 @@
 <tr><th scope="row">GNU sem</th><td data-l="What limits starts">Two slots</td><td data-l="Shell saw">7</td><td data-l="Codex">Move state</td></tr>
 <tr><th scope="row">GNU Make</th><td data-l="What limits starts">Two slots in one build</td><td data-l="Shell saw">2</td><td data-l="Codex">Yes</td></tr>
 <tr><th scope="row">Task Spooler</th><td data-l="What limits starts">Two slots</td><td data-l="Shell saw">0, then 7 on wait</td><td data-l="Codex">Socket denied</td></tr>
-<tr><th scope="row">Pueue</th><td data-l="What limits starts">Two slots</td><td data-l="Shell saw">0, even on wait</td><td data-l="Codex">Socket denied</td></tr>
+<tr><th scope="row">Pueue</th><td data-l="What limits starts">Two slots</td><td data-l="Shell saw">0, then 1 on wait</td><td data-l="Codex">Socket denied</td></tr>
 <tr><th scope="row">agent-slots</th><td data-l="What limits starts">Two slots, optional load and memory rules</td><td data-l="Shell saw">7</td><td data-l="Codex">Move state</td></tr>
 <tr><th scope="row">Robosled</th><td data-l="What limits starts">Available memory</td><td data-l="Shell saw">7</td><td data-l="Codex">Move state</td></tr>
 <tr><th scope="row">loadcap</th><td data-l="What limits starts">Cores and memory</td><td data-l="Shell saw">7</td><td data-l="Codex">Yes</td></tr>
@@ -115,9 +117,9 @@ id=$(ts ./job a) &amp;&amp; ts -w "$id"</code></pre></div>
 
 <h3>Inspect a queue with Pueue</h3>
 <div class="code"><pre tabindex="0"><code>pueue parallel 2
-id=$(pueue add -p ./job a) &amp;&amp; pueue wait -q "$id"
+id=$(pueue add -p ./job a) &amp;&amp; pueue wait -q -s success "$id"
 pueue status</code></pre></div>
-<p>Start <code>pueued</code> separately and set the count once. Choose <a href="https://github.com/Nukesor/pueue/releases/tag/v4.0.5">Pueue 4.0.5, November 2026</a>, if you want to see and manage the queue. For the failing command, <code>status</code> showed <code>Failed (7)</code> even though <code>wait</code> succeeded. An agent that checks only the shell result misses the failure.</p>
+<p>Start <code>pueued</code> separately and set the count once. Choose <a href="https://github.com/Nukesor/pueue/releases/tag/v4.0.5">Pueue 4.0.5, November 2026</a>, if you want to see and manage the queue. Keep <code>-s success</code>: without it, <code>wait</code> returned 0 for the failing command, and an agent that checks only the shell result misses the failure. With it, <code>wait</code> returned 1, and <code>status</code> showed the real code, <code>Failed (7)</code>.</p>
 
 <h3>Share devices with agent-slots</h3>
 <div class="code"><pre tabindex="0"><code>slots run build -- ./job a</code></pre></div>
@@ -130,7 +132,7 @@ pueue status</code></pre></div>
 <section class="with">
 <h3>Reserve cores and memory with loadcap</h3>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 1 --ram 0.1 -- ./job a</code></pre></div>
-<p>We started <a href="/loadcap/">loadcap</a> outside Codex and set <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md"><code>max_cpu_cores</code></a> to 2. The third command waited for a core despite plenty of free memory. A reservation does not set the build’s worker count. <a href="/loadcap/limit-test-and-build-workers/">Set that in the build tool</a>. For identical jobs, <code>sem</code> saves you running a coordinator. We tested a development checkout of <a href="https://github.com/Ibrahem-al/loadcap/releases/tag/v0.5.0">0.5.0, December 2026</a>.</p>
+<p>We started <a href="/loadcap/">loadcap</a> outside Codex and set <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md"><code>max_cpu_cores</code></a> to 2. The third command waited for a core despite plenty of free memory. With <code>--cpu</code>, loadcap also asks Cargo, Go, CMake and <code>pytest -n auto</code> to start only that many workers. For other tools, <a href="/loadcap/limit-test-and-build-workers/">set the number in the build tool</a>. For identical jobs, <code>sem</code> saves you running a coordinator. We tested <a href="https://github.com/Ibrahem-al/loadcap/releases/tag/v0.5.0">0.5.0, December 2026</a>.</p>
 </section>
 
 <h2 id="sandbox">What changes inside Codex?</h2>
@@ -139,7 +141,7 @@ pueue status</code></pre></div>
 <p>Both queue servers were running, but Codex denied connections to their sockets. The lock in the working folder worked. So did Make and loadcap.</p>
 <p>Three tools needed a writable place for their files. With state under the home folder, <code>sem</code> had not started the job after ten seconds, agent-slots could not open its lock, and Robosled with <code class="flag">--strict</code> returned 75. <strong>Without that flag Robosled ran the job outside the budget</strong> and printed a warning.</p>
 <p>We repeated the test with <code>PARALLEL_HOME</code>, <code>SLOTS_HOME</code> or <code>ROBOSLED_STATE_DIR</code> pointing to a separate writable folder in the test workspace. All three then queued the jobs. Put the pool configuration in the new agent-slots folder too. If every worktree uses its own folder, each gets a separate queue.</p>
-<p class="meta">Tested 28 December 2026 on macOS 27.2.1 with Codex CLI 0.180.0. We used the sandbox command alone, without an agent session. AI helped run the tests and write this guide.</p>
+<p class="meta">Tested 28 and 29 December 2026 on macOS 27.2.1 with Codex CLI 0.180.0. We used the sandbox command alone, without an agent session. AI helped run the tests and write this guide.</p>
 </div>
 </div>
 </article></main>

@@ -165,7 +165,7 @@ lsof -a -d cwd -p 12345   # with the PID from the first command</code></pre></di
 <div class="code"><pre tabindex="0"><code>git worktree remove ../app-login
 git branch -d login      # the branch stays until you delete it
 git worktree prune       # forgets folders that were deleted by hand</code></pre></div>
-<p><code>remove</code> refuses if there are changed or untracked files. Look at them first, because adding <code class="flag">--force</code> deletes them. It does not warn about <em>ignored</em> files: a <code>.env</code> you edited there is deleted without a question. Copy it out first. <a href="/loadcap/git-worktrees-disk-space/">What you can safely delete when the disk is full</a>.</p>
+<p><code>remove</code> refuses if there are changed or untracked files. Look at them first, because adding <code class="flag">--force</code> deletes them. It does not warn about <em>ignored</em> files: a <code>.env</code> you edited there is deleted without a question. Copy it out first. <a href="/loadcap/git-worktrees-disk-space/">What you can safely delete when the disk is full</a>. On Ubuntu 26.04 and other new Linux systems, do not put worktrees in <code>/tmp</code>: <a href="/loadcap/tmp-in-ram-ubuntu-coding-agents/">it is in RAM and emptied at a restart</a>.</p>
 
 <section class="with">
 <h2 id="where-loadcap-fits">Where loadcap fits</h2>

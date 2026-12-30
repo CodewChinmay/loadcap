@@ -38,6 +38,9 @@ def table_key(words):
     """
     if not words:
         return None
+    # CMake selects its build mode with a flag, not a positional subcommand.
+    if words[0] == "cmake" and (len(words) < 2 or words[1] != "--build"):
+        return None
     subs = []
     for w in words[1:]:
         if w == "--":

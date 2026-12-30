@@ -55,7 +55,8 @@
 <div class="head"><div class="wrap">
 <h1>Exit code 137 in Codex: who killed the command?</h1>
 <div class="answer">
-<p>137 means that the command was ended with signal 9,&nbsp;<code>SIGKILL</code>. Codex sees only the number and has to guess the reason. Often it is memory, but it can also be a timeout, a stop, or a broken signature. Check it yourself in a normal terminal: inside the sandbox, Codex cannot.</p>
+<p>137 means that the command was ended with signal 9,&nbsp;<code>SIGKILL</code>. Codex sees only the number and has to guess the reason. Often it is memory, but it can also be a timeout, a stop, or a broken signature. <a href="#was-it-memory">Check it yourself</a> in a normal terminal: inside the sandbox, Codex cannot.</p>
+<p>In a hurry? Stop the other sessions and run the same command once more, alone and <a href="#fix-it-when-memory-was-the">with two workers</a>. If it passes, it was probably memory.</p>
 </div>
 </div></div>
 <div class="wrap cols">
@@ -97,7 +98,7 @@ sh -c 'kill -9 $$' | tail -1; echo $?</code></pre></div>
 <p>Do this outside Codex. In the default sandbox on a Mac, we got <code>Operation not permitted</code> from <code>ps</code>, <code>top</code> and <code>sysctl vm.swapusage</code>, and <code>log</code> said <code>Cannot run while sandboxed</code>. Only <code>memory_pressure -Q</code> worked.</p>
 
 <h3>On a Mac</h3>
-<p>When macOS kills for memory, it writes a report whose name begins with <code>JetsamEvent</code>. macOS moves older ones to a subfolder, <code>Retired</code>, so search both and compare the time:</p>
+<p>When macOS kills for memory, it usually writes a report whose name begins with <code>JetsamEvent</code>. macOS moves older ones to a subfolder, <code>Retired</code>, so search both and compare the time:</p>
 <div class="code"><pre tabindex="0"><code>ls -ltR /Library/Logs/DiagnosticReports | grep Jetsam | head -5</code></pre></div>
 <p>This prints what was killed in the newest one, why, and its size:</p>
 <div class="code"><pre tabindex="0"><code>python3 - &lt;&lt;'END'
@@ -115,11 +116,13 @@ for p in body["processes"]:
         mb = p["rpages"] * page // 2**20
         print(p["name"], p["reason"], mb, "MB")
 END</code></pre></div>
-<p><code>per-process-limit</code> means that a process went over a limit of its own and says nothing about your build. If there is no report from that time, memory is less likely. A Mac short of memory usually gets slow first: <a href="/loadcap/see-what-is-using-memory-mac/">see what is using it</a>.</p>
+<p><code>per-process-limit</code> means that a process went over a limit of its own. That says nothing about your build, unless you started it with <a href="/loadcap/limit-memory-of-a-process-macos/"><code>taskpolicy -m</code></a>. If there is no report from that time, memory is less likely but not ruled out: in our tests, macOS did not write one for every kill. A Mac short of memory usually gets slow first: <a href="/loadcap/see-what-is-using-memory-mac/">see what is using it</a>.</p>
 
 <h3>On Linux</h3>
 <div class="code"><pre tabindex="0"><code>sudo dmesg -T | grep -i 'killed process'</code></pre></div>
 <p>A line with your compiler, linker or test runner settles it. The <a href="/loadcap/exit-code-137-killed/">general guide to exit code 137</a> explains the line, and what to do in Docker and GitHub Actions.</p>
+<p>No such line? On some systems <code>systemd-oomd</code> acts before the kernel. It ends a whole group of processes, sometimes the terminal with Codex in it, and writes to its own log:</p>
+<div class="code"><pre tabindex="0"><code>journalctl -u systemd-oomd --since today</code></pre></div>
 
 <h2 id="if-it-was-not-memory">If it was not memory</h2>
 <ul>
@@ -132,8 +135,9 @@ END</code></pre></div>
 <h2 id="fix-it-when-memory-was-the">Fix it when memory was the reason</h2>
 <h3>Run the same command alone, with fewer workers</h3>
 <p>Stop the other sessions and try once more. For example:</p>
-<div class="code"><pre tabindex="0"><code>cargo test -j 2
-CARGO_BUILD_JOBS=2 cargo build</code></pre></div>
+<div class="code"><pre tabindex="0"><code>cargo build -j 2
+cargo test -j 2 -- --test-threads=2</code></pre></div>
+<p>For Cargo, <code class="flag">-j</code> limits only the compilers. How many tests run at once is a setting of its own.</p>
 <p>If it passes alone, the command is fine and the crowd was the problem. If it dies alone with two workers, one step is too big: try less debug information or a machine with more memory. <a href="/loadcap/limit-test-and-build-workers/">Flags for other tools</a>.</p>
 
 <h3>Tell Codex what 137 means</h3>
@@ -150,10 +154,10 @@ or test into another command.</code></pre></div>
 <section class="with">
 <h2 id="where-loadcap-fits">Where loadcap fits</h2>
 <p>If commands die only when several run at once, <a href="/loadcap/">loadcap</a>, our open-source tool, can queue them across sessions. Each starts when the memory it asks for is free:</p>
-<div class="code"><pre tabindex="0"><code>loadcap run --cpu 2 --ram 4 -- cargo test -j 2</code></pre></div>
+<div class="code"><pre tabindex="0"><code>loadcap run --cpu 2 --ram 4 -- cargo build -j 2</code></pre></div>
 <p>It works in Codex’s default sandbox if you start it once outside with <code>loadcap start</code>. It cannot save a single command that is too big for the machine, and it does not see the limit of a container.</p>
 </section>
-<p class="meta">Checked on 28 December 2026 with Codex CLI 0.180.0 on macOS 27.2: every command except <code>dmesg</code>, which we checked on Ubuntu 26.04 for the general guide. The search for memory reports was checked again on 29 December. Codex’s own limits are from its source code for that version.</p>
+<p class="meta">Checked on 28 December 2026 with Codex CLI 0.180.0 on macOS 27.2: every command except <code>dmesg</code>, which we checked on Ubuntu 26.04 for the general guide, and <code>journalctl</code>, which follows systemd’s documentation. The commands that need no Codex were checked again on 30 December with macOS 27.2.1. Codex’s own limits are from its source code for that version.</p>
 </div>
 </div>
 </article></main>

@@ -611,7 +611,7 @@ table (`loadcap/agents/sizes.json`):
 | `cargo build`, `xcodebuild` | half of the machine's | 8 |
 | `gradle`, `gradlew` | half | 6 |
 | `next build` | 4 | 6 |
-| `cargo test`, `check`, `clippy`, `bench`, `doc`, `install`, `nextest`; `go build`, `go test`; `swift build`, `swift test`; `ninja`, `cmake`, `bazel build`, `bazel test`; `turbo` and `nx` with `build` or `test`; `blender` | half | 4 |
+| `cargo test`, `check`, `clippy`, `bench`, `doc`, `install`, `nextest`; `go build`, `go test`; `swift build`, `swift test`; `ninja`, `cmake --build`, `bazel build`, `bazel test`; `turbo` and `nx` with `build` or `test`; `blender` | half | 4 |
 | `vite build` and other web bundlers, `npm run build`, `yarn build`, `pnpm build`, `playwright test`, `cypress run`, `pytest`, `make`, `mvn`, `dotnet`, `flutter`, `docker build`, `ffmpeg` | 4 | 4 |
 
 "Half" is for tools that start work on every core. It is at least 4 cores, as for a [learned size](#sizes-learned-from-earlier-runs).

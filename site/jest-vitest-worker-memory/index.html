@@ -55,7 +55,7 @@
 <div class="head"><div class="wrap">
 <h1>Jest worker killed or Vitest out of memory</h1>
 <div class="answer">
-<p>Run one file at a time, with other test runs stopped. Use <code class="flag">--runInBand</code> in Jest or <code class="flag">--no-file-parallelism</code> in Vitest. If you use <code>test.concurrent</code>, add <code class="flag">--maxConcurrency=1</code> too. On its own, that last option still lets several files run together.</p>
+<p>Run one file at a time, with other test runs stopped. Use <code class="flag">--runInBand</code> in Jest or <code class="flag">--no-file-parallelism</code> in Vitest. If you use <code>test.concurrent</code>, add <code class="flag">--maxConcurrency=1</code> too. <code>SIGKILL</code> means that something outside the test stopped the worker, often the system because memory ran out.</p>
 </div>
 </div></div>
 <div class="wrap cols">
@@ -82,7 +82,7 @@
 <h2 id="read-the-error-before-raising-the">Read the error before raising the heap</h2>
 <ul>
 <li><strong><code>A jest worker process (pid=…) was terminated by another process: signal=SIGKILL</code></strong>, or in Vitest 5 <strong><code>Worker exited unexpectedly with signal SIGKILL</code></strong>, means the worker was forcibly stopped. The parent can report a failed suite even if you never see exit code 137. Check for a <a href="/loadcap/exit-code-137-killed/">memory kill or a timeout</a>. Raising every worker’s heap can make the machine run out sooner. With <code class="flag">--runInBand</code> there is no worker: when we killed that process, Jest printed nothing and ended with 137. Jest also works this way without the option if there is only one test file, or up to 20 that were quick last time.</li>
-<li><strong>JavaScript heap out of memory</strong> means a Node process hit its own limit. If it still happens with one file at a time, <a href="/loadcap/javascript-heap-out-of-memory/">check the heap limit</a> and try the failing file alone by appending its path to the command.</li>
+<li><strong>JavaScript heap out of memory</strong> means a Node process hit its own limit. With workers, Jest adds <code>Jest worker ran out of memory and crashed</code>, and Vitest 5 <code>Worker exited unexpectedly with signal SIGABRT</code>. If it still happens with one file at a time, <a href="/loadcap/javascript-heap-out-of-memory/">check the heap limit</a> and try the failing file alone by appending its path to the command.</li>
 <li><strong>A worker exited unexpectedly</strong> without a signal or heap message gives you less to go on. Look earlier in the log for a native crash, an explicit process exit or an error during setup.</li>
 </ul>
 
@@ -90,7 +90,7 @@
 <p>Allow two files at once. Keep the tests inside each file running one at a time. Pick the command for your runner:</p>
 <div class="code"><pre tabindex="0"><code>npx jest <span class="flag">--maxWorkers=2</span> <span class="flag">--maxConcurrency=1</span></code></pre></div>
 <div class="code"><pre tabindex="0"><code>npx vitest run <span class="flag">--maxWorkers=2</span> <span class="flag">--maxConcurrency=1</span></code></pre></div>
-<p>We recorded start and finish times in four small files, each with two <code>test.concurrent</code> cases. With just the single-file option, the two cases overlapped in both runners. Adding <code class="flag">--maxConcurrency=1</code> stopped that. With the two-worker commands above, Vitest ran two files together and Jest ran one at a time. The worker count is an upper bound.</p>
+<p>We recorded start and finish times in four small files, each with two <code>test.concurrent</code> cases. With just the single-file option, the two cases overlapped in both runners. Adding <code class="flag">--maxConcurrency=1</code> stopped that. With the two-worker commands above, Vitest ran two files together. Jest did so on the first run, and when a file had taken more than a second the time before. After a quick run it ran the four files one at a time, without workers. The worker count is an upper bound.</p>
 <p>If the suite fails with two workers, look for expensive setup repeated in each file, such as a browser or a database server. Check for <a href="/loadcap/address-already-in-use-parallel-tests/">a shared port</a> as well. If the run passes, remove <code class="flag">--maxConcurrency=1</code> and try again. A failure only then points to work inside a file. In both <a href="https://jestjs.io/docs/cli#--maxconcurrencynum">Jest</a> and <a href="https://vitest.dev/config/maxconcurrency">Vitest</a>, a single test can still start many requests at once with <code>Promise.all</code>.</p>
 
 <h2 id="if-the-suite-grows-as-it">If the suite grows as it runs</h2>
@@ -111,7 +111,7 @@
   npx vitest run <span class="flag">--maxWorkers=2</span></code></pre></div>
 <p>Use a one-off run. A watcher can keep its reservation while it waits for edits. A queue cannot fix a leak or a file that fails on its own.</p>
 </section>
-<p class="meta">Commands checked with Node 24.22.2, Jest 30.5.2 and Vitest 5.1.2 on macOS 27.2.1, 26 and 29 December 2026.</p>
+<p class="meta">Commands checked with Node 24.22.2, Jest 30.5.2 and Vitest 5.1.2 on macOS 27.2.1, 26, 29 and 30 December 2026.</p>
 </div>
 </div>
 </article></main>

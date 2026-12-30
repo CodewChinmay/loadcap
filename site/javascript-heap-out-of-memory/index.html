@@ -102,7 +102,7 @@
 <p>So a build can work on your laptop and fail in a container with 8 GB. Where we compared Node 20, 22 and 26, they were a few percent lower.</p>
 
 <h2 id="raise-it-but-not-too-far">Raise it, but not too far</h2>
-<p><code>NODE_OPTIONS</code> reaches the Node processes your build starts, which a flag on the first command may not. The exception: the <a href="/loadcap/next-build-out-of-memory/#heap">workers of <code>next build</code></a> do not get this flag. To keep it for this project, put it in <code>package.json</code>:</p>
+<p><code>NODE_OPTIONS</code> reaches the Node processes your build starts, which a flag on the first command may not. The exception: the <a href="/loadcap/next-build-out-of-memory/#heap">workers in which <code>next build</code></a> collects page data and generates static pages do not get this flag. To keep it for this project, put it in <code>package.json</code>:</p>
 <div class="code"><pre tabindex="0"><code>"scripts": {
   "build": "NODE_OPTIONS=--max-old-space-size=8192 next build"
 }</code></pre></div>
@@ -110,7 +110,7 @@
 <ul>
 <li><strong>Leave room.</strong> The heap is not all that Node uses: buffers and native code come on top. For a machine with 2 GiB, the <a href="https://nodejs.org/api/cli.html#--max-old-space-sizesize-in-mib">Node documentation</a> suggests 1536.</li>
 <li><strong>It counts per process.</strong> Four workers may each grow to 8 GB. Lower <a href="/loadcap/limit-test-and-build-workers/">the number of workers</a> first. For <a href="/loadcap/jest-vitest-worker-memory/">Jest and Vitest</a>, you can also log heap use while running one file at a time.</li>
-<li><strong>In containers, use a share.</strong> Newer versions of Node accept <a href="https://nodejs.org/api/cli.html#--max-old-space-size-percentagepercentage"><code>--max-old-space-size-percentage=75</code></a>, which follows the container’s limit. We tried it with Node 22 and 24.</li>
+<li><strong>In containers, use a share.</strong> Node 22.21, 24.6 and later accept <a href="https://nodejs.org/api/cli.html#--max-old-space-size-percentagepercentage"><code>--max-old-space-size-percentage=75</code></a>, which follows the container’s limit. An older Node refuses to start with it.</li>
 </ul>
 
 <h2 id="native">When the flag does nothing</h2>
@@ -153,7 +153,7 @@
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 8 -- npm run build</code></pre></div>
 <p>It does not make a build smaller. If you only run one build at a time, you do not need it.</p>
 </section>
-<p class="meta">Commands and versions checked on 25 December 2026, on GitHub’s Ubuntu runners with Node 24 and on macOS 27.2.</p>
+<p class="meta">Commands and versions checked on 25 December 2026, on GitHub’s Ubuntu runners with Node 24 and on macOS 27.2, and again on macOS on 29 December.</p>
 </div>
 </div>
 </article></main>

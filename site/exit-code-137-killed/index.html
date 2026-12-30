@@ -98,7 +98,7 @@ sudo journalctl -k | grep -i 'killed process'   # same</code></pre></div>
 <li><strong><code>anon-rss</code></strong> is roughly what the process held at that moment. The name can surprise you: here <code>MainThread</code> is Node 24.</li>
 </ul>
 <p>The process that was killed is not always the one to blame. The kernel picks a large one, even if five smaller ones filled the rest.</p>
-<p><strong>No such line?</strong> Check that you can read the host’s kernel log for the time of the failure. Other possible causes include <code>kill -9</code>, <code>timeout -s KILL</code>, a container being stopped, or <code>systemd-oomd</code>, which acts before the kernel does and has its own log: <code>journalctl -u systemd-oomd</code>.</p>
+<p><strong>No such line?</strong> Check that you can read the host’s kernel log for the time of the failure. Other possible causes include <code>kill -9</code>, <code>timeout -s KILL</code>, a container being stopped, or <code>systemd-oomd</code>, which acts before the kernel does and has its own log: <code>journalctl -u systemd-oomd</code>. On Ubuntu 26.04, files in <code>/tmp</code> may be what filled the memory: <a href="/loadcap/tmp-in-ram-ubuntu-coding-agents/"><code>/tmp</code> is in RAM there</a>.</p>
 
 <h2 id="in-docker">In Docker</h2>
 <div class="code"><pre tabindex="0"><code>docker inspect -f '{{.State.OOMKilled}} {{.State.ExitCode}}' web</code></pre></div>

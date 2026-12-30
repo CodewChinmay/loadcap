@@ -93,14 +93,14 @@
 taskpolicy -B -p 12345</code></pre></div>
 <p>To start a command there:</p>
 <div class="code"><pre tabindex="0"><code>taskpolicy -b npm run build</code></pre></div>
-<p>On Apple silicon, macOS keeps background work <a href="https://eclecticlight.co/2025/05/09/what-is-quality-of-service-and-how-does-it-matter/">on the slower group of cores</a>, so the faster ones stay free for you. Disk access gets lower priority too. On a busy M5 Pro, a loop that had 96% of a core fell to 4% after the first command.</p>
+<p>On Apple silicon, macOS keeps background work <a href="https://eclecticlight.co/2025/05/09/what-is-quality-of-service-and-how-does-it-matter/">on the slower group of cores</a>, so the faster ones stay free for you. Disk access gets lower priority too. On a busy M5 Pro, a loop that had 96% of a core fell to 4% after the first command. When the Mac has little else to do, <code>top</code> can still show 100%: the process then has a slower core to itself. Our loop stayed at 99% on a quiet day.</p>
 <p>With <code class="flag">-p</code> you change that one process. Children it has already started keep their priority. If you start a command with <code>taskpolicy -b</code>, everything it starts is in the background as well.</p>
-<p>The price is time, and how much depends on what else is running. The same short calculation, three runs each, on that busy Mac:</p>
+<p>The price is time, and how much depends on what else is running. The same short calculation, three runs each, on that busy Mac (the last two rows are <code>taskpolicy</code>):</p>
 <pre tabindex="0"><code>seconds
-normal                0.42 0.46 0.57
-nice -n 20            0.39 0.45 0.67
-taskpolicy -c utility 0.56 1.25 1.67
-taskpolicy -b         0.85 1.99 2.03</code></pre>
+normal      0.42 0.46 0.57
+nice -n 20  0.39 0.45 0.67
+-c utility  0.56 1.25 1.67
+-b          0.85 1.99 2.03</code></pre>
 <p>On a quieter day <code class="flag">-b</code> took 0.8 seconds instead of 0.4. <strong>On an overloaded Mac it can almost stand still</strong>: with a load average of about 100 on 18 cores, a job of 0.2 seconds took between 1.6 and 194 seconds in six runs with <code class="flag">-b</code>, and 0.2 to 0.5 with <code>-c utility</code>. So do not use it for a command that has a timeout.</p>
 <p><code>-c utility</code> is a milder step. The manual page lists it only for starting a command, not for <code class="flag">-p</code>.</p>
 
@@ -154,9 +154,9 @@ xcodebuild -scheme App -jobs 4 build</code></pre></div>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 -- npm run build
 loadcap cap 50
 loadcap cap off</code></pre></div>
-<p>Like <code>cpulimit</code>, it slows jobs with stop and continue signals. It cannot limit an app or a process that you started without it. For a single process, the commands above are enough.</p>
+<p>Here 50 means half of the whole Mac, with other programs counted in, not half of one core. Like <code>cpulimit</code>, it slows jobs with stop and continue signals. It cannot cap an app or a process that you started without it. One side effect: while a cap slows jobs, it also moves busy commands of coding agents to the background, unless you <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md#does-loadcap-throttle-applications-it-did-not-launch">turn that off</a>. For a single process, the commands above are enough.</p>
 </section>
-<p class="meta">Everything here was run on macOS 27.2 on an M5 Pro, 25, 28 and 29 December 2026, except on Intel, which we do not have. Percentages are CPU time over five to eight seconds. Other programs were using the Mac.</p>
+<p class="meta">Run on macOS 27.2 on an M5 Pro, 25, 28 and 29 December 2026. We do not have an Intel Mac. Percentages are CPU time over five to eight seconds. Other programs were using the Mac.</p>
 </div>
 </div>
 </article></main>

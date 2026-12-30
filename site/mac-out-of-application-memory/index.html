@@ -65,6 +65,7 @@
 <li><a href="#while-the-window-is-open">While the window is open</a></li>
 <li><a href="#is-it-the-disk-or-the">Is it the disk or the memory?</a></li>
 <li><a href="#what-makes-macos-show-it">What makes macOS show it</a></li>
+<li><a href="#watchdog">The Mac restarted: watchdog timeout</a></li>
 <li><a href="#see-whether-your-build-is-the">See whether your build is the cause</a></li>
 <li><a href="#prevent">Stop it from coming back</a></li>
 <li><a href="#what-does-not-help">What does not help</a></li>
@@ -106,6 +107,16 @@ kern.memorystatus_vm_pressure_level: 1</code></pre>
 </ul>
 <p>Then <a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/kern/kern_proc.c">it looks for a process to act on</a>. If one process holds more than half of all compressed memory, it is normally killed, and that step does not open the window. Otherwise macOS acts on a large app that allows it, for example by pausing it, and <a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/kern/kern_memorystatus.c">opens the window</a>. So the same shortage can also end as <a href="/loadcap/exit-code-137-killed/">“Killed” or exit code 137</a>.</p>
 
+<h2 id="watchdog">The Mac restarted: “watchdog timeout: no checkins from watchdogd”</h2>
+<p>The system stopped responding for 90 seconds or longer, so it restarted itself. That alone does not prove a memory shortage. Look for one line in the report:</p>
+<div class="code"><pre tabindex="0"><code>grep -ho 'Compressor Info[^\\]*' \
+  /Library/Logs/DiagnosticReports/*.panic</code></pre></div>
+<ul>
+<li><strong><code>LOW swap space</code></strong>: swap was nearly used up, and macOS <a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/osfmk/vm/vm_compressor_backing_store.c">could not add a file</a>, usually because the disk was full, or had reached its limit. <a href="#disk">Free disk space</a>. In <a href="https://github.com/anthropics/claude-code/issues/119876">one public issue</a>, two people describe four such restarts, three of them with a full disk.</li>
+<li><strong><code>BAD</code></strong>: compressed memory was near its limit. <a href="#prevent">Run less at once</a>.</li>
+<li><strong>Only <code>OK</code></strong>: look elsewhere first, with <a href="https://support.apple.com/en-us/102382">Apple’s steps</a>.</li>
+</ul>
+
 <h2 id="see-whether-your-build-is-the">See whether your build is the cause</h2>
 <p>This counts what the whole Mac writes to swap while one command runs. Save it as <code>swapcheck.sh</code>:</p>
 <div class="code"><pre tabindex="0"><code>#!/bin/sh
@@ -143,7 +154,7 @@ exit $code</code></pre></div>
 <div class="code"><pre tabindex="0"><code>loadcap run --ram 6 -- npm run build</code></pre></div>
 <p>It also watches swap, and when swap grows it can stop a low-priority job. The number is your estimate, so the Mac can still swap. loadcap does not free disk space, shrink an app that has grown, or make one build fit that is too large by itself.</p>
 </section>
-<p class="meta">Commands checked on macOS 27.2.1 with Apple silicon, 29 December 2026. We did not fill a Mac’s memory to bring up the window: what triggers it comes from Apple’s kernel source, version xnu-12377.121.6.</p>
+<p class="meta">Commands checked on macOS 27.2.1 with Apple silicon, 29 December 2026. We did not fill a Mac’s memory to bring up the window or a watchdog restart: what triggers the window, and what the line in the report means, comes from Apple’s kernel source, version xnu-12377.121.6.</p>
 </div>
 </div>
 </article></main>

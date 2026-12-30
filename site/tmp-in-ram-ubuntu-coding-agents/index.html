@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>/tmp is in RAM on Ubuntu 26.04: Claude Code and Codex fill it</title>
+<meta name="description" content="See what fills /tmp, save your worktrees, then move temporary files to disk, limit the tmpfs or switch it off. And how to read the systemd-oomd log.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/tmp-in-ram-ubuntu-coding-agents/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/tmp-in-ram-ubuntu-coding-agents/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="/tmp is in RAM on Ubuntu 26.04: Claude Code and Codex fill it">
+<meta property="og:description" content="See what fills /tmp, save your worktrees, then move temporary files to disk, limit the tmpfs or switch it off. And how to read the systemd-oomd log.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "/tmp is in RAM on Ubuntu 26.04, and coding agents fill it",
+  "description": "See what fills /tmp, save your worktrees, then move temporary files to disk, limit the tmpfs or switch it off. And how to read the systemd-oomd log.",
+  "url": "https://ibrahem-al.github.io/loadcap/tmp-in-ram-ubuntu-coding-agents/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>/tmp is in RAM on Ubuntu 26.04, and coding agents fill it</h1>
+<div class="answer">
+<p>Files in <code>/tmp</code> now take memory, and closing programs does not free it. See whether that is your problem:</p>
+<div class="code"><pre tabindex="0"><code>findmnt /tmp      # "tmpfs" means: in RAM
+df -h /tmp        # how much is in it
+free -h           # it counts as "shared"
+sudo du -xh --max-depth=2 /tmp | sort -h | tail -n 15</code></pre></div>
+<p><strong>Do not restart yet: that empties <code>/tmp</code>.</strong> Agents often put worktrees there, so first <a href="#rescue">commit or copy your work</a>. Then <a href="#move">move temporary files to the disk</a>, or <a href="#mask">switch the RAM disk off</a>: <code>sudo systemctl mask tmp.mount</code> and a restart. If your terminal vanished, <a href="#oomd">read the log</a>.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#fills">What fills it</a></li>
+<li><a href="#rescue">Free the memory without losing work</a></li>
+<li><a href="#move">Move temporary files to the disk</a></li>
+<li><a href="#size">Or keep it in RAM with a smaller limit</a></li>
+<li><a href="#mask">Or switch the RAM disk off</a></li>
+<li><a href="#oomd">The terminal vanished: read the log</a></li>
+<li><a href="#age">systemd deletes old files there</a></li>
+<li><a href="#which">Which Linux systems do this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="fills">What fills it</h2>
+<p>A tmpfs is a file system in memory. It <a href="https://man7.org/linux/man-pages/man5/tmpfs.5.html">takes only as much as its files need</a>, and can move them to swap. On Ubuntu <code>/tmp</code> may grow to <a href="https://github.com/systemd/systemd/blob/v259/units/tmp.mount">half of your RAM</a>. No process owns the files, so <code>top</code> does not show who used the memory. <a href="https://man7.org/linux/man-pages/man1/free.1.html"><code>free</code></a> counts them as <code>shared</code>.</p>
+<p>Typical finds with coding agents:</p>
+<ul>
+<li><strong>Git worktrees and clones with their dependencies.</strong> One person found <a href="https://github.com/openai/codex/issues/70196">31 worktrees that Codex had made in <code>/tmp</code></a> in two days. Together with the rest, 21 GB were in use.</li>
+<li><strong><code>/tmp/claude-</code> and your user number.</strong> Claude Code keeps <a href="https://code.claude.com/docs/en/claude-directory#session-scratchpad-directory">its scratch files</a> there, and sandboxed commands put theirs there too. Another person measured <a href="https://github.com/anthropics/claude-code/issues/116807">25 GB</a>.</li>
+<li><strong>Test runs, package caches and browsers</strong> that a tool unpacked there and nobody removed.</li>
+</ul>
+<p>Look at <code>df -h /dev/shm</code> as well. That is a second tmpfs. Moving or switching off <code>/tmp</code> does not change it.</p>
+
+<h2 id="rescue">Free the memory without losing work</h2>
+<p>Stop the agents that use these folders. Then ask each of your repositories which of its worktrees are in <code>/tmp</code>:</p>
+<div class="code"><pre tabindex="0"><code>cd ~/projects/app
+git worktree list | grep '^/tmp/'</code></pre></div>
+<p><strong>If a commit is enough,</strong> make one. It is stored in the main repository, so it survives as long as that is not in <code>/tmp</code> itself. The last line also deletes ignored files such as <code>.env</code>, so copy those first:</p>
+<div class="code"><pre tabindex="0"><code>cd /tmp/example
+git switch -c rescue-example   # only if it is on no branch
+git add -A
+git commit -m "Work in progress"
+cd ~/projects/app
+git worktree remove /tmp/example</code></pre></div>
+<p><strong>To keep everything as it is,</strong> copy the folder and tell Git about the new place. <code>~/worktrees</code> must not have a folder of that name yet, or <code>cp</code> mixes the two. <code>git worktree move</code> cannot do this: it <a href="https://github.com/git/git/blob/v2.54.0/builtin/worktree.c">only renames the folder</a>, which does not work from one file system to another.</p>
+<div class="code"><pre tabindex="0"><code>mkdir -p ~/worktrees
+cp -a /tmp/example ~/worktrees/
+git -C ~/projects/app worktree repair ~/worktrees/example
+git -C ~/worktrees/example status</code></pre></div>
+<p>If <code>cp</code> printed no error and the status shows your changes, delete the old copy with <code>rm -r /tmp/example</code>. Python environments contain full paths, so create those again.</p>
+<p>A folder in <code>/tmp</code> that is a clone, not a worktree, keeps its commits inside. Push them or copy the folder. Then delete only folders you know, one by one, once nothing uses them. Running programs need others there, such as <code>systemd-private-…</code> and <code>.X11-unix</code>. Leave <code>/tmp/claude-…</code> alone while a Claude Code session is open.</p>
+
+<h2 id="move">Move temporary files to the disk</h2>
+<p>Most programs use the folder in <code>TMPDIR</code>. <code>/var/tmp</code> is on the disk and meant for larger files. For terminals, add this to <code>~/.bashrc</code> or <code>~/.zshrc</code>:</p>
+<div class="code"><pre tabindex="0"><code>export TMPDIR=/var/tmp</code></pre></div>
+<p>For desktop apps, put it in a file that <a href="https://man7.org/linux/man-pages/man5/environment.d.5.html">systemd reads at login</a>, then log out and in again:</p>
+<div class="code"><pre tabindex="0"><code>mkdir -p ~/.config/environment.d
+echo 'TMPDIR=/var/tmp' &gt; ~/.config/environment.d/tmpdir.conf</code></pre></div>
+<p><code>mktemp -u</code> prints a name without creating a file. It should now begin with <code>/var/tmp/</code>. A program or an agent that writes <code>/tmp</code> into its command still ends up in RAM.</p>
+
+<h3>Claude Code</h3>
+<p>On Linux it follows <code>TMPDIR</code>. To move only its own files, use its own variable in <code>~/.claude/settings.json</code>:</p>
+<div class="code"><pre tabindex="0"><code>{
+  "env": {
+    "CLAUDE_CODE_TMPDIR": "/var/tmp"
+  }
+}</code></pre></div>
+<p>It adds <code>/claude-</code> and your user number itself. <strong>Keep the path short.</strong> With a long one, sandboxed commands <a href="https://code.claude.com/docs/en/env-vars">get a <code>TMPDIR</code> under the system’s default again</a>, which can be the RAM disk. The documentation does not say how long is too long. The variable is ignored in a project’s settings. Commands that run without the sandbox still use your shell’s <code>TMPDIR</code>, so set that too. To check, ask Claude to run <code>mktemp -u</code>.</p>
+
+<h3>Codex</h3>
+<p>By default its sandbox lets commands write to <a href="https://learn.chatgpt.com/docs/config-file/config-advanced">the project, <code>/tmp</code> and <code>TMPDIR</code></a>. With <code>TMPDIR</code> set as above, you can take <code>/tmp</code> away in <code>~/.codex/config.toml</code>:</p>
+<div class="code"><pre tabindex="0"><code>[sandbox_workspace_write]
+exclude_slash_tmp = true</code></pre></div>
+<p>A command that writes to <code>/tmp</code> then fails in the sandbox, or Codex asks you. The setting does nothing in full access mode. For both agents, also write the rule into <code>AGENTS.md</code> or <code>CLAUDE.md</code>: “Never put worktrees, clones or dependencies in /tmp.” An agent can miss a rule, so look again after a few days.</p>
+
+<h2 id="size">Or keep it in RAM with a smaller limit</h2>
+<p>Then a full <code>/tmp</code> gives “No space left on device” instead of a full memory. This takes effect at once and lasts until the next restart:</p>
+<div class="code"><pre tabindex="0"><code>sudo mount -o remount,size=4G /tmp</code></pre></div>
+<p>It cannot be <a href="https://docs.kernel.org/filesystems/tmpfs.html">smaller than what is in there now</a>. To keep the limit, run <code>sudo systemctl edit tmp.mount</code> and add these lines. They are Ubuntu’s own options with another size:</p>
+<div class="code"><pre tabindex="0"><code>[Mount]
+Options=mode=1777,strictatime,nosuid,nodev,size=4G,nr_inodes=1m,x-systemd.graceful-option=usrquota</code></pre></div>
+<p>“Disk quota exceeded” is a second limit. Since systemd 258, which Ubuntu 26.04 is past, <a href="https://github.com/systemd/systemd/blob/v259/NEWS">one user gets at most 80% of <code>/tmp</code></a>.</p>
+
+<h2 id="mask">Or switch the RAM disk off</h2>
+<p><strong>The restart deletes everything that is in <code>/tmp</code> now.</strong> <a href="#rescue">Save your work</a> first.</p>
+<div class="code"><pre tabindex="0"><code>sudo systemctl mask tmp.mount</code></pre></div>
+<p>Nothing changes until you restart. Afterwards <code>/tmp</code> is an ordinary folder on the disk, and <code>findmnt /tmp</code> prints nothing. An Ubuntu developer <a href="https://www.mail-archive.com/ubuntu-devel@lists.ubuntu.com/msg11663.html">names this command</a>, and so do <a href="https://www.debian.org/releases/trixie/release-notes/issues.en.html">Debian’s release notes</a>. To undo it, run <code>sudo systemctl unmask tmp.mount</code> and restart. In each repository, <code>git worktree prune</code> clears the records of worktrees that are gone.</p>
+<p>Files still pile up, only on the disk, and <a href="#age">the ten days</a> still apply.</p>
+
+<h2 id="oomd">The terminal vanished: read the log</h2>
+<p><code>systemd-oomd</code> ends programs before memory runs out completely. It kills a whole group at once, for example a terminal tab with every agent in it:</p>
+<div class="code"><pre tabindex="0"><code>journalctl -u systemd-oomd --since yesterday | grep Killed</code></pre></div>
+<p>There are <a href="https://github.com/systemd/systemd/blob/v259/src/oom/oomd-manager.c">two kinds of line</a>, shortened here:</p>
+<pre tabindex="0"><code>Killed …/ptyxis-spawn-….scope due to memory pressure for …
+Killed …/ptyxis-spawn-….scope due to memory used (…) and swap used (…)</code></pre>
+<ul>
+<li><strong>The name after “Killed”</strong> is the group that was ended. <code>ptyxis-spawn</code> is a tab of <a href="https://documentation.ubuntu.com/release-notes/26.04/summary-for-lts-users/#new-terminal-emulator">Ptyxis, the terminal of Ubuntu 26.04</a>. <code>vte-spawn</code> is a tab of the older GNOME Terminal, <code>app-</code> an app you started from the desktop.</li>
+<li><strong>“memory pressure”</strong> means that programs spent too long waiting for memory. <strong>“swap used”</strong> means that memory and swap were both nearly full.</li>
+<li><strong>The log does not name <code>/tmp</code>.</strong> The killed group need not be the cause either. Run <code>df -h /tmp</code> now: the files are still there after the kill, so it can happen again.</li>
+</ul>
+<p>No line? Then look for the kernel: <a href="/loadcap/exit-code-137-killed/"><code>journalctl -k | grep -i 'killed process'</code></a>.</p>
+
+<h2 id="age">systemd deletes old files there</h2>
+<p><a href="https://github.com/systemd/systemd/blob/v259/tmpfiles.d/tmp.conf">Its defaults</a> are 10 days in <code>/tmp</code> and 30 days in <code>/var/tmp</code>. What counts is <a href="https://man7.org/linux/man-pages/man5/tmpfiles.d.5.html">when a file was last read or changed</a>, for each file by itself. A worktree you leave alone can lose some files and keep others. Git can bring back committed files, but not your uncommitted changes or <code>.env</code>.</p>
+<p>So <code>/var/tmp</code> is right for temporary files and wrong for worktrees. Keep those in your home folder. This shows the rules on your system:</p>
+<div class="code"><pre tabindex="0"><code>systemd-tmpfiles --cat-config | grep -E '^[a-zA-Z]+ (/var)?/tmp '</code></pre></div>
+
+<h2 id="which">Which Linux systems do this</h2>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">System</th><th scope="col"><code>/tmp</code> in RAM</th><th scope="col">After an upgrade</th></tr></thead>
+<tbody>
+<tr><th scope="row">Ubuntu</th><td data-l="/tmp in RAM"><a href="https://documentation.ubuntu.com/release-notes/26.04/summary-for-lts-users/">Since 24.10</a>, so 26.04 is the first LTS. Not in 24.04</td><td data-l="After an upgrade">Same as a new system, <a href="https://www.mail-archive.com/ubuntu-devel@lists.ubuntu.com/msg11663.html">on purpose</a>, also for deleting old files</td></tr>
+<tr><th scope="row">Debian</th><td data-l="/tmp in RAM"><a href="https://www.debian.org/releases/trixie/release-notes/issues.en.html">Since 13</a></td><td data-l="After an upgrade">In RAM after the first restart. Old files are deleted only if you remove <code>/etc/tmpfiles.d/tmp.conf</code></td></tr>
+<tr><th scope="row">Fedora</th><td data-l="/tmp in RAM"><a href="https://fedoraproject.org/wiki/Features/tmp-on-tmpfs">Since 18</a></td><td data-l="After an upgrade">Same, from the next restart</td></tr>
+<tr><th scope="row">Arch</th><td data-l="/tmp in RAM"><a href="https://wiki.archlinux.org/title/Tmpfs">Yes</a>, systemd’s default <a href="https://github.com/systemd/systemd/blob/v259/NEWS">since version 183</a></td><td data-l="After an upgrade">No releases to upgrade between</td></tr>
+</tbody></table></div>
+<p>A line for <code>/tmp</code> in <code>/etc/fstab</code> goes before the default. Containers and cloud images can differ, so believe <code>findmnt</code>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>It does not solve this: <a href="/loadcap/">loadcap</a>, our open-source tool, makes builds wait until memory is free, but it cannot empty <code>/tmp</code>.</p>
+</section>
+<p class="meta">Documentation, release notes and source code read on 30 December 2026. We ran the systemd, mount, Git and Codex sandbox commands on GitHub’s Ubuntu 26.04 machine, which keeps <code>/tmp</code> on disk, so we switched the RAM disk on first. We did not restart it, and it has no desktop. Claude Code’s setting is from its documentation. AI helped research and write this guide.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

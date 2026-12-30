@@ -55,7 +55,7 @@
 <div class="head"><div class="wrap">
 <h1>Why Cargo waits for a file lock on the build directory</h1>
 <div class="answer">
-<p><code>Blocking waiting for file lock on build directory</code> means another Cargo command has the directory you need. Let it finish. If this happens on every save, look for your editor’s <code>cargo check</code>. Give it a separate directory only if you have room for two builds at once.</p>
+<p><code>Blocking waiting for file lock on build directory</code> means another Cargo command has the directory you need. Let it finish. If this happens on every save, the other command is probably your editor’s <code>cargo check</code>. In VS Code, <code>"rust-analyzer.cargo.targetDir": true</code> gives it a directory of its own. Do that only if you have room for two builds at once.</p>
 </div>
 </div></div>
 <div class="wrap cols">
@@ -74,8 +74,9 @@
 <p>From the workspace root, for a normal debug build on a Mac, try these while Cargo is waiting:</p>
 <div class="code"><pre tabindex="0"><code>lsof target/debug/.cargo-lock
 ps -axo pid,ppid,etime,comm | grep -E 'cargo|rustc|rust-analyzer'</code></pre></div>
-<p>The first lists processes with the file open, which can include the waiter. In the second, match a Cargo process’s parent number (<code>PPID</code>) to a <code>PID</code>. If the parent is rust-analyzer, saving a file may have started the check. If you suspended a build with Ctrl-Z, resume it in its original shell and let it finish or cancel it there.</p>
+<p>The first lists processes with the file open, which can include the waiter. In the second, match a Cargo process’s parent number (<code>PPID</code>) to a <code>PID</code>. If the parent is rust-analyzer, saving a file may have started the check. If you suspended a build with Ctrl-Z, resume it in its original shell and let it finish or cancel it there. If a build is left over and nobody needs it, end its <code>cargo</code> process with <code>kill</code> and the <code>PID</code>. The lock goes with it, and the waiting command starts by itself.</p>
 <p>Leave the lock files alone. Removing a file while another process holds it can let two writers in. <code>Cargo.lock</code> is a list of dependency versions. Deleting it can change what you build.</p>
+<p>In some versions, for example 1.95, a waiting <code>cargo build</code> or <code>cargo test</code> says <strong>artifact directory</strong> instead. Everything here applies to that too.</p>
 <p>If the message ends in <strong>package cache</strong> or <strong>registry index</strong>, skip the directory change below. Cargo also shares downloaded packages across projects. Look for another command fetching dependencies.</p>
 
 <h2 id="are-two-worktrees-using-the-same">Are two worktrees using the same directory?</h2>
@@ -112,7 +113,7 @@ cargo test -j 1 -- --test-threads=1</code></pre></div>
   cargo test -j 2 -- --test-threads=1</code></pre></div>
 <p>It cannot release Cargo’s lock, shrink a single link or control an editor’s checks started outside loadcap. If waiting for your editor’s check is short enough, change nothing.</p>
 </section>
-<p class="meta">Terminal commands checked with Cargo 1.101.0 on macOS 27.2.1, 26 December 2026. Editor setting checked against the rust-analyzer manual.</p>
+<p class="meta">Terminal commands checked with Cargo 1.101.0 on macOS 27.2.1, 26 and 29 December 2026. Editor setting checked against the rust-analyzer manual.</p>
 </div>
 </div>
 </article></main>

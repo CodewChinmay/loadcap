@@ -37,6 +37,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `loadcap status` no longer shows "CPU 0.0%" now and then on a busy computer. On macOS and Linux the CPU cap uses the same reading.
 - The agent hook understands a redirection whose file name stands on the next line (`> \`, then the name). It took that name for the command.
 - `loadcap init --agents` with a name it doesn't know stops before it sets anything up. It installed the service first and complained afterwards. Thanks to @Fzufixer (#139).
+- `loadcap run` asks for a build's cores and memory only for `cmake --build`. Configuring and `cmake --install` get the default for unknown commands, 2 cores and 2 GB. Thanks to @ahmadkhan-csbs (#142).
 - Windows: a paused job stands still for as long as it is paused. Windows can start new threads in a program that is paused, and those worked on.
 
 ## [0.5.0] - 2026-12-30
