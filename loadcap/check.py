@@ -21,6 +21,8 @@ from . import __version__, agent_hooks, agents, run_max_wait, service, system
 OK, NOTE, TODO = "ok", "note", "TO DO"
 UNCHECKED = "could not be checked"
 NAMES = {"codex": "Codex", "claude": "Claude Code", "gemini": "Gemini CLI"}
+UPDATE_PLUGIN = {"codex": "codex plugin marketplace upgrade loadcap && codex plugin add loadcap@loadcap",
+                 "claude": "claude plugin marketplace update loadcap && claude plugin update loadcap@loadcap"}
 ASK_WAIT_S = 30.0           # the first start of a cold Python can take many seconds
 GRANT_WAIT_S = 3.0
 SECOND_WAIT_S = 20.0        # the first job takes 2 s; memory can run short or a cap be lowered just then
@@ -220,11 +222,11 @@ def for_shell_commands(matcher):
         return False
 
 
-def plugin(name, config):
-    """The loadcap plugin in an agent's settings: None (not there), "on", or what switches it off."""
+def plugin(name, config, market=""):
+    """The loadcap plugin in an agent's settings: None (not there), "on", or what switches it off. market: only the one from there."""
     if name == "codex":
         tables = toml_tables(config)
-        mine = [t for k, t in tables.items() if k.startswith('plugins."loadcap@')]      # (@ the marketplace it came from)
+        mine = [t for k, t in tables.items() if k.startswith('plugins."loadcap@' + market)]      # (@ the marketplace it came from)
         if not mine:
             return None
         t = next((t for t in mine if not t.get("enabled", "").startswith("false")), mine[0])
@@ -232,7 +234,7 @@ def plugin(name, config):
             "hooks are switched off in Codex" if _codex_hooks_off(tables) else "on"
     try:
         doc = json.loads(config)
-        mine = [v for k, v in doc["enabledPlugins"].items() if k.startswith("loadcap@")]
+        mine = [v for k, v in doc["enabledPlugins"].items() if k.startswith("loadcap@" + market)]
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
     if not mine:
@@ -356,9 +358,30 @@ def agent(name, up=True):
         "its instructions have loadcap's rules, and " if has_rules else "", " and is trusted" if name == "codex" else "")
 
 
+def _number(version):
+    return [int(n) for n in re.findall(r"\d+", version)]
+
+
+def plugin_line(name):
+    """The lines that update the plugin, if it is older than loadcap. Both agents keep it in a folder that is named after its version;
+    Claude Code leaves older ones there for a while. (Only from loadcap's own marketplace: another one may not have the new version yet.)"""
+    folder = agents.config_dir(name)
+    if name not in UPDATE_PLUGIN or plugin(name, _read(os.path.join(folder, "config.toml" if name == "codex" else "settings.json")),
+                                           "loadcap") != "on":
+        return None
+    try:
+        there = os.listdir(os.path.join(folder, "plugins", "cache", "loadcap", "loadcap"))
+    except OSError:
+        return None
+    newest = max((v for v in there if re.match(r"\d+(\.\d+)+$", v)), key=_number, default=None)
+    if not newest or _number(newest) >= _number(__version__):
+        return None
+    return NOTE, "its loadcap plugin is %s, older than loadcap %s. To update it: %s" % (newest, __version__, UPDATE_PLUGIN[name])
+
+
 def agent_lines(up=True):
     """[(state, name, words), ...] of all agents that are there."""
-    return [ln for n in agents.TARGETS for ln in guarded(NAMES[n], lambda: agent(n, up))] or [
+    return [ln for n in agents.TARGETS for look in (lambda: agent(n, up), lambda: plugin_line(n)) for ln in guarded(NAMES[n], look)] or [
         (NOTE, "agents", "found no settings of Codex, Claude Code or Gemini CLI for this user")]
 
 

@@ -158,6 +158,28 @@ def test_the_plugin_is_not_called_missing(home, market):
     assert all(check.agent(n)[0] == check.NOTE and "has the loadcap plugin" in check.agent(n)[1] for n in ("claude", "codex"))
 
 
+@pytest.mark.parametrize("there, old", [
+    (["0.9.0"], "0.9.0"), (["0.9.0", "0.10.0"], "0.10.0"), (["0.9.0", "0.11.0"], None), (["0.12.0"], None),
+    (["local"], None), (["0a1b2c3d4e5f"], None), ([], None)])
+def test_a_plugin_older_than_loadcap_is_named_with_the_lines_that_update_it(home, monkeypatch, there, old):
+    def plugins(on, other):
+        (home / ".claude" / "settings.json").write_text(json.dumps({"enabledPlugins": {"loadcap@loadcap": on, "loadcap@other": other}}))
+        trust(home, "".join('[plugins."loadcap@%s"]\nenabled = %s\n' % (m, str(v).lower()) for m, v in (("loadcap", on), ("other", other))))
+    monkeypatch.setattr(check, "__version__", "0.11.0")
+    for d in (".claude", ".codex"):
+        (home / d).mkdir()
+        for v in there:
+            (home / d / "plugins" / "cache" / "loadcap" / "loadcap" / v).mkdir(parents=True)
+    plugins(True, False)
+    said = {name: words for _, name, words in check.agent_lines() if "older than loadcap" in words}
+    assert set(said) == ({"Claude Code", "Codex"} if old else set())
+    if old:
+        assert all("plugin is %s, older than loadcap 0.11.0" % old in words for words in said.values())
+        assert "claude plugin update loadcap@loadcap" in said["Claude Code"] and "codex plugin add loadcap@loadcap" in said["Codex"]
+    plugins(False, True)                    # (the old folder stays for a while)
+    assert not any("older than loadcap" in words for _, _, words in check.agent_lines())
+
+
 def test_gemini_clis_extension_is_not_called_missing(home):
     os.makedirs(agents.extension_dir())
     assert check.agent("gemini") == (check.NOTE, "has the loadcap extension; its hook is not tried here")
