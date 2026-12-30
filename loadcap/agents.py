@@ -77,7 +77,7 @@ def _backup(path, say):
         return None
     bak = "%s.loadcap-backup-%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
     n = 1
-    while os.path.exists(bak):
+    while os.path.lexists(bak):         # (a link too, or the copy would go where it leads)
         n += 1
         bak = "%s.loadcap-backup-%s-%d" % (path, time.strftime("%Y%m%d-%H%M%S"), n)
     shutil.copy2(path, bak)
@@ -93,12 +93,19 @@ def _read(path):
         return None
 
 
+def _new_file(path, mode):
+    """An empty file of ours. What lies there already goes; a link too, and the file it leads to stays as it is."""
+    if os.path.lexists(path):
+        os.unlink(path)
+    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+
+
 def _write(path, text):
     """Through a link (to the user's dotfiles), and with the old file's permissions."""
     path = os.path.realpath(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp, existed = path + ".loadcap-tmp", os.path.exists(path)
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if existed else 0o666)
+    fd = _new_file(tmp, 0o600 if existed else 0o666)
     with os.fdopen(fd, "w", encoding="utf-8", newline=system.newline_of(path)) as f:
         f.write(text)
     if existed:
@@ -257,6 +264,16 @@ def extension_dir():
     return os.path.join(config_dir("gemini"), "extensions", "loadcap")
 
 
+def _cursor_link(root, path):
+    """Words for a rule that is a link, or in a folder that a link takes out of the project, or None."""
+    real = os.path.realpath(path)
+    if _linked(path):
+        return "%s is a link to %s" % (path, real)
+    if not real.startswith(os.path.join(os.path.realpath(root), "")):
+        return "%s leads through a link to %s, outside the project" % (path, real)
+    return None
+
+
 def install(names, say=print, skill=True, cursor_dir=None):
     cursor_root = None
     if cursor_dir:
@@ -276,10 +293,10 @@ def install(names, say=print, skill=True, cursor_dir=None):
     if cursor_root:
         path = os.path.join(cursor_root, CURSOR_RULE)
         text = cursor_rule_text()
-        link = _linked(path)
+        link = _cursor_link(cursor_root, path)
         old = None if link else _read(path)
         if link:
-            say("cursor: %s is a link to %s, so it was left as it is" % (path, os.path.realpath(path)))
+            say("cursor: %s, so it was left as it is" % link)
         elif old == text:
             say("cursor: %s is up to date (unchanged)" % path)
         else:
@@ -302,9 +319,11 @@ def uninstall(names, say=print, cursor_dir=None):
             remove_skill(say)
         _note_other_folder(n, say)
     if cursor_dir:
-        path = os.path.join(os.path.abspath(cursor_dir), CURSOR_RULE)
-        if _linked(path):
-            say("cursor: %s is a link to %s, so it was left as it is" % (path, os.path.realpath(path)))
+        cursor_root = os.path.abspath(cursor_dir)
+        path = os.path.join(cursor_root, CURSOR_RULE)
+        link = _cursor_link(cursor_root, path)
+        if link:
+            say("cursor: %s, so it was left as it is" % link)
         elif os.path.exists(path):
             _backup(path, say)
             os.remove(path)
