@@ -319,6 +319,25 @@ def test_awake_says_so_when_the_inhibitor_refuses(tmp_path, monkeypatch, capsys,
     assert not (tmp_path / "awake.json").exists()
 
 
+@pytest.mark.parametrize("seconds, longer", [(3600, True), (303, False), (300, False)])
+def test_awake_reports_an_existing_longer_hold(tmp_path, monkeypatch, capsys, seconds, longer):
+    path = tmp_path / "awake.json"
+    state = {"pid": 1, "until": time.time() + seconds}
+    path.write_text(json.dumps(state))
+    monkeypatch.setattr(cli, "_awake_state", lambda: str(path))
+    monkeypatch.setattr(cli, "_pid_is", lambda pid, cmd: True)
+    monkeypatch.setattr(cli, "_inhibitor", lambda **kwargs: pytest.fail("unexpected new hold"))
+
+    assert run_cli("awake", "-m", "5") == 0
+    out = capsys.readouterr().out
+    if longer:
+        assert "60 min left" in out and "loadcap awake --off" in out
+        assert "kept awake for 5 min" not in out
+    else:
+        assert out.startswith("kept awake for 5 min")
+    assert json.loads(path.read_text()) == state
+
+
 def test_a_refused_awake_leaves_an_older_hold_alone(tmp_path, monkeypatch, capsys):
     import subprocess
     old = subprocess.Popen(["sleep", "60"])

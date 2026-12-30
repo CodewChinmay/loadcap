@@ -699,7 +699,13 @@ def cmd_awake(args):
         left = awake_left()
         print("keep-awake: %s" % ("%.0f min left" % (left / 60) if left else "off"))
         return 0
-    keep_awake(args.minutes)
+    hold = keep_awake(args.minutes)
+    if hold:
+        left = float(hold["until"]) - time.time()
+        # Use the same five-second tolerance as keep_awake for repeated requests.
+        if left > args.minutes * 60 + 5:
+            print("already kept awake for longer: %.0f min left (loadcap awake --off ends that)" % (left / 60))
+            return 0
     print("kept awake for %g min (the display may still sleep; closing a laptop lid still sleeps it)" % args.minutes)
     return 0
 
