@@ -547,3 +547,11 @@ def test_non_memory_flags_still_reject_units(flag):
     with pytest.raises(SystemExit) as e:
         cli.build_parser().parse_args(["run", flag, "4GB", "--", "x"])
     assert e.value.code == 2
+
+
+@pytest.mark.parametrize("args", [("status",), ("run", "--", "true")])
+def test_coordinator_url_requires_a_scheme(args, monkeypatch, capsys):
+    monkeypatch.setenv("LOADCAP_URL", "127.0.0.1:7801")
+
+    assert run_cli(*args) == 1
+    assert "LOADCAP_URL must begin with http:// or https://" in capsys.readouterr().err
