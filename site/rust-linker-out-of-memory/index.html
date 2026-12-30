@@ -55,7 +55,7 @@
 <div class="head"><div class="wrap">
 <h1>Cargo runs out of memory while linking</h1>
 <div class="answer">
-<p><code>ld terminated with signal 9 [Killed]</code> usually means that Linux ran out of memory and ended the linker. Run the command again with <code>-j 1</code>, so that only one program is linked at a time. Then check which linker you use: for our test program, <strong>GNU ld needed 1.2 GB of its own memory and LLD 0.3 GB</strong>.</p>
+<p><code>ld terminated with signal 9 [Killed]</code> usually means that Linux ran out of memory and ended the linker. Run the command again with <code class="flag">-j 1</code>, so that only one program is linked at a time. Then check which linker you use: for our test program, <strong>GNU ld needed 1.2 GB of its own memory and LLD 0.3 GB</strong>.</p>
 </div>
 </div></div>
 <div class="wrap cols">
@@ -74,20 +74,21 @@
 </nav>
 <div class="text">
 <h2 id="was-it-the-linker-or-the">Was it the linker or the compiler?</h2>
-<p>The end of the message tells you. They need different fixes.</p>
+<p>They need different fixes. Both messages contain <code>could not compile</code>, so look at the rest:</p>
 <div class="tablewrap"><table>
 <thead><tr><th scope="col">Message</th><th scope="col">What was killed</th><th scope="col">Try first</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>linking with `cc` failed</code> and <code>ld terminated with signal 9</code></th><td data-l="What was killed">The linker</td><td data-l="Try first"><a href="#which">Another linker</a>, fewer links at once</td></tr>
-<tr><th scope="row"><code>could not compile</code> and <code>(signal: 9, SIGKILL: kill)</code></th><td data-l="What was killed"><code>rustc</code></td><td data-l="Try first"><a href="#lto">No fat LTO</a>, a lower <code class="flag">-j</code></td></tr>
+<tr><th scope="row"><code>linking with `cc` failed</code> and <code>ld terminated with signal 9</code>. With Clang, also <a href="#on-a-mac">on a Mac</a>: <code>unable to execute command: Killed</code></th><td data-l="What was killed">The linker</td><td data-l="Try first"><a href="#which">Another linker</a>, fewer links at once</td></tr>
+<tr><th scope="row"><code>process didn't exit successfully</code> and <code>(signal: 9, SIGKILL: kill)</code></th><td data-l="What was killed"><code>rustc</code></td><td data-l="Try first"><a href="#lto">No fat LTO</a>, a lower <code class="flag">-j</code></td></tr>
 </tbody></table></div>
+<p>The word <code>ld</code> does not tell you which linker it was. GCC prints the same line for GNU ld, LLD and mold.</p>
 <p>To make sure that memory was the reason, <a href="/loadcap/exit-code-137-killed/">ask the kernel</a>. If the linker stops with another message, such as <code>undefined symbol</code>, this page does not apply.</p>
 
 <h2 id="which">See which linker you use</h2>
 <p>Since <a href="https://blog.rust-lang.org/2025/09/18/Rust-1.90.0/">Rust 1.90</a>, LLD is the default for <code>x86_64-unknown-linux-gnu</code>. Older versions, other targets such as ARM, and projects with their own linker settings can still use GNU ld. Look into a program that you have built on Linux:</p>
 <div class="code"><pre tabindex="0"><code>readelf -p .comment target/debug/my-app</code></pre></div>
 <p>LLD writes a line like <code>Linker: LLD 23.1.7</code>, and mold writes <code>mold 3.1.0</code>. GNU ld left no line of its own in our test.</p>
-<p>To change it, install <code>lld</code> or <a href="https://github.com/rui314/mold"><code>mold</code></a> from your distribution and put this in <code>.cargo/config.toml</code>, with your own target:</p>
+<p>To change it, install <code>lld</code> or <a href="https://github.com/rui314/mold"><code>mold</code></a> from your distribution and put this in <code>.cargo/config.toml</code>, with your own target. GCC accepts <code>mold</code> here from version 12.1:</p>
 <div class="code"><pre tabindex="0"><code>[target.aarch64-unknown-linux-gnu]
 rustflags = ["-Clink-arg=-fuse-ld=lld"]   # or mold</code></pre></div>
 <p>Cargo builds everything again after this change. If the environment variable <code>RUSTFLAGS</code> is set, <a href="https://doc.rust-lang.org/cargo/reference/config.html#buildrustflags">Cargo ignores this entry</a>, so run <code>readelf</code> again to see that it worked.</p>
@@ -107,6 +108,7 @@ rustflags = ["-Clink-arg=-fuse-ld=lld"]   # or mold</code></pre></div>
 <p>Turning it off for dependencies only is a good compromise. Your own code can still be debugged, and the <code>target</code> folder shrinks too. In <code>Cargo.toml</code>:</p>
 <div class="code"><pre tabindex="0"><code>[profile.dev.package."*"]
 debug = false</code></pre></div>
+<p>If a single link with <code>-j 1</code>, LLD and less debug information is still killed, that machine needs more memory or swap for this program, or you build it on a larger one.</p>
 <p>The Cargo book explains the <a href="https://doc.rust-lang.org/cargo/reference/profiles.html#debug">levels of debug information</a> and <a href="https://doc.rust-lang.org/cargo/reference/profiles.html#split-debuginfo"><code>split-debuginfo</code></a>.</p>
 
 <h2 id="tests">Link fewer programs at once</h2>

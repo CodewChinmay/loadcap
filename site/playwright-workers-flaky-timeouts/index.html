@@ -55,8 +55,8 @@
 <div class="head"><div class="wrap">
 <h1>Playwright tests time out or crash when many run at once</h1>
 <div class="answer">
-<p>Run the failing file with one worker, ten times in a row. If it still fails, the number of workers is not the cause: look at the test or the app. If it passes now, the test needs more processor time or memory than it got, or it shares something with another test. For the first, use fewer workers and let Playwright 1.62 or newer retry failures alone at the end. A longer timeout comes last.</p>
-<div class="code"><pre tabindex="0"><code>npx playwright test tests/report.spec.ts --workers=1 --repeat-each=10</code></pre></div>
+<p>Run the failing file with one worker, ten times in a row. <code>report</code> stands for a part of its name. If it still fails, the number of workers is not the cause: look at the test or the app. If it passes now, the test needs more processor time or memory than it got, or it shares something with another test. For the first, use fewer workers and let Playwright 1.62 or newer retry failures alone at the end. A longer timeout comes last.</p>
+<div class="code"><pre tabindex="0"><code>npx playwright test report --workers=1 --repeat-each=10 --retries=0</code></pre></div>
 </div>
 </div></div>
 <div class="wrap cols">
@@ -79,10 +79,11 @@
 <div class="tablewrap"><table>
 <thead><tr><th scope="col">Message</th><th scope="col">What happened</th><th scope="col">Look at</th></tr></thead>
 <tbody>
+<tr><th scope="row"><code>Test timeout of 30000ms exceeded</code></th><td data-l="What happened">The whole test, with its <code>beforeEach</code> hooks, took longer than 30 seconds</td><td data-l="Look at">The step named below it. If that is <code>waiting for</code> an element, the locator may be wrong: a click has no shorter limit of its own.</td></tr>
 <tr><th scope="row"><code>expect(locator).toBeVisible() failed</code>, <code>Timeout: 5000ms</code></th><td data-l="What happened">The page was not ready within 5 seconds</td><td data-l="Look at">Processor time, or a real bug. See the next section.</td></tr>
 <tr><th scope="row"><code>Page crashed</code> or <code>Target crashed</code></th><td data-l="What happened">The browser process that draws the page is gone</td><td data-l="Look at">Memory. In Docker, start the container with <a href="https://playwright.dev/docs/docker"><code class="flag">--ipc=host</code></a>, which Playwright recommends for Chromium.</td></tr>
-<tr><th scope="row"><code>Target page, context or browser has been closed</code></th><td data-l="What happened">The whole browser is gone, or your code closed the page</td><td data-l="Look at">A <code>page.close()</code> in the test or a fixture, then memory. <code>Test ended.</code> is something else: a missing <code>await</code>.</td></tr>
-<tr><th scope="row"><code>worker process exited unexpectedly (code=null, signal=SIGKILL)</code></th><td data-l="What happened">Something killed the Node process of the worker</td><td data-l="Look at"><a href="/loadcap/exit-code-137-killed/">Who killed it</a>. Often the system, short of memory.</td></tr>
+<tr><th scope="row"><code>Target page, context <wbr>or browser has been closed</code></th><td data-l="What happened">The whole browser is gone, or your code closed the page</td><td data-l="Look at">A <code>page.close()</code> in the test or a fixture, then memory. <code>Test ended.</code> is something else: a missing <code>await</code>.</td></tr>
+<tr><th scope="row"><code>worker process exited <wbr>unexpectedly <wbr>(code=null, <wbr>signal=SIGKILL)</code></th><td data-l="What happened">Something killed the Node process of the worker</td><td data-l="Look at"><a href="/loadcap/exit-code-137-killed/">Who killed it</a>. Often the system, short of memory.</td></tr>
 </tbody></table></div>
 
 <h2 id="slow">Make the failure happen on purpose</h2>
@@ -136,7 +137,7 @@ isolated    a1+b1   a2+b2   c1   c2   a1 again   b1 again</code></pre></div>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 4 -- npx playwright test --workers=4</code></pre></div>
 <p>It only knows about commands started through it. It cannot repair a test that fails alone, and it does not change Playwright’s number of workers.</p>
 </section>
-<p class="meta">Run on 29 December 2026 with Playwright 1.66.1, its headless Chromium and Node 24.22 on macOS 27.2.1. We did not run the Docker option.</p>
+<p class="meta">Run on 29 and 30 December 2026 with Playwright 1.66.1, its headless Chromium and Node 24.22 on macOS 27.2.1. We did not run the Docker option.</p>
 </div>
 </div>
 </article></main>

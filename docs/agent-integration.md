@@ -109,6 +109,8 @@ for those: loadcap agents install --codex --claude
 `loadcap init` sets up the login service with the default port and data folder. It can also install rules
 (`loadcap init --agents codex,claude`, or `--agents all`; add `--hooks` for the hook).
 
+If any agent name is unknown, `loadcap init` exits with status 2 before installing the service or changing agent files.
+
 Without `--agents`, in a terminal, it asks once whether to set up the agents it finds, with hooks for Codex and Claude Code:
 
 ```

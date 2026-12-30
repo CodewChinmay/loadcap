@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>next build killed or out of memory: which step, which setting</title>
-<meta name="description" content="Static workers of next build ignore --max-old-space-size. How to see which step ran out of memory, limit the workers, and run several builds without a crash.">
+<title>next build killed (SIGKILL) or out of memory: which setting helps</title>
+<meta name="description" content="“Next.js build worker exited with code: null and signal: SIGKILL” or a full heap: see which step ran out of memory, and which setting helps there.">
 <link rel="canonical" href="https://ibrahem-al.github.io/loadcap/next-build-out-of-memory/">
 <meta property="og:url" content="https://ibrahem-al.github.io/loadcap/next-build-out-of-memory/">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="loadcap">
-<meta property="og:title" content="next build killed or out of memory: which step, which setting">
-<meta property="og:description" content="Static workers of next build ignore --max-old-space-size. How to see which step ran out of memory, limit the workers, and run several builds without a crash.">
+<meta property="og:title" content="next build killed (SIGKILL) or out of memory: which setting helps">
+<meta property="og:description" content="“Next.js build worker exited with code: null and signal: SIGKILL” or a full heap: see which step ran out of memory, and which setting helps there.">
 <meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -26,7 +26,7 @@
   "@context": "https://schema.org",
   "@type": "TechArticle",
   "headline": "next build is killed or runs out of memory: which step, which setting?",
-  "description": "Static workers of next build ignore --max-old-space-size. How to see which step ran out of memory, limit the workers, and run several builds without a crash.",
+  "description": "“Next.js build worker exited with code: null and signal: SIGKILL” or a full heap: see which step ran out of memory, and which setting helps there.",
   "url": "https://ibrahem-al.github.io/loadcap/next-build-out-of-memory/",
   "image": "https://ibrahem-al.github.io/loadcap/og.png",
   "datePublished": "2026-12-30",
@@ -56,7 +56,7 @@
 <h1>next build is killed or runs out of memory: which step, which setting?</h1>
 <div class="answer">
 <p>Look at the last step in the output. If it is <code>Collecting page data</code> or <code>Generating static pages</code>, start fewer workers. By default there are up to one fewer than you have cores, whatever memory is free:</p>
-<div class="code"><pre tabindex="0"><code>// next.config.mjs
+<div class="code"><pre tabindex="0"><code>// add to next.config.mjs
 export default {
   experimental: { cpus: 2 },
 }</code></pre></div>
@@ -89,11 +89,11 @@ export default {
 <div class="tablewrap"><table>
 <thead><tr><th scope="col">Message</th><th scope="col">Exit code</th><th scope="col">Meaning</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>static worker exited with code: null and signal: SIGKILL</code></th><td data-l="Exit code">1</td><td data-l="Meaning">Something outside killed a worker, on Linux usually the kernel</td></tr>
+<tr><th scope="row"><code>Next.js static worker exited with code: null and signal: SIGKILL</code></th><td data-l="Exit code">1</td><td data-l="Meaning">Something outside killed a worker, on Linux usually the kernel</td></tr>
 <tr><th scope="row"><code>heap out of memory</code>, then <code>signal: SIGABRT</code></th><td data-l="Exit code">1</td><td data-l="Meaning">A worker filled its own JavaScript heap</td></tr>
 <tr><th scope="row">Only <code>Killed</code></th><td data-l="Exit code">137</td><td data-l="Meaning">The main process was killed</td></tr>
 </tbody></table></div>
-<p>So a build that ran out of memory can end with 1 instead of 137. Older versions say <code>build worker</code> instead of <code>static worker</code>. To be sure that memory was the reason, <a href="/loadcap/exit-code-137-killed/">ask the kernel or Docker</a>.</p>
+<p>So a build that ran out of memory can end with 1 instead of 137. Before 16.5, Next.js says <code>build worker</code> instead of <code>static worker</code>. To be sure that memory was the reason, <a href="/loadcap/exit-code-137-killed/">ask the kernel or Docker</a>.</p>
 
 <h2 id="workers">Start fewer workers</h2>
 <p>Each worker loads your pages and everything they import, so memory grows with their number. We built 60 small pages that share one module holding 150 MB:</p>
@@ -106,9 +106,9 @@ export default {
 <tr><th scope="row"><code>cpus: 1</code></th><td data-l="Compiling">449 MB</td><td data-l="With workers">764 MB</td></tr>
 </tbody></table></div>
 <p>This is the memory of all processes of the build added up, from one run each. Your pages will give other numbers. The pattern is the point: the setting changes the worker steps and not the compile step.</p>
-<p>The setting is experimental and not in the documentation. We found it in the <a href="https://github.com/vercel/next.js/blob/canary/packages/next/src/server/config-shared.ts">source</a>. The output shows whether it works: <code>Collecting page data using 2 workers</code>. On a <a href="https://github.com/vercel/next.js/issues/95745">large real app</a>, going from 7 workers to 2 lowered the peak from 12.8 to 10.2 GB, and the build was not slower.</p>
-<p>In a container, look at that number first. Next.js before 16.5 counts the cores of the host: in the same issue, 16.3.4 started 9 workers in a container limited to 4 cores. According to the source, 16.5 respects the limit.</p>
-<p>With very many static pages, one worker renders more of them and may itself grow, so try 2 or 3 before 1.</p>
+<p>The setting is experimental and not in the documentation. We found it in the <a href="https://github.com/vercel/next.js/blob/canary/packages/next/src/server/config-shared.ts">source</a>. Since 16.0.3 the output shows whether it works: <code>Collecting page data using 2 workers</code>. Older versions do not print the number. On a <a href="https://github.com/vercel/next.js/issues/95745">large real app</a>, going from 7 workers to 2 lowered the peak from 12.8 to 10.2 GB, and the build was not slower. It is no cure for everybody: in the same issue, another app ran out of 8 GB even with one worker.</p>
+<p>In a container, set the number yourself if your Next.js is older than 16.5. Those versions count the cores of the host: in the same issue, 16.3.4 started 9 workers in a container limited to 4 cores. According to the source, 16.5 respects the limit.</p>
+<p>With very many static pages, one worker renders more of them and may itself grow, so try 2 or 3 before 1. If it is <code>Generating static pages</code> that runs out, the <a href="https://nextjs.org/docs/app/guides/memory-usage#disable-source-maps">documentation</a> also suggests <code>enablePrerenderSourceMaps: false</code>. It is on by default since 16.3, before that only with <code>cacheComponents</code>.</p>
 
 <h2 id="heap">Why the heap flag does nothing here</h2>
 <p>Next.js takes <code>--max-old-space-size</code> out of <code>NODE_OPTIONS</code> before it starts these workers. There is an <a href="https://github.com/vercel/next.js/issues/95745">open issue</a> about it. We printed the heap limit inside a worker, on a Mac with 64 GB and Node 24:</p>
@@ -134,7 +134,7 @@ export default {
 <li><strong>Turn off the build cache where nobody reads it.</strong> Since 16.3, Turbopack writes one to <code>.next/cache</code>. If your CI or Docker build throws that folder away, the <a href="https://nextjs.org/docs/app/api-reference/config/next-config-js/turbopackFileSystemCache">documentation</a> says to set <code>experimental.turbopackFileSystemCacheForBuild</code> to <code>false</code>. In the same issue, the peak of one large app fell from at least 12 GB to less than 10 GB. The memory it saved was used in the steps after compiling. A project that ran out while compiling still did.</li>
 <li><strong>Follow the official list</strong> for <a href="https://nextjs.org/docs/app/guides/memory-usage">memory usage in Next.js</a>: fewer dependencies, no source maps, no type check during the build. Then run the type check as a separate step.</li>
 </ul>
-<p>If it still does not fit, the build needs more memory than the machine has. A small server does not have to build: do it in CI or on a larger computer with the same system, and copy the result. <a href="https://nextjs.org/docs/app/api-reference/config/next-config-js/output"><code>output: 'standalone'</code></a> collects most of the files the server needs. <a href="https://wiki.archlinux.org/title/Swap#Swap_file">A swap file</a> can get a build through too, but slowly.</p>
+<p>If it still does not fit, the build needs more memory than the machine has. A small server does not have to build: do it in CI or on a larger computer with the same system, and copy the result. <a href="https://nextjs.org/docs/app/api-reference/config/next-config-js/output"><code>output: 'standalone'</code></a> collects most of the files the server needs; copy <code>public</code> and <code>.next/static</code> yourself. <a href="https://wiki.archlinux.org/title/Swap#Swap_file">A swap file</a> can get a build through too, but slowly.</p>
 
 <h2 id="several">Several builds at once</h2>
 <p>Every build counts the cores for itself. Three builds on a computer with 8 cores may start 21 workers, and three compilers before that. Setting <code>cpus</code> helps only with the workers.</p>
@@ -150,7 +150,7 @@ export default {
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 --label "next build" -- npm run build</code></pre></div>
 <p>It does not make one build smaller and does not change its number of workers. It looks at the memory of the machine, not at the limit of a container. If a single build is killed, use the settings above.</p>
 </section>
-<p class="meta">Run on 29 December 2026 with Next.js 16.5.3, Node 24.22 and pnpm 10.34 on macOS 27.2, with a small generated project. We killed the processes by hand and did not let a computer run out of memory. We did not run Turborepo, and did not measure a large app: those figures come from the linked issues. The webpack setting, <code>standalone</code> and swap are from the linked documentation.</p>
+<p class="meta">Run on 29 and 30 December 2026 with Next.js 16.5.3 and 15.5.31, Node 24.22 and pnpm 10.34 and 12.31 on macOS 27.2, with a small generated project. We killed the processes by hand and did not let a computer run out of memory. We did not run Turborepo, and did not measure a large app: those figures come from the linked issues. What the webpack and source map settings save, <code>standalone</code> and swap are from the linked documentation.</p>
 </div>
 </div>
 </article></main>

@@ -55,7 +55,7 @@
 <div class="head"><div class="wrap">
 <h1>“Killed” and exit code 137: find out why your build died</h1>
 <div class="answer">
-<p>Exit code 137 is 128 + 9: something ended the program with signal 9,&nbsp;<code>SIGKILL</code>. On Linux, in a build or a test run, that is usually the kernel, because memory ran out. The kernel writes it down, so check first. Then run less at once, or give the job more memory.</p>
+<p>Exit code 137 is 128 + 9: something ended the program with signal 9,&nbsp;<code>SIGKILL</code>. On Linux, in a build or a test run, that is usually the kernel, because memory ran out. The kernel writes it down, so check first: <code>sudo dmesg -T | grep -i 'killed process'</code>. If your build is named there, start fewer workers, for example <code>make -j2</code>, or give the job more memory.</p>
 </div>
 </div></div>
 <div class="wrap cols">
@@ -107,7 +107,8 @@ sudo journalctl -k | grep -i 'killed process'   # same</code></pre></div>
 <li><strong><code>false 137</code></strong>: something else sent the signal. <code>docker stop</code> does this when the program ignores the polite request for <a href="https://docs.docker.com/reference/cli/docker/container/stop/">longer than the grace period</a>.</li>
 <li><strong><code>true 0</code></strong> is possible too: a child process was killed, and the script around it carried on. Look for a missing result.</li>
 </ul>
-<p>In <code>docker build</code>, the failing step ends with <code>did not complete successfully: exit code: 137</code>. On a Mac or on Windows, all containers and builds share the memory of one virtual machine. Docker Desktop gives it <a href="https://docs.docker.com/desktop/settings-and-maintenance/settings/">half of your memory by default</a>. You can raise that under Settings, Resources.</p>
+<p>In <code>docker build</code>, the failing step ends with <code>did not complete successfully: exit code: 137</code>. On a Mac or on Windows, all containers and builds share the memory of one virtual machine. Docker Desktop gives it <a href="https://docs.docker.com/desktop/settings-and-maintenance/settings/">half of your memory by default</a>. On a Mac you can raise that under Settings, Resources. On Windows with WSL 2 that setting is not there: set <code>memory=</code> under <code>[wsl2]</code> in the file <a href="https://learn.microsoft.com/en-us/windows/wsl/wsl-config"><code>.wslconfig</code></a> in your user folder, then run <code>wsl --shutdown</code>, which stops everything in WSL, and start Docker Desktop again.</p>
+<p>In Kubernetes, also when it runs your CI jobs, <code>kubectl describe pod</code> with the name of the pod shows the <a href="https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/">reason <code>OOMKilled</code></a> next to exit code 137. The limit to raise is the container’s own.</p>
 
 <h2 id="in-github-actions">In GitHub Actions</h2>
 <p>The step ends with <code>Process completed with exit code 137</code>. A standard Linux runner has <a href="https://docs.github.com/en/actions/reference/runners/github-hosted-runners">16 GB for public repositories and 8 GB for private ones</a>. To see the reason in the log, add this as the last step:</p>
@@ -148,7 +149,7 @@ sudo swapon /swapfile</code></pre></div>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 -- npm run build</code></pre></div>
 <p>In the <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md">benchmark</a> on 16 GB Linux machines, 21 of 88 jobs were killed when all started together, and none through loadcap. It cannot help a single job that is too big for the machine, and it looks at the memory of the machine, not at the limit of a container.</p>
 </section>
-<p class="meta">Commands checked on 25 December 2026: Ubuntu 26.04 with systemd 259 and Docker 29.4 on a GitHub runner, and macOS 27.2 with Apple silicon.</p>
+<p class="meta">Commands checked on 25 December 2026: Ubuntu 26.04 with systemd 259 and Docker 29.4 on a GitHub runner, and macOS 27.2 with Apple silicon. The lines about Kubernetes and WSL 2 come from their documentation.</p>
 </div>
 </div>
 </article></main>

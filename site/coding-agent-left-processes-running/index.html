@@ -55,7 +55,7 @@
 <div class="head"><div class="wrap">
 <h1>Codex or Claude Code left a process running</h1>
 <div class="answer">
-<p><strong>Port 3000 already in use?</strong> Run <code>lsof -nP -iTCP:3000 -sTCP:LISTEN</code> in your terminal. Match the listener’s command, folder and start time to the agent’s task. Stop it from the session that started it if you can, otherwise with <code>kill</code> and its process ID. Then repeat the port check. Never kill every <code>node</code> process to free one port.</p>
+<p><strong>Port 3000 already in use?</strong> Run <code>lsof -nP -iTCP:3000 -sTCP:LISTEN</code> in your terminal. The second column is the process ID, for example 12345. See which folder it runs in with <code>lsof -a -p 12345 -d cwd</code>. If that is your agent’s project, stop it from the session that started it, or with <code>kill 12345</code>. Then repeat the port check. Never kill every <code>node</code> process to free one port.</p>
 </div>
 </div></div>
 <div class="wrap cols">
@@ -75,7 +75,7 @@
 <p>If you can see <code>next dev</code> running in the foreground in a terminal, press Ctrl+C there. For a background command, open the chat where you asked for the preview.</p>
 <ul>
 <li>In the <a href="https://learn.chatgpt.com/docs/developer-commands?surface=cli">Codex CLI</a>, <code>/ps</code> shows background terminals and recent output. Read the list before using <code>/stop</code>. It stops <strong>all</strong> background terminals in this session, including any tests still running.</li>
-<li>In <a href="https://code.claude.com/docs/en/interactive-mode">Claude Code</a>, open <code>/tasks</code> and stop the matching background task. Backgrounding the session keeps its tasks alive.</li>
+<li>In <a href="https://code.claude.com/docs/en/interactive-mode">Claude Code</a>, open <code>/tasks</code> and stop the matching background task. Quitting Claude Code normally stops them too, but moving the session to the background keeps them alive.</li>
 </ul>
 <p>An empty list tells you little about a previous session. People have asked how to find a <a href="https://github.com/openai/codex/issues/42244">server started by Codex Desktop</a> and how to avoid <a href="https://github.com/anthropics/claude-code/issues/115279">stopping the wrong process in Claude Code</a>.</p>
 
@@ -87,9 +87,9 @@ lsof -nP -iTCP:3000 -sTCP:LISTEN</code></pre></div>
 <p>Here is our Vite server on port 7837 with unrelated columns omitted. The second field is the process ID (PID).</p>
 <pre tabindex="0"><code>node 8175 TCP 127.0.0.1:7837 (LISTEN)</code></pre>
 <p>Set <code>pid</code> to your own result, for example <code>pid=8175</code>. Check the command and working directory.</p>
-<div class="code"><pre tabindex="0"><code>ps -p "$pid" -o pid,ppid,pgid,etime,command
+<div class="code"><pre tabindex="0"><code>ps -ww -p "$pid" -o pid,ppid,pgid,etime,command
 lsof -a -p "$pid" -d cwd -Fn</code></pre></div>
-<p>We repeated the check for a stand-in test watcher with PID 2439. The last line starts with <code>n</code> followed by the folder name.</p>
+<p>Without <code>-ww</code>, <code>ps</code> cuts long commands at the edge of the window. We repeated the check for a stand-in test watcher with PID 2439. The last line starts with <code>n</code> followed by the folder name.</p>
 <pre tabindex="0"><code>  PID  PPID  PGID ELAPSED COMMAND
  2439  2437  2437   00:01 node watcher.js --watch
 p2439
@@ -102,14 +102,15 @@ n/private/tmp/guide17.noHuAuIT</code></pre>
 <p>A test watcher can wait for file changes without listening on a socket. A local MCP server can talk to its client over pipes. Search your processes by command instead. Keep this output private because arguments can contain credentials.</p>
 <div class="code"><pre tabindex="0"><code>ps -U "$(id -un)" -o pid,ppid,pgid,etime,command |
   grep -Ei 'node|vitest|jest|esbuild|headless|mcp'</code></pre></div>
-<p>Use the child’s PPID as the next PID to inspect. Repeat until you recognize the task. If the shell says <a href="/loadcap/fork-resource-temporarily-unavailable/">“fork: Resource temporarily unavailable”</a>, there are too many processes to start even <code>ps</code>. A dozen <code>chrome-headless-shell</code> rows can belong to one browser. Close the test runner that launched it. Likewise, trace <code>esbuild</code> back to the dev server before stopping a worker that the server may replace.</p>
+<p>Use the child’s PPID as the next PID to inspect. Repeat until you recognize the task. If the shell says <a href="/loadcap/fork-resource-temporarily-unavailable/">“fork: Resource temporarily unavailable”</a>, there are too many processes to start even <code>ps</code>. A dozen <code>chrome-headless-shell</code> rows can belong to one browser. Close the test runner that launched it. Likewise, trace an <code>esbuild</code> helper back to the dev server before stopping a worker that the server may replace.</p>
 <p>For MCP, match the server name to the client’s configuration. A <a href="https://github.com/openai/codex/issues/30408">report about old Codex threads</a> describes servers surviving closed chats. Today <a href="/loadcap/codex-subagents-memory-mac/#mcp">several chats can share one server</a>. Leave it alone if another client might need it.</p>
 
 <h2 id="stop-one-process-or-its-whole">Stop one process or its whole group</h2>
-<p>Check the PID again just before you act. Numbers get reused. For one confirmed leftover, use <code>kill -TERM "$pid"</code>. Give it a few seconds to clean up. For a server with children, inspect the group <em>before</em> stopping anything. For our Vite test we set <code>group=8175</code>.</p>
+<p>Check the PID again just before you act. Numbers get reused. For one confirmed leftover, use <code>kill -TERM "$pid"</code>. Give it a few seconds to clean up. If the same process is still there, <code>kill -KILL "$pid"</code> ends it without any cleanup.</p>
+<p>For a server with children, inspect the group <em>before</em> stopping anything. For our Vite test we set <code>group=8175</code>.</p>
 <div class="code"><pre tabindex="0"><code>ps -axo pid,ppid,pgid,etime,comm |
   awk -v g="$group" '$3 == g'</code></pre></div>
-<p>Vite had started an esbuild helper. Both belonged to group 8175. Here are the rows with the long path shortened.</p>
+<p>Vite 6 had started an esbuild helper (Vite 8 starts none). Both belonged to group 8175. Here are the rows with the long path shortened.</p>
 <pre tabindex="0"><code> 8175     1  8175   00:03 node
  8243  8175  8175   00:02 …/bin/esbuild</code></pre>
 <p>Check every member. If the group includes your shell, another job or anything you cannot identify, leave the group alone. Only for a numeric PGID greater than 1 dedicated to your finished task, use <code>kill -TERM -- "-$group"</code> in Bash or Zsh. The minus sign targets the entire group. A child that started a new group escapes that signal.</p>
@@ -132,7 +133,7 @@ verify cleanup, tell me what to check.</code></pre></div>
 loadcap leftovers --stop</code></pre></div>
 <p>The first command only lists known programs whose parent exited, with the evidence. The second asks, then ends those that are certainly left over. A “maybe” stays unless you add its ID. In our test, stand-ins for Vite, a Vitest watcher and an MCP server were listed as “maybe”. The reasons are printed too, such as an age below 10 minutes or an agent still open in the same folder. One for <code>esbuild --service</code> was missed. A server whose agent still runs is not listed either, so check the port separately.</p>
 </section>
-<p class="meta">Commands checked on 28 December 2026 on macOS 27.2.1 with Node 24.22.2, Vite 6.4.1 and headless Chromium. Linux commands were not run. Agent commands are from the linked documentation. No model session was started. <code>loadcap leftovers</code> was run again with version 0.5.0 on 29 December.</p>
+<p class="meta">Commands checked on 28 and 29 December 2026 on macOS 27.2.1 with Node 24.22.2, Vite 6.4 and 8.4, Vitest 5.1.2 and headless Chromium. Linux commands were not run. Agent commands are from the linked documentation. No model session was started. <code>loadcap leftovers</code> was run again with version 0.5.0 on 29 December.</p>
 </div>
 </div>
 </article></main>

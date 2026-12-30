@@ -55,7 +55,7 @@
 <div class="head"><div class="wrap">
 <h1>Cargo in Codex worktrees: a full disk, waiting builds and tests that lie</h1>
 <div class="answer">
-<p>Every Codex worktree builds its own <code>target</code> folder, and that fills the disk. Do not point them all at one shared folder: builds then wait for each other, and <strong><code>cargo test</code> can pass without compiling your change</strong>. On a Mac, clone a finished <code>target</code> into each new worktree instead. It takes almost no space.</p>
+<p>Every Codex worktree builds its own <code>target</code> folder, and that fills the disk. Do not point them all at one shared folder: builds then wait for each other, and <strong><code>cargo test</code> can pass without compiling your change</strong>. On a Mac, <a href="#clone-a-finished-target-folder-instead">clone a finished <code>target</code></a> into each new worktree instead. It takes almost no space. To free space now, run <code>cargo clean</code> in the worktrees you keep and archive the chats you are done with.</p>
 </div>
 </div></div>
 <div class="wrap cols">
@@ -110,11 +110,12 @@ Caused by:
   Operation not permitted (os error 1)</code></pre>
 
 <h2 id="clone-a-finished-target-folder-instead">Clone a finished target folder instead</h2>
-<p>APFS, the file system of the Mac, can copy a folder without copying its data. Only what changes later takes new space. Run this in a new worktree, after a build in your main checkout:</p>
+<p>APFS, the file system of the Mac, can copy a folder without copying its data. Only what changes later takes new space. Both folders must be on the same disk, otherwise you get a normal copy. Run this in a new worktree, after a build in your main checkout:</p>
 <div class="code"><pre tabindex="0"><code>main=$(git worktree list --porcelain |
   sed -n '1s/^worktree //p')
-cp -c -R "$main/target" . &amp;&amp; cargo clean --workspace &amp;&amp;
+cp -c -p -R "$main/target" . &amp;&amp; cargo clean --workspace &amp;&amp;
   cargo build</code></pre></div>
+<p>The <code class="flag">-p</code> keeps the dates of the files. In our test, a normal copy without it made Cargo compile most of the dependencies again.</p>
 <p>Keep the <code>cargo clean --workspace</code>. It removes the output of your own packages and leaves the dependencies. Without it, the clone has the same trap as a shared folder: in our test, the program printed the text of the other worktree. The option needs Cargo 1.93 or newer. With an older one, run <code>cargo clean -p</code> with the name of each of your packages.</p>
 <p>We measured on an empty disk image, with a small program that uses <code>regex</code>, <code>serde</code> and <code>serde_json</code>:</p>
 <div class="tablewrap"><table>
@@ -124,7 +125,7 @@ cp -c -R "$main/target" . &amp;&amp; cargo clean --workspace &amp;&amp;
 <tr><th scope="row">Clone, clean, build</th><td data-l="Extra disk space">8 MB</td><td data-l="First build">0.4 s</td></tr>
 </tbody></table></div>
 <p><code>du</code> still shows the full size for each clone, because it does not know that the data is shared. <code>df</code> shows the truth.</p>
-<p>To have it done for every new worktree, put the lines into the <a href="https://learn.chatgpt.com/docs/environments/local-environment">setup script of a local environment</a> in the app. On Linux, <code>cp --reflink=auto -R</code> does the same on Btrfs and on XFS with reflinks. That is from the <a href="https://www.gnu.org/software/coreutils/manual/html_node/cp-invocation.html">manual</a>, we did not test it. On other file systems it makes a normal copy.</p>
+<p>To have it done for every new worktree, put the lines into the <a href="https://learn.chatgpt.com/docs/environments/local-environment">setup script of a local environment</a> in the app. On Linux, <code>cp -a --reflink=auto "$main/target" .</code> does the same on file systems that can share data between files, such as Btrfs and XFS with reflinks. On others it makes a normal copy. The options are described in the <a href="https://www.gnu.org/software/coreutils/manual/html_node/cp-invocation.html">manual</a>; we did not test this on Linux.</p>
 
 <h2 id="make-each-target-folder-smaller">Make each target folder smaller</h2>
 <p>Much of a debug build is information for the debugger. The same program, built three ways:</p>
@@ -147,7 +148,7 @@ cp -c -R "$main/target" . &amp;&amp; cargo clean --workspace &amp;&amp;
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 2 --ram 4 -- cargo test -j 2</code></pre></div>
 <p>It does not free disk space and does not manage worktrees or <code>target</code> folders. With one build at a time you do not need it.</p>
 </section>
-<p class="meta">Commands and measurements from 28 December 2026: Cargo 1.101.0, Codex CLI 0.180.0 and its sandbox, macOS 27.2 with APFS. What the desktop app does with worktrees is from OpenAI’s documentation.</p>
+<p class="meta">Measured on 28 December 2026: Cargo 1.101.0, Codex CLI 0.180.0 and its sandbox, macOS 27.2 with APFS. We ran the Cargo commands again on 30 December with Cargo 1.99.1. What the desktop app does with worktrees is from OpenAI’s documentation.</p>
 </div>
 </div>
 </article></main>

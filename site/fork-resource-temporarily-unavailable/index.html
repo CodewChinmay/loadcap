@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fork: Resource temporarily unavailable, too many open files</title>
-<meta name="description" content="Two different limits: processes for your whole user, open files for one process. How to see which is full on macOS or Linux, and why ulimit often does nothing.">
+<meta name="description" content="bash: fork: Resource temporarily unavailable, zsh: fork failed, or EMFILE: how to see which limit is full on macOS or Linux, and what to do about it.">
 <link rel="canonical" href="https://ibrahem-al.github.io/loadcap/fork-resource-temporarily-unavailable/">
 <meta property="og:url" content="https://ibrahem-al.github.io/loadcap/fork-resource-temporarily-unavailable/">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="loadcap">
 <meta property="og:title" content="fork: Resource temporarily unavailable, too many open files">
-<meta property="og:description" content="Two different limits: processes for your whole user, open files for one process. How to see which is full on macOS or Linux, and why ulimit often does nothing.">
+<meta property="og:description" content="bash: fork: Resource temporarily unavailable, zsh: fork failed, or EMFILE: how to see which limit is full on macOS or Linux, and what to do about it.">
 <meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -26,11 +26,11 @@
   "@context": "https://schema.org",
   "@type": "TechArticle",
   "headline": "“fork: Resource temporarily unavailable” and “too many open files” while agents build",
-  "description": "Two different limits: processes for your whole user, open files for one process. How to see which is full on macOS or Linux, and why ulimit often does nothing.",
+  "description": "bash: fork: Resource temporarily unavailable, zsh: fork failed, or EMFILE: how to see which limit is full on macOS or Linux, and what to do about it.",
   "url": "https://ibrahem-al.github.io/loadcap/fork-resource-temporarily-unavailable/",
   "image": "https://ibrahem-al.github.io/loadcap/og.png",
   "datePublished": "2026-12-28",
-  "dateModified": "2026-12-28",
+  "dateModified": "2026-12-30",
   "inLanguage": "en",
   "author": {
     "@type": "Person",
@@ -55,7 +55,9 @@
 <div class="head"><div class="wrap">
 <h1>“fork: Resource temporarily unavailable” and “too many open files” while agents build</h1>
 <div class="answer">
-<p><code>fork: Resource temporarily unavailable</code> (<code>EAGAIN</code>) usually means that your user has too many <strong>processes</strong>. <code>Too many open files</code> (<code>EMFILE</code>) means that <strong>one process</strong> has too many files open. Find what is multiplying and stop that. On a current Mac, the limits in older guides can be lower than the ones you already have.</p>
+<p><code>fork: Resource temporarily unavailable</code>, in zsh <code>fork failed</code>, usually means that your user has too many <strong>processes</strong>. Find <a href="#processes">what is multiplying</a> and stop that. <code>Too many open files</code> means that <strong>one process</strong> has too many files open. If <code>ulimit -Sn</code> shows a low limit such as 256, raise it in the shell that starts the program:</p>
+<div class="code"><pre tabindex="0"><code>ulimit -Sn 10240</code></pre></div>
+<p>For Node this <a href="#files">rarely helps</a>.</p>
 </div>
 </div></div>
 <div class="wrap cols">
@@ -76,7 +78,7 @@
 <div class="tablewrap"><table>
 <thead><tr><th scope="col">Message</th><th scope="col">What is full</th><th scope="col">Counted for</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>fork: Resource temporarily unavailable</code>, <code>spawn … EAGAIN</code>, <code>BlockingIOError</code></th><td data-l="What is full">Processes; on Linux also threads</td><td data-l="Counted for">Your user, all terminals and agents together</td></tr>
+<tr><th scope="row"><code>fork: Resource temporarily unavailable</code>, <code>fork: retry: …</code> (bash on Linux), <code>fork failed: …</code> (zsh), <code>spawn … EAGAIN</code>, <code>BlockingIOError</code></th><td data-l="What is full">Processes; on Linux also threads</td><td data-l="Counted for">Your user, all terminals and agents together</td></tr>
 <tr><th scope="row"><code>EMFILE: too many open files, open …</code></th><td data-l="What is full">Open files and sockets</td><td data-l="Counted for">One process</td></tr>
 <tr><th scope="row"><code>EMFILE: too many open files, watch</code></th><td data-l="What is full"><a href="#watch">File watchers</a>, often not files</td><td data-l="Counted for">Depends on the system</td></tr>
 <tr><th scope="row"><code>ENFILE</code>, “in system”</th><td data-l="What is full">Open files</td><td data-l="Counted for">The whole computer</td></tr>
@@ -84,20 +86,19 @@
 <p>So several agents together can cause the first one, but not the second: each process has its own count of open files.</p>
 
 <h2 id="no-fork">When you cannot start any command</h2>
-<p>Every command needs a new process, so <code>ps</code> fails too. Two things still work in an open terminal, because they need none: <code>kill</code>, which is part of the shell, and <code>exec</code>, which replaces the shell with the command. Use a terminal that you can lose:</p>
+<p>Every command needs a new process, so <code>ps</code> fails too. Two things still work in an open terminal, because they need none: <code>kill</code>, which is part of the shell, and <code>exec</code>, which replaces the shell with the command. You need two terminals that are already open. In one that you can lose:</p>
 <div class="code"><pre tabindex="0"><code>exec ps -x -o pid,ppid,comm</code></pre></div>
-<p>Then stop the parent of the many processes from a second terminal: <code>kill 12345</code>. We tried both in bash and zsh with a low process limit.</p>
+<p>Then stop the parent of the many processes from the other one: <code>kill 12345</code>.</p>
 
 <h2 id="processes">Find what multiplies</h2>
 <p>On a Mac, compare the number of your processes with the limit:</p>
 <div class="code"><pre tabindex="0"><code>ps -U "$(id -u)" -o pid= | wc -l
 ulimit -u; sysctl kern.maxprocperuid</code></pre></div>
 <p>This Mac with 64 GB allows 10,666. With many agents and builds at work it had about 640. If you are near the limit, look for a loop, not for a larger number:</p>
-<div class="code"><pre tabindex="0"><code># most common programs
-ps -U "$(id -u)" -o comm= | sort | uniq -c | sort -rn | head
-# parents with the most children
+<div class="code"><pre tabindex="0"><code>ps -U "$(id -u)" -o comm= | sort | uniq -c | sort -rn | head
 ps -U "$(id -u)" -o ppid= | sort | uniq -c | sort -rn | head -3
-ps -o pid,ppid,etime,command -p 12345   # one of them</code></pre></div>
+ps -o pid,ppid,etime,command -p 12345</code></pre></div>
+<p>The first line lists the most common programs, the second the parents with the most children. The third shows one of those parents: put its number, from the second column, in place of 12345.</p>
 <p>Parent 1 is normal for apps and services, but programs whose parent has ended are there too. See <a href="/loadcap/coding-agent-left-processes-running/">what a coding agent left running</a>.</p>
 <p><strong>If you are far below the limit</strong>, run <code>ulimit -u</code> in the place that fails, for example through the agent. A script or a sandbox can set a lower limit, and everything it starts inherits it.</p>
 
@@ -107,14 +108,15 @@ ps -o pid,ppid,etime,command -p 12345   # one of them</code></pre></div>
 ulimit -u
 systemctl show "user-$(id -u).slice" \
   -p TasksCurrent -p TasksMax</code></pre></div>
-<p>In a container, compare <code>pids.current</code> and <code>pids.max</code> in <code>/sys/fs/cgroup</code>. Docker sets the second one with <a href="https://docs.docker.com/reference/cli/docker/container/run/"><code class="flag">--pids-limit</code></a>.</p>
+<p>In a container, compare <code>pids.current</code> and <code>pids.max</code> in <code>/sys/fs/cgroup</code>. Docker sets the second one with <a href="https://docs.docker.com/reference/cli/docker/container/run/"><code class="flag">--pids-limit</code></a>. For root, <a href="https://man7.org/linux/man-pages/man2/getrlimit.2.html"><code>ulimit -u</code> does not count</a>, so there it is the container’s limit.</p>
 
 <h2 id="files">Too many open files: raise the soft limit, in the right shell</h2>
-<p>There are two limits: the <strong>soft</strong> one applies, and a program may raise it up to the <strong>hard</strong> one. macOS starts programs with a soft limit of 256 and no hard limit; <code>launchctl limit maxfiles</code> shows both. Your terminal may have a different one:</p>
-<div class="code"><pre tabindex="0"><code>ulimit -Sn; ulimit -Hn   # soft, hard
-ulimit -Sn 10240         # this shell and what it starts
-lsof -p 12345 | wc -l    # open now, roughly</code></pre></div>
-<p>Write the <code>S</code>. In bash, <code>ulimit -n 256</code> also lowers the hard limit, and you cannot raise it again in that shell. zsh changes only the soft one.</p>
+<p>There are two limits: the <strong>soft</strong> one applies, and a program may raise it up to the <strong>hard</strong> one. macOS starts programs with a soft limit of 256 and no hard limit; <code>launchctl limit maxfiles</code> shows both. Your terminal may have a different one. This shows the soft and the hard limit, then roughly how many files process 12345 has open:</p>
+<div class="code"><pre tabindex="0"><code>ulimit -Sn; ulimit -Hn
+lsof -p 12345 | wc -l</code></pre></div>
+<p>If the soft limit is already above 10,240, leave it: the next command would lower it.</p>
+<div class="code"><pre tabindex="0"><code>ulimit -Sn 10240</code></pre></div>
+<p>It applies to this shell and what you start from it. Write the <code>S</code>. In bash, <code>ulimit -n 256</code> also lowers the hard limit, and you cannot raise it again in that shell. zsh changes only the soft one. To keep the new limit, put that line into <code>~/.zshrc</code> (on Linux usually <code>~/.bashrc</code>). Programs that already run keep the old one.</p>
 <p>What a soft limit of 256 does depends on the program. We opened 400 files:</p>
 <div class="tablewrap"><table>
 <thead><tr><th scope="col">Program</th><th scope="col">Soft limit 256, hard unlimited</th></tr></thead>
@@ -142,7 +144,7 @@ sudo sysctl fs.inotify.max_user_instances=512   # until restart</code></pre></di
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 -- npm test</code></pre></div>
 <p>If one program is the cause, fix that one.</p>
 </section>
-<p class="meta">Run on 28 December 2026 with macOS 27.2.1 on Apple silicon, bash, zsh, Node 24.22, Python 3.9 and OpenJDK 27. We lowered the limits of a test shell and did not fill the real ones. We ran no Linux command; those come from the linked manual pages. The limit of 4,097 watched paths is from the report.</p>
+<p class="meta">Run on 28 and 30 December 2026 with macOS 27.2.1 on Apple silicon, bash, zsh, Node 24.22, Python 3.9 and OpenJDK 27. We lowered the limits of a test shell and did not fill the real ones. We ran no Linux command; those come from the linked manual pages. The limit of 4,097 watched paths is from the report.</p>
 </div>
 </div>
 </article></main>

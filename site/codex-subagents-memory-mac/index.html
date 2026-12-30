@@ -56,6 +56,7 @@
 <h1>Codex subagents fill your Mac’s memory</h1>
 <div class="answer">
 <p>Look at what Codex has started before you blame Codex. There are three usual suspects: <strong>builds and tests</strong> that several subagents run at once, <strong>MCP servers</strong> that were started more than once, and <strong>leftovers</strong> of an earlier session. Update Codex, cap the subagents, and make heavy commands take turns.</p>
+<p>If memory is full right now, let the running work finish or stop it. Then quit Codex completely (<kbd>Cmd+Q</kbd> in the desktop app) and open it again.</p>
 </div>
 </div></div>
 <div class="wrap cols">
@@ -105,7 +106,7 @@ codex 7716: sleep x1, 1 MB</code></pre>
 <p>Set a limit in <code>~/.codex/config.toml</code>. It does not count the main thread:</p>
 <div class="code"><pre tabindex="0"><code>[agents]
 max_concurrent_threads_per_session = 2</code></pre></div>
-<p>Without it, Codex <a href="https://learn.chatgpt.com/docs/agent-configuration/subagents">chooses the number</a>. The limit is per session: three open sessions with two subagents each can still run nine commands at once. In the CLI, <code>/subagents</code> shows the ones in this session. Ask Codex to close those that are finished. Using Claude Code? <a href="/loadcap/claude-code-subagents-memory/">Its limits are here</a>.</p>
+<p>Without it, Codex <a href="https://learn.chatgpt.com/docs/agent-configuration/subagents">chooses the number</a>. In the source of version 0.180.0 that is three or six, depending on the model and your settings. The limit is per session: three open sessions with two subagents each can still run nine commands at once. In the CLI, <code>/subagents</code> shows the ones in this session. Ask Codex to close those that are finished. Using Claude Code? <a href="/loadcap/claude-code-subagents-memory/">Its limits are here</a>.</p>
 
 <h2 id="mcp">Stop paying for the same MCP server twice</h2>
 <p>Subagents <a href="https://learn.chatgpt.com/docs/agent-configuration/subagents">inherit the MCP servers</a> of the main thread. People have reported a new set of server processes for each session, up to <a href="https://github.com/openai/codex/issues/38537">490 processes in one case</a>.</p>
@@ -114,7 +115,7 @@ max_concurrent_threads_per_session = 2</code></pre></div>
 codex features list | grep mcp_connection_sharing</code></pre></div>
 <pre tabindex="0"><code>codex-cli 0.180.0
 mcp_connection_sharing        stable        true</code></pre>
-<p>Not every server is eligible, and several reports are still open. So also turn off servers you do not need. This lists them, then starts one session without the server called <code>docs</code>:</p>
+<p>Only servers that speak the MCP version of 28 July 2026 are shared. An older one still starts once per chat. In late December 2026 a user of the desktop app <a href="https://github.com/openai/codex/issues/30408#issuecomment-8209317185">counted 83 copies of one server</a> although sharing was on. So also turn off servers you do not need. This lists them, then starts one session without the server called <code>docs</code>:</p>
 <div class="code"><pre tabindex="0"><code>codex mcp list
 codex -c mcp_servers.docs.enabled=false</code></pre></div>
 <p>To keep it off, put <code>enabled = false</code> under <code>[mcp_servers.docs]</code> in <code>config.toml</code>.</p>
@@ -123,7 +124,7 @@ codex -c mcp_servers.docs.enabled=false</code></pre></div>
 <p>If a session ends and its helpers do not, macOS makes them children of process 1. List those, with their age and memory in KB:</p>
 <div class="code"><pre tabindex="0"><code>ps -axo pid,ppid,etime,rss,command |
   awk '$2 == 1' | grep -iE 'codex|mcp'</code></pre></div>
-<p>Old MCP servers can instead stay below a <code>codex</code> that still runs, as in reports about <a href="https://github.com/openai/codex/issues/30408">the desktop app</a> and <a href="https://github.com/openai/codex/issues/38537">the VS Code extension</a>. This list misses those; the <a href="#processes">first command</a> counts them.</p>
+<p>Old MCP servers can instead stay below a <code>codex</code> that still runs, as in reports about <a href="https://github.com/openai/codex/issues/30408">the desktop app</a> and <a href="https://github.com/openai/codex/issues/38537">the VS Code extension</a>. This list misses those; the <a href="#processes">first command</a> counts them. <a href="https://github.com/openai/codex/issues/30408#issuecomment-6529157890">Quitting the app freed everything</a> for one Mac user. In VS Code, <a href="https://github.com/openai/codex/issues/38537#issuecomment-7236329294">a Windows user got rid of the copies</a> by reloading the window (<strong>Developer: Reload Window</strong> in the command palette). Both interrupt running work.</p>
 <p>Parent 1 is normal for apps and background services. A server can also be shared by other sessions. <a href="/loadcap/coding-agent-left-processes-running/">Check the command, folder and process group before you stop a helper</a>.</p>
 <p>In the CLI, <code>/ps</code> lists background terminals and <code>/stop</code> ends all of them in the current session.</p>
 
@@ -149,7 +150,7 @@ PYTEST_XDIST_AUTO_NUM_WORKERS = "2"</code></pre></div>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 -- cargo test -j 4</code></pre></div>
 <p>It works across sessions and in Codex’s default sandbox, if you start it once outside with <code>loadcap start</code>. It does nothing about MCP servers or a Codex process that has grown too large.</p>
 </section>
-<p class="meta">Commands checked on 28 December 2026 with Codex CLI 0.180.0 on macOS 27.2, without starting a model session. How subagents and MCP servers behave is from OpenAI’s documentation and the linked reports.</p>
+<p class="meta">Commands checked on 28 and 29 December 2026 with Codex CLI 0.180.0 on macOS 27.2, without starting a model session. How subagents and MCP servers behave is from OpenAI’s documentation, the Codex source and the linked reports.</p>
 </div>
 </div>
 </article></main>

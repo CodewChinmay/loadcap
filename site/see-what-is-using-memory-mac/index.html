@@ -79,17 +79,23 @@
 <li><code>CMPRS</code>: how much of its memory is compressed. A large number usually means a process that grew and then went quiet.</li>
 <li><code>PPID</code>: the process that started it. Follow this to find the terminal or agent behind a stray <code>node</code>.</li>
 </ul>
+<p><code>top</code> cuts long names. This prints the parent and the whole command of process 12345:</p>
+<div class="code"><pre tabindex="0"><code>ps -o ppid=,command= -p 12345</code></pre></div>
 
 <h2 id="totals-for-each-program">Totals for each program</h2>
 <p>Ten workers of 500 MB hide well in a list. This adds up all processes with the same name:</p>
-<div class="code"><pre tabindex="0"><code>ps -axo rss=,comm= | awk '
-  {m=$1; $1=""; sub(/.*\//,""); s[$0]+=m; n[$0]++}
-  END {for (c in s) printf "%7.0f MB  %3d  %s\n", s[c]/1024, n[c], c}
+<div class="code"><pre tabindex="0"><code>top -l 1 -stats mem,command | awk '
+  $1 == "MEM" {on=1; next}
+  !on {next}
+  {m=$1+0; if ($1 ~ /K/) m/=1024; if ($1 ~ /G/) m*=1024
+   $1=""; s[$0]+=m; n[$0]++}
+  END {for (c in s) printf "%7.0f MB  %3d %s\n", s[c], n[c], c}
 ' | sort -rn | head</code></pre></div>
-<p>The columns are memory, number of processes, and name. Treat the total as a rough guide: <code>rss</code> counts shared memory once for each process and does not count compressed memory.</p>
+<p>The columns are memory, number of processes, and name. <code>top</code> cuts names after 16 characters, so programs whose names start the same way end up in one line. Do not add up <code>rss</code> from <code>ps</code> instead: for the browser processes on our Mac that gave 13.7 GB, and this command 4.7 GB.</p>
 
 <h2 id="why-ps-and-activity-monitor-disagree">Why ps and Activity Monitor disagree</h2>
 <p><code>ps</code> prints <code>rss</code>, the part of a process that is in RAM at this moment. When memory gets tight, macOS compresses pages that have not been used for a while, and they drop out of <code>rss</code>. On the Mac used to check this page, one idle process had a footprint of 8.8 GB, and 8.7 GB of that was compressed. It was the largest process on the machine, and it was not among the top entries in <code>ps</code>.</p>
+<p>The number from <code>ps</code> can also be too high. <code>rss</code> includes memory that is shared with other processes, and memory that the program has given back but macOS has not taken yet. One browser process here had 1.9 GB in <code>ps</code> and 612 MB in <code>top</code>. Activity Monitor shows the same kind of number as <code>top</code>.</p>
 <p>Also, <code>ps aux --sort=-%mem</code>, which many answers suggest, works on Linux only. On macOS, use <code>ps aux -m</code> to sort by memory.</p>
 
 <h2 id="is-the-mac-really-short-of">Is the Mac really short of memory?</h2>
@@ -119,7 +125,7 @@ sysctl kern.memorystatus_vm_pressure_level</code></pre></div>
 <h2 id="where-loadcap-fits">Where loadcap fits</h2>
 <p>If the answer turns out to be several builds and test suites from coding agents at the same time, <a href="/loadcap/">loadcap</a> can queue them so that each waits until its memory is free. <code>loadcap status</code> then shows free memory, swap and every job it runs. If the answer is a browser or one large app, you do not need loadcap.</p>
 </section>
-<p class="meta">Commands checked on macOS 27.2 with Apple silicon, 25 December 2026.</p>
+<p class="meta">Commands checked on macOS 27.2.1 with Apple silicon, 29 December 2026.</p>
 </div>
 </div>
 </article></main>

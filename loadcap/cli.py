@@ -852,20 +852,20 @@ def cmd_init(args):
     from . import agents, install
     if args.hooks and not args.agents:
         raise UsageError("init: --hooks needs --agents, for example: loadcap init --agents codex,claude --hooks")
-    t0 = time.time()
-    print("loadcap %s: setting up (no root needed)\n" % __version__)
-    ok = install.install(load=not args.no_load, helpers=not args.no_helpers)
-    print("")
-    found, names, hooks = agents.detected(), [], args.hooks
+    names, hooks = [], args.hooks
     if args.agents:
         names = [n.strip() for n in args.agents.split(",") if n.strip()]
         if names == ["all"]:
             names = list(agents.TARGETS)
         bad = [n for n in names if n not in agents.TARGETS]
         if bad:
-            print("unknown agent(s): %s (choose from %s)" % (", ".join(bad), ", ".join(agents.TARGETS)),
-                  file=sys.stderr)
-            return 2
+            raise UsageError("init: unknown agent(s): %s (choose from %s)" % (", ".join(bad), ", ".join(agents.TARGETS)))
+    t0 = time.time()
+    print("loadcap %s: setting up (no root needed)\n" % __version__)
+    ok = install.install(load=not args.no_load, helpers=not args.no_helpers)
+    print("")
+    found = agents.detected()
+    if args.agents:
         if _impossible(names, hooks):
             return 1
     elif ok and not args.no_load:

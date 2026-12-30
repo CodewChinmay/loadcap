@@ -78,9 +78,9 @@
 lsof -a -d cwd -p 12345   # its folder; PID from above</code></pre></div>
 <ul>
 <li><strong>Another checkout’s tests</strong>: read on. Do not kill it: it belongs to another run.</li>
-<li><strong>A server that nobody uses any more</strong>: see <a href="/loadcap/coding-agent-left-processes-running/">processes a coding agent left running</a>.</li>
+<li><strong>A server that nobody uses any more</strong>: end it with <code>kill 12345</code>. If there are several, see <a href="/loadcap/coding-agent-left-processes-running/">processes a coding agent left running</a>.</li>
 <li><strong><code>ControlCe</code> on port 5000 or 7000</strong>: that is macOS itself, the AirPlay Receiver. Use another port, or turn it off in System Settings.</li>
-<li><strong>Nothing listed</strong>: the last server may have closed a moment ago. <code>netstat -an | grep 3000</code> then shows <code>TIME_WAIT</code>. A Python socket without <code>SO_REUSEADDR</code> failed here for that reason, and with it worked at once. Without <code>sudo</code>, <code>lsof</code> also hides the processes of other users.</li>
+<li><strong>Nothing listed</strong>: the last server may have closed a moment ago. <code>netstat -an | grep '[.:]3000 '</code> then shows <code>TIME_WAIT</code>. A Python socket without <code>SO_REUSEADDR</code> failed here for that reason, and with it worked at once. Without <code>sudo</code>, <code>lsof</code> also hides the processes of other users.</li>
 </ul>
 
 <h2 id="port-0">Let the system pick the port</h2>
@@ -128,7 +128,7 @@ export TEST_PORT_BASE=$((20000 + n % 1000 * 10))</code></pre></div>
 <thead><tr><th scope="col">Runner</th><th scope="col">Variable</th><th scope="col">Values</th></tr></thead>
 <tbody>
 <tr><th scope="row"><a href="https://jestjs.io/docs/environment-variables">Jest</a></th><td data-l="Variable"><code>JEST_WORKER_ID</code></td><td data-l="Values">from 1</td></tr>
-<tr><th scope="row"><a href="https://vitest.dev/guide/migration.html">Vitest</a></th><td data-l="Variable"><code>VITEST_POOL_ID</code></td><td data-l="Values">from 1 in Vitest 5, from 0 before</td></tr>
+<tr><th scope="row"><a href="https://vitest.dev/guide/migration.html">Vitest</a></th><td data-l="Variable"><code>VITEST_POOL_ID</code></td><td data-l="Values">from 1; Vitest’s guide says from 0 before version 5, but versions 3 and 4 gave us 1</td></tr>
 <tr><th scope="row"><a href="https://playwright.dev/docs/test-parallel">Playwright</a></th><td data-l="Variable"><code>TEST_PARALLEL_INDEX</code></td><td data-l="Values">from 0</td></tr>
 <tr><th scope="row"><a href="https://pytest-xdist.readthedocs.io/en/stable/how-to.html">pytest-xdist</a></th><td data-l="Variable"><code>PYTEST_XDIST_WORKER</code></td><td data-l="Values"><code>gw0</code>, <code>gw1</code>, …</td></tr>
 </tbody></table></div>
@@ -152,7 +152,7 @@ flock "$lock" npm test       # Linux</code></pre></div>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 -- npm test</code></pre></div>
 <p>If your test runs are small, you do not need it.</p>
 </section>
-<p class="meta">Run on 28 December 2026 with macOS 27.2.1, Node 24.22, Python 3.9 and Playwright 1.66. The PostgreSQL commands ran on the same Mac with version 19 on 29 December. The Linux commands and the worker variables come from the linked documentation; we did not run them.</p>
+<p class="meta">Run on 28 December 2026 with macOS 27.2.1, Node 24.22, Python 3.9 and Playwright 1.66. The PostgreSQL commands ran on the same Mac with version 19 on 29 December, and we read the worker variables there in Jest 30 and Vitest 3, 4 and 5. The Linux commands and the variable of pytest-xdist come from the documentation; we did not run them.</p>
 </div>
 </div>
 </article></main>

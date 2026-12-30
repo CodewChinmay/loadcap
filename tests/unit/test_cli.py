@@ -429,6 +429,15 @@ def test_a_bad_port_and_a_bare_loadcap_say_what_to_do(monkeypatch, capsys):
     assert run_cli("status") == 1 and "LOADCAP_PORT must be a port number" in capsys.readouterr().err
 
 
+def test_init_rejects_unknown_agents_before_installing(monkeypatch, capsys):
+    from loadcap import install
+    monkeypatch.setattr(install, "install", lambda **k: pytest.fail("must not install with an unknown agent"))
+    assert run_cli("init", "--agents", "codex,cladue") == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == "loadcap init: unknown agent(s): cladue (choose from codex, claude, gemini)\n"
+
+
 def test_init_does_not_offer_a_dashboard_that_is_not_there(home, monkeypatch, capsys):
     from loadcap import install
     monkeypatch.setattr(install, "install", lambda **k: False)

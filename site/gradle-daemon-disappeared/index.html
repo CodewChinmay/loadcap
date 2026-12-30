@@ -85,7 +85,7 @@
 <ul>
 <li><strong>Linux and CI</strong>: ask the kernel with <code>sudo dmesg -T | grep -i 'killed process'</code>. A line with <code>java</code> settles it. <a href="/loadcap/exit-code-137-killed/">How to read it, also for Docker and GitHub Actions</a>. Gradle itself ends with exit code 1, not 137, because only the daemon was killed.</li>
 <li><strong>Mac</strong>: look at <a href="/loadcap/see-what-is-using-memory-mac/">memory pressure</a> while you build.</li>
-<li><strong>A crash of Java</strong>: look for a file <code>hs_err_pid<em>12345</em>.log</code> in the project or in the daemon’s folder. Java <a href="https://docs.oracle.com/en/java/javase/25/troubleshoot/fatal-error-log.html">writes one when it crashes</a>, but not when it is killed.</li>
+<li><strong>A crash of Java</strong>: look for a file <code>hs_err_pid<em>12345</em>.log</code> in the project or in the daemon’s folder. Java <a href="https://docs.oracle.com/en/java/javase/25/troubleshoot/location-fatal-error-log.html">writes one when it crashes</a>, but not when it is killed.</li>
 <li><strong>The daemon’s log</strong>: Gradle prints its path, <code>~/.gradle/daemon/<em>version</em>/daemon-<em>PID</em>.out.log</code>. After our <code>kill -9</code> it just stopped, with no error. That silence points to a kill.</li>
 </ul>
 <p>Before you post that log anywhere, read it. Ours contained folder names and the names of our environment variables.</p>
@@ -98,12 +98,13 @@ reused, use --status for details</code></pre>
 <p>“<strong>Incompatible</strong>” in that line means different settings: another Java version, another Gradle version or another <code class="flag">-Xmx</code>. Each combination gets its own daemon. Your editor, your terminal and an agent should therefore use the same Java and the same <code>org.gradle.jvmargs</code>.</p>
 <p>To see those of this Gradle version:</p>
 <div class="code"><pre tabindex="0"><code>./gradlew --status</code></pre></div>
-<p>To see every version, and test workers, which are separate processes:</p>
+<p>To see every version, test workers and the Kotlin compiler, which are separate processes:</p>
 <div class="code"><pre tabindex="0"><code>ps ax -o pid,rss,command | awk '
-  match($0, /Gradle(Daemon|Worker)/) {
+  match($0, /Gradle(Daemon|Worker)|KotlinCompile(Daemon)/) {
     print $1, int($2/1024) " MB", substr($0, RSTART, RLENGTH)
   }'</code></pre></div>
 <p>The number is the memory each one holds. It can be larger than <code class="flag">-Xmx</code>, which limits only the heap: our daemon had <code class="flag">-Xmx256m</code> and held 395 MB.</p>
+<p>In a Kotlin project, count twice. The Kotlin compiler runs in a daemon of its own, which <a href="https://kotlinlang.org/docs/gradle-compilation-and-caches.html">takes over the <code class="flag">-Xmx</code> of the Gradle daemon</a> unless you set <code>kotlin.daemon.jvmargs</code>. In a project with one Kotlin file and <code class="flag">-Xmx512m</code>, the Gradle daemon held 484 MB and the Kotlin daemon another 326 MB.</p>
 
 <h2 id="stop">Do not run <code>gradlew --stop</code> while another build is running</h2>
 <p>It is common advice against a stuck build. But it stops <a href="https://docs.gradle.org/current/userguide/gradle_daemon.html">every daemon of that Gradle version</a>, busy ones too. We ran it in project B, and the build in project A failed:</p>
@@ -118,8 +119,9 @@ worktrees too.</code></pre></div>
 org.gradle.daemon.idletimeout=600000</code></pre></div>
 <ul>
 <li><strong><code>workers.max</code></strong> is <a href="https://docs.gradle.org/current/userguide/build_environment.html">otherwise the number of cores</a>, for each build.</li>
-<li><strong><code>idletimeout</code></strong> is in milliseconds, here ten minutes. With 3 seconds our daemon was gone when we looked 14 seconds later. The next build then starts more slowly.</li>
+<li><strong><code>idletimeout</code></strong> is in milliseconds, here ten minutes. With 3 seconds our daemon was gone when we looked 14 seconds later. The next build then starts more slowly. A daemon that is already running keeps its old time.</li>
 <li><strong><code>org.gradle.jvmargs=-Xmx…</code></strong>: lower it if you raised it once for a different error. Add up what all daemons may take together.</li>
+<li><strong><code>kotlin.compiler.execution.strategy=in-process</code></strong> compiles Kotlin inside the Gradle daemon, so there is no second one. That daemon then needs enough heap for both.</li>
 </ul>
 <p><strong><code class="flag">--no-daemon</code> is not a way to save memory.</strong> With <code>org.gradle.jvmargs</code> in the project, Gradle told us that it starts “a single-use Daemon process” anyway. It only ends after the build. That is good in a container that is thrown away, and slower on your own computer.</p>
 
@@ -129,7 +131,7 @@ org.gradle.daemon.idletimeout=600000</code></pre></div>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 -- ./gradlew build</code></pre></div>
 <p>Count the daemon in the memory you ask for. It stays after the build, and loadcap does not stop it. If you build one project at a time, the two lines above are enough.</p>
 </section>
-<p class="meta">Run on 28 December 2026 with Gradle 9.9.4 and OpenJDK 27 on macOS 27.2.1, with two tiny projects. We ended the daemon by hand and did not let a computer run out of memory. The Linux command was checked for <a href="/loadcap/exit-code-137-killed/">another guide</a>; we ran no Gradle on Linux.</p>
+<p class="meta">Run on 28 December 2026 with Gradle 9.9.4 and OpenJDK 27 on macOS 27.2.1, with two tiny projects; with Kotlin 2.4.21 on 29 December. We ended the daemon by hand and did not let a computer run out of memory. The Linux command was checked for <a href="/loadcap/exit-code-137-killed/">another guide</a>; we ran no Gradle on Linux.</p>
 </div>
 </div>
 </article></main>

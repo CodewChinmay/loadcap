@@ -79,7 +79,7 @@
 <li>Find what is left. This includes processes the window does not show:</li>
 </ol>
 <div class="code"><pre tabindex="0"><code>top -l 1 -o mem -n 15 -stats pid,ppid,mem,cmprs,command</code></pre></div>
-<p>The biggest process may not be your build. An editor, a browser or Docker that has grown for days can take the room, and the build only adds the last part. Here is <a href="/loadcap/see-what-is-using-memory-mac/">how to read this list</a>.</p>
+<p>The biggest process may not be your build. An editor, a browser or Docker that has grown for days can take the room, and the build only adds the last part. If a process is left over from your build, end it with <code>kill</code> and the number in the <code>PID</code> column. Here is <a href="/loadcap/see-what-is-using-memory-mac/">how to read this list</a>.</p>
 
 <h2 id="is-it-the-disk-or-the">Is it the disk or the memory?</h2>
 <div class="code"><pre tabindex="0"><code>df -h /System/Volumes/VM

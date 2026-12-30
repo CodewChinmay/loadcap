@@ -56,7 +56,9 @@
 <h1>Git worktrees fill the disk: what you can safely delete</h1>
 <div class="answer">
 <p>What adds up is what each worktree installs and builds: <code>node_modules</code>, <code>target</code>, <code>.build</code>. The Git history is shared.</p>
-<p><strong>Still need the worktree?</strong> <a href="#clean">Delete only what can be rebuilt</a>, with <code>git clean</code>.</p>
+<p><strong>Still need the worktree?</strong> <a href="#clean">Delete only what can be rebuilt</a>. Run this inside it. It lists the ignored files except <code>.env</code> files, and deletes nothing yet:</p>
+<div class="code"><pre tabindex="0"><code>git clean -ndX -e '!.env*'</code></pre></div>
+<p>If the list is right, run it again with <code class="flag">-fdX</code> in place of <code class="flag">-ndX</code>.</p>
 <p><strong>Finished with it?</strong> Use <code>git worktree remove</code>, but <a href="#remove">check two things first</a>: Git deletes ignored files such as <code>.env</code> without asking, and does not warn about commits that are on no branch.</p>
 </div>
 </div></div>
@@ -103,7 +105,7 @@ git clean -fdX -e '!.env*'</code></pre></div>
 <pre tabindex="0"><code>Would remove node_modules/
 Removing node_modules/</code></pre>
 <p>The capital <code>X</code> means only ignored files, so new files you have not committed stay. <code>-e '!.env*'</code> keeps <code>.env</code> and <code>.env.local</code>. Without it, they go too. Read the first list for other things you cannot rebuild, such as a local database, a certificate or <code>.claude/settings.local.json</code>, and add another <code class="flag">-e</code> for each, for example <code>-e '!*.sqlite'</code>.</p>
-<p><strong><code class="flag">-e</code> does not protect anything inside a folder that is ignored as a whole.</strong> If <code>data/</code> is ignored, <code>data/dev.sqlite</code> goes with it, and the list shows only <code>Would remove data/</code>. Look into folders you do not recognize. To keep one, add <code>-e '!data/'</code> and check the list again: nothing from that folder may be in it.</p>
+<p><strong><code class="flag">-e</code> does not protect anything inside a folder that is ignored as a whole.</strong> If <code>data/</code> is ignored, <code>data/dev.sqlite</code> goes with it, and the list shows only <code>Would remove data/</code>. Look into folders you do not recognize. To keep one, add both <code>-e '!data/'</code> and <code>-e '!data/**'</code>. With only the first, a second rule such as <code>*.sqlite</code> still deletes files in it. Check the list again: nothing from that folder may be in it.</p>
 <p>In our test, the same command in the main checkout skipped the worktrees in <code>.claude/worktrees</code>. That is because of the single <code>f</code>: <a href="https://git-scm.com/docs/git-clean">Git needs <code class="flag">-f</code> twice</a> to delete other checkouts, so do not write <code class="flag">-ff</code>. For the same reason it prints <code>Skipping repository</code> for Swift packages in <code>.build/checkouts</code>. To free those too, delete the <code>.build</code> folder itself.</p>
 
 <h2 id="remove">Remove a finished worktree without losing anything</h2>
@@ -119,9 +121,13 @@ git branch -d login</code></pre></div>
 <p>The second command refuses if the branch is not merged. It can also refuse after a squash merge, because Git does not recognize the combined commit. If you are sure that the work is in, use <code class="flag">-D</code>.</p>
 <p>If you already removed one, <code>git fsck</code> lists lost commits as <code>dangling commit</code>. Look at one with <code>git show</code> and its number, and save it with <code>git branch rescue</code> and the number, before Git cleans up.</p>
 <p>“cannot remove a locked working tree” can mean that an agent is still using it. Make sure it is not, then run <code>git worktree unlock</code> with the path.</p>
+<p>“working trees containing submodules cannot be moved or removed” means that Git wants <code class="flag">--force</code>. Commits made inside the submodule are then deleted too, even if <code>git status</code> shows nothing. This lists those that are not on its remote, so push them first:</p>
+<div class="code"><pre tabindex="0"><code>cd ../app-login
+git submodule foreach \
+  --recursive 'git log --oneline HEAD --branches --not --remotes'</code></pre></div>
 
 <h3>Worktrees that agents leave behind</h3>
-<p>Claude Code can remove a subagent’s worktree if nothing changed in it. Others wait for <a href="https://code.claude.com/docs/en/worktrees#clean-up-subagent-and-background-session-worktrees">a periodic cleanup</a>, which skips those with changes or unpushed commits. Ignored files do not count as changes there either. Runs with <code>claude -p</code> leave theirs for you to remove. One person found <a href="https://github.com/anthropics/claude-code/issues/63087">27 left over, using 80 GB</a>. For Codex, see <a href="/loadcap/codex-worktrees-cargo-target/">where the app keeps its worktrees and how many</a>.</p>
+<p>Claude Code can remove a subagent’s worktree if nothing changed in it. Others wait for <a href="https://code.claude.com/docs/en/worktrees#clean-up-subagent-and-background-session-worktrees">a periodic cleanup</a>, which skips those with changes or unpushed commits. Ignored files do not count as changes there either. Runs with <code>claude -p</code> leave theirs for you to remove, often still locked. One person found <a href="https://github.com/anthropics/claude-code/issues/63087">27 left over, using 80 GB</a>. For Codex, see <a href="/loadcap/codex-worktrees-cargo-target/">where the app keeps its worktrees and how many</a>.</p>
 
 <h2 id="xcode">Xcode: the build stays when the worktree is gone</h2>
 <p>Xcode builds into <code>~/Library/Developer/Xcode/DerivedData</code> by default, outside the worktree. Removing the worktree frees none of that. Each folder there records its project, so you can list those whose project no longer exists:</p>
@@ -151,7 +157,7 @@ done</code></pre></div>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 2 --ram 4 -- npm run build</code></pre></div>
 <p>If you rebuild one worktree at a time, you do not need it.</p>
 </section>
-<p class="meta">Commands checked on 29 December 2026 with Git 2.54, npm and Xcode 27.3 on macOS 27.2, in small test projects. What pnpm, Time Machine, Claude Code and Codex do is from their documentation.</p>
+<p class="meta">Commands checked on 29 and 30 December 2026 with Git 2.54, npm and Xcode 27.3 on macOS 27.2, in small test projects. What pnpm, Time Machine, Claude Code and Codex do is from their documentation.</p>
 </div>
 </div>
 </article></main>

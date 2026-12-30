@@ -55,7 +55,11 @@
 <div class="head"><div class="wrap">
 <h1>Turborepo, Nx and pnpm: limit tasks across all terminals</h1>
 <div class="answer">
-<p><code>turbo --concurrency</code> (10 by default), <code>nx --parallel</code> (3) and <code>pnpm --workspace-concurrency</code> (at most 4) each limit one run. Here is <a href="#one-run">how to lower them</a>. A second terminal, worktree or coding agent gets the full number again. For a limit that all runs share, pnpm 12.5 and later has <a href="#shared">concurrency groups</a>. They also hold back Turborepo and Nx when those start your package scripts through pnpm.</p>
+<p><code>turbo --concurrency</code> (10 by default), <code>nx --parallel</code> (3) and <code>pnpm --workspace-concurrency</code> (at most 4) each limit one run. A second terminal, worktree or coding agent gets the full number again. Quick fix: a <a href="#one-run">lower number</a> for every run, in your shell’s start file such as <code>~/.zshrc</code>:</p>
+<div class="code"><pre tabindex="0"><code>export TURBO_CONCURRENCY=2
+export NX_PARALLEL=2
+export pnpm_config_workspace_concurrency=2</code></pre></div>
+<p>They count in terminals you open after that. For a limit that all runs share, pnpm 12.5 and later has <a href="#shared">concurrency groups</a>. They also hold back Turborepo and Nx when those start your package scripts through pnpm.</p>
 </div>
 </div></div>
 <div class="wrap cols">
@@ -83,15 +87,15 @@
 
 <h2 id="one-run">Lower the number for one run</h2>
 <div class="tablewrap"><table>
-<thead><tr><th scope="col">Tool</th><th scope="col">Once</th><th scope="col">For the repository</th><th scope="col">For your shell</th></tr></thead>
+<thead><tr><th scope="col">Tool</th><th scope="col">Once</th><th scope="col">For the repository</th></tr></thead>
 <tbody>
-<tr><th scope="row"><a href="https://turborepo.dev/docs/reference/run">Turborepo</a></th><td data-l="Once"><code>turbo run build --concurrency=2</code></td><td data-l="Repository"><code>"concurrency": "2"</code> in <code>turbo.json</code></td><td data-l="Shell"><code>export TURBO_CONCURRENCY=2</code></td></tr>
-<tr><th scope="row"><a href="https://nx.dev/docs/kb/run-tasks-in-parallel">Nx</a></th><td data-l="Once"><code>nx run-many -t build --parallel=2</code></td><td data-l="Repository"><code>"parallel": 2</code> in <code>nx.json</code></td><td data-l="Shell"><code>export NX_PARALLEL=2</code></td></tr>
-<tr><th scope="row"><a href="https://pnpm.io/cli/recursive">pnpm</a></th><td data-l="Once"><code>pnpm -r --workspace-concurrency=2 run build</code></td><td data-l="Repository"><code>workspaceConcurrency: 2</code> in <code>pnpm-workspace.yaml</code></td><td data-l="Shell"><code>export pnpm_config_workspace_concurrency=2</code></td></tr>
+<tr><th scope="row"><a href="https://turborepo.dev/docs/reference/run">Turborepo</a></th><td data-l="Once"><code>turbo run build --concurrency=2</code></td><td data-l="Repository"><code>"concurrency": "2"</code> in <code>turbo.json</code></td></tr>
+<tr><th scope="row"><a href="https://nx.dev/docs/kb/run-tasks-in-parallel">Nx</a></th><td data-l="Once"><code>nx run-many -t build --parallel=2</code></td><td data-l="Repository"><code>"parallel": 2</code> in <code>nx.json</code></td></tr>
+<tr><th scope="row"><a href="https://pnpm.io/cli/recursive">pnpm</a></th><td data-l="Once"><code>pnpm -r --workspace-concurrency=2 run build</code></td><td data-l="Repository"><code>workspaceConcurrency: 2</code> in <code>pnpm-workspace.yaml</code></td></tr>
 </tbody></table></div>
 <ul>
-<li><strong>The shell variable suits a laptop.</strong> It reaches every checkout and leaves the shared files alone. In Turborepo it won over <code>turbo.json</code>, and the option on the command line won over both.</li>
-<li><strong><code>pnpm -r --parallel</code> removes the limit.</strong> All 24 tasks ran at once. It also ignores the order between packages. Look for it in your scripts. With <code>turbo --parallel</code>, <a href="https://turborepo.dev/docs/reference/run">Turborepo ignores <code class="flag">--concurrency</code></a> too.</li>
+<li><strong>The variables at the top of this page suit a laptop.</strong> They reach every checkout and leave the shared files alone. In Turborepo the variable won over <code>turbo.json</code>, and the option on the command line won over both.</li>
+<li><strong><code>pnpm -r --parallel</code> removes the limit.</strong> All 24 tasks ran at once. It also ignores the order between packages. Look for it in your scripts. <code>turbo --parallel</code> is <a href="https://turborepo.dev/docs/reference/run">deprecated</a> and ignores the order too. Its documentation says that it also ignores <code class="flag">--concurrency</code>, but Turborepo 2.11.18 kept to the number here.</li>
 <li><strong>Nx’s <code>"parallelism": false</code> counts per run too.</strong> A target with it ran alone in one checkout, and next to its twin from the other.</li>
 </ul>
 
@@ -136,7 +140,7 @@ concurrencyGroups:
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 8 -- turbo run build --concurrency=4</code></pre></div>
 <p>Replace 8 GB with what your build uses. loadcap does not see single packages: it cannot let half of a run start. If all your heavy work goes through pnpm scripts of similar size, a concurrency group is enough.</p>
 </section>
-<p class="meta">Commands run on 29 December 2026 with Turborepo 2.11.18, Nx 24.2.1 and pnpm 12.31.0 on macOS 27.2, 18 cores.</p>
+<p class="meta">Commands run on 29 and 30 December 2026 with Turborepo 2.11.18, Nx 24.2.1 and pnpm 12.31.0 on macOS 27.2, 18 cores.</p>
 </div>
 </div>
 </article></main>

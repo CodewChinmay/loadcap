@@ -55,7 +55,8 @@
 <div class="head"><div class="wrap">
 <h1>Four agents build at once: what really happens</h1>
 <div class="answer">
-<p><strong>It depends on memory, more than on cores.</strong> If all four builds fit in memory, start them together: a queue mostly makes you wait. If they are far from fitting, taking turns was much faster. On a 16 GB Linux machine, two of four type-checks were killed each time, and all four were done after 219 seconds, against 120 when they took turns. On a 7 GB Mac nothing was killed, but none of the four builds was done after five minutes. One at a time, all four took 163 seconds. Times are medians of four runs.</p>
+<p><strong>It depends on memory, more than on cores.</strong> If all four builds fit in memory, start them together: a queue mostly makes you wait. If they are far from fitting, taking turns was much faster. To know which case is yours, <a href="#what-to-do-without-loadcap">divide the free memory by what one build needs</a>.</p>
+<p>On a 16 GB Linux machine, two of four type-checks were killed each time, and all four were done after 219 seconds, against 120 when they took turns. On a 7 GB Mac nothing was killed, but none of the four builds was done after five minutes. One at a time, all four took 163 seconds. Times are medians of four runs.</p>
 </div>
 </div></div>
 <div class="wrap cols">
@@ -129,17 +130,17 @@
 
 <h2 id="what-to-do-without-loadcap">What to do, without loadcap</h2>
 <h3>1. Find out how many fit</h3>
-<p>Run one build alone and note its peak memory. On a Mac put <code>/usr/bin/time -l</code> in front of it, on Linux <code>/usr/bin/time -v</code>. Both report only the largest single process, so for a build with many workers <a href="/loadcap/see-what-is-using-memory-mac/">watch the total</a> as well. Then divide the memory that is free while your editor, browser and agents are open by that peak:</p>
+<p>Run one build alone and note its peak memory. On a Mac put <code>/usr/bin/time -l</code> in front of it, on Linux <code>/usr/bin/time -v</code> (on Debian and Ubuntu, install the package <code>time</code> first). Read the line “maximum resident set size”: bytes on a Mac, kilobytes on Linux. Ignore “peak memory footprint” on a Mac, because it leaves out the processes that the command starts. Both report only the largest single process, so for a build with many workers <a href="/loadcap/see-what-is-using-memory-mac/">watch the total</a> as well. Then divide the memory that is free while your editor, browser and agents are open by that peak:</p>
 <div class="code"><pre tabindex="0"><code>10 GB free / 2.5 GB for one build = 4 fit, so allow 3
 10 GB free / 7.5 GB for one build = 1 fits, so take turns</code></pre></div>
 <p>If all of them fit, stop here. You do not need a queue.</p>
 <h3>2. Make each build smaller</h3>
 <p>Most test runners start about one worker for each core, and four agents start four times that. <a href="/loadcap/limit-test-and-build-workers/">Fewer workers</a> cost one build some speed and are often enough. This does not help when a single process takes the memory.</p>
 <h3>3. Take turns</h3>
-<p>If only one fits, a lock file does it. On macOS 27 save this as <code>heavy</code> on your <code>PATH</code> and make it executable; on Linux write <code>flock</code> in place of <code>lockf -k</code>:</p>
+<p>If only one fits, a lock file does it. On macOS 27 save this as <code>heavy</code> on your <code>PATH</code> and make it executable with <code>chmod +x</code>; on Linux write <code>flock</code> in place of <code>lockf -k</code>:</p>
 <div class="code"><pre tabindex="0"><code>#!/bin/sh
 exec lockf -k "/tmp/heavy-$(id -u).lock" "$@"</code></pre></div>
-<p>Never call <code>heavy</code> from inside a command that was started with it, because the inner one waits for ever. For two or three at a time, <a href="/loadcap/build-queue-for-coding-agents/">we compared eight queues</a>.</p>
+<p>Never call <code>heavy</code> from inside a command that was started with it, because the inner one waits for ever. Waiting also counts towards the time an agent allows a command, so with long builds <a href="/loadcap/claude-code-subagents-memory/#turns">raise that limit in Claude Code</a>. For two or three at a time, <a href="/loadcap/build-queue-for-coding-agents/">we compared eight queues</a>.</p>
 <h3>4. Tell the agents</h3>
 <p>None of this works unless every agent does it. Put it in <code>CLAUDE.md</code> or <code>AGENTS.md</code>, with the exit code, so that an agent does not go looking for a bug in the code:</p>
 <div class="code"><pre tabindex="0"><code>Other agents build on this computer too. Start every build,

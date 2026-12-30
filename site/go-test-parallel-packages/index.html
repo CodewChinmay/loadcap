@@ -53,9 +53,9 @@
 </div></header>
 <main id="main" class="page"><article>
 <div class="head"><div class="wrap">
-<h1>Why go test -parallel 1 still runs packages in parallel</h1>
+<h1>Why go test <span class="flag">-parallel 1</span> still runs packages in parallel</h1>
 <div class="answer">
-<p>Use <code>-p 1</code> to run one package’s tests at a time. Add <code>-parallel 1</code> to run one parallel test at a time inside each test program. To try both without reusing a previous pass, run this from your module:</p>
+<p><code>-parallel</code> only counts tests inside one package. How many packages run at once is set by <code>-p</code>, and its default is the number of CPU cores. To run one package at a time and one test at a time, without cached results:</p>
 <div class="code"><pre tabindex="0"><code>go test -count=1 -p 1 -parallel 1 ./...</code></pre></div>
 </div>
 </div></div>
@@ -71,7 +71,7 @@
 </ul>
 </nav>
 <div class="text">
-<p>Go builds a separate test program for each package with tests. Two packages can start two database servers, <a href="/loadcap/address-already-in-use-parallel-tests/">open the same port</a> or load two copies of a large file, even if no test ever calls <code>t.Parallel()</code>.</p>
+<p>Go builds a separate test program for each package with tests. Two packages can start two database servers, <a href="/loadcap/address-already-in-use-parallel-tests/">open the same port</a> or load two copies of a large file, even if no test ever calls <code>t.Parallel()</code>. Both flags start from <code>GOMAXPROCS</code>, normally the number of cores.</p>
 
 <h2 id="which-flag-do-you-need">Which flag do you need?</h2>
 <div class="tablewrap"><table>
@@ -93,6 +93,11 @@
 <li><strong>Only <code>-parallel 2</code> fails.</strong> Check parallel tests and subtests for shared state or expensive per-test setup. Tests that start their own goroutines can still do work in parallel with either flag.</li>
 <li><strong>Both pass.</strong> Try your original command again by itself, adding <code class="flag">-count=1</code>. If it only fails alongside a second run, each invocation has its own limits.</li>
 </ul>
+<p>If only some packages get in each other’s way, run those one at a time and the rest as usual. Here they are <code>db</code> and <code>api</code>:</p>
+<div class="code"><pre tabindex="0"><code>go test -p 1 ./db/... ./api/...
+go test $(go list ./... | grep -vxF "$(go list ./db/... ./api/...)")</code></pre></div>
+<p>The second command leaves out exactly the packages that the first one runs.</p>
+<p>In a script or CI job where you cannot change the command, set <code class="flag">GOFLAGS=-p=1</code> in its environment. It applies to <code>go build</code> too.</p>
 
 <h2 id="killed">When the error says “signal: killed”</h2>
 <p>Look at what stands before those words. We killed a compiler, then a test program:</p>
@@ -105,7 +110,7 @@ FAIL	x/a	0.059s</code></pre>
 <div class="code"><pre tabindex="0"><code>go build -p 1 ./...</code></pre></div>
 <p>That skips test files. To compile and link tests for one package without running them, change to its directory. Choose an unused output name in place of <code>probe.test</code>:</p>
 <div class="code"><pre tabindex="0"><code>go test -c -o ./probe.test .</code></pre></div>
-<p>If that writes the executable but <code>go test -count=1 .</code> fails, look at initialization, setup and tests in that package. <a href="/loadcap/exit-code-137-killed/">Check the cause of the kill</a> before assuming it was memory.</p>
+<p>If that writes the executable but <code>go test -count=1 .</code> fails, look at initialization, setup and tests in that package. <a href="/loadcap/exit-code-137-killed/">Check the cause of the kill</a> before assuming it was memory. If the words stand below a <code>--- FAIL</code> line of one test, a program that the test started was killed. Go does that itself when the context given to <a href="https://pkg.go.dev/os/exec#CommandContext"><code>exec.CommandContext</code></a> times out or is cancelled.</p>
 
 <h2 id="does-gomemlimit-cover-the-whole-suite">Does GOMEMLIMIT cover the whole suite?</h2>
 <p>No. <a href="https://pkg.go.dev/runtime#hdr-Environment_Variables">GOMEMLIMIT</a> gives each Go runtime that inherits it a soft target for memory it manages. Several test programs can each try to use that much. Native libraries and external servers can add more. Set it too low and Go can spend more time on <a href="https://go.dev/doc/gc-guide#Memory_limit">garbage collection</a> and still go over the target.</p>
@@ -117,7 +122,7 @@ FAIL	x/a	0.059s</code></pre>
   go test -p 2 -parallel 1 ./...</code></pre></div>
 <p>The reservation cannot make a single link smaller or keep two tests from writing to the same database. Use separate databases or <a href="/loadcap/mac-slow-parallel-coding-agents/#lock">a shared lock</a> if they must take turns.</p>
 </section>
-<p class="meta">Commands checked with Go 1.27.5 on macOS 27.2.1, 26 and 29 December 2026.</p>
+<p class="meta">Commands checked with Go 1.27.5 on macOS 27.2.1, 26 to 30 December 2026.</p>
 </div>
 </div>
 </article></main>
