@@ -107,7 +107,7 @@ max_concurrent_threads_per_session = 3</code></pre></div>
 <div class="code"><pre tabindex="0"><code>#!/bin/sh
 exec lockf -k "/tmp/heavy-$(id -u).lock" "$@"</code></pre></div>
 <p>Now <code>heavy npm run build</code> in one session waits for <code>heavy cargo test</code> in another, and the exit code is passed through. On Linux, use <code>flock</code> in place of <code>lockf -k</code>. The lock file is in <code>/tmp</code> because Codex’s default sandbox does not let commands write to your home folder. Do not call <code>heavy</code> from inside a command already started with it: the inner one waits for ever.</p>
-<p>If two builds fit, <a href="/loadcap/build-queue-for-coding-agents/">compare eight ways to queue builds</a>, including which ones work inside Codex.</p>
+<p>If two builds fit, <a href="/loadcap/build-queue-for-coding-agents/">compare eight ways to queue builds</a>, including which ones work inside Codex. <a href="/loadcap/four-agents-build-at-once/">What four builds at once did to two computers</a>, measured, shows when taking turns is worth it.</p>
 
 <h3>Tell the agents</h3>
 <p>Agents only do this if their instructions say so. Add a line to <code>~/.claude/CLAUDE.md</code> for Claude Code and <code>~/.codex/AGENTS.md</code> for Codex:</p>
