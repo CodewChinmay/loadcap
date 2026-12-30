@@ -182,6 +182,7 @@ def test_ensure_up_never_starts_a_coordinator_for_someone_elses_url(monkeypatch)
     monkeypatch.setattr(service, "healthy", lambda **k: False)
     monkeypatch.setattr(service, "start", lambda **k: "started")
     monkeypatch.setattr(service, "port", lambda: 7777)
+    monkeypatch.setattr(service, "port_busy", lambda: False)
     monkeypatch.setenv("LOADCAP_URL", "http://127.0.0.1:77770")
     assert cli.ensure_up() is False
     monkeypatch.setenv("LOADCAP_URL", "http://127.0.0.1:7777/")

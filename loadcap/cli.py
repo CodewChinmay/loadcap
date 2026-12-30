@@ -65,13 +65,15 @@ def ensure_up():
     if given and given not in ("http://127.0.0.1:%d" % service.port(), "http://localhost:%d" % service.port()):
         service.problem = "nothing answers at LOADCAP_URL=%s" % given
         return False        # someone else's coordinator: never start one for it
+    if service.only_slow():
+        return True         # (run_retry.Patient waits for its answer, for up to a minute, and says so)
     if os.environ.get("LOADCAP_NO_START"):
         service.problem = "it has stopped"
         return False        # (`loadcap doctor` tries the coordinator that is there, and starts none: check.py)
     if service.sandboxed():
         service.problem = "it cannot be started from inside this agent's sandbox"
         return False        # (it may well run: sandbox_queue.connect finds out)
-    return service.start(quiet=True, wait=20)
+    return service.start(quiet=True, wait=20) or service.only_slow()
 
 
 # --------------------------------------------------------------------------------------------- status
