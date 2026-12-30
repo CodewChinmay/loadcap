@@ -24,6 +24,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The agent hooks for Claude Code and Gemini CLI respect your permission rules that have `loadcap` in them only as the name of a folder or a package, such as `Bash(cd loadcap && cargo build)`. Only rules for `loadcap run` itself are treated differently.
 - A coordinator started by `loadcap start` or `loadcap run`, not at login, no longer takes over folders of the current project, any `.venv`, `venv` or `node_modules`, relative folders and temporary folders from `PATH` and `PYTHONPATH`. It keeps running for all your projects. The commands you queue keep their own `PATH`.
 - On macOS, `loadcap leftovers` shows a program that gave itself a name, as many MCP servers do, by that name alone. Text that isn't part of its command could follow the name.
+- Claude Code's permission rules and the agent hook: in a Git worktree the hook also reads `.claude/settings.local.json` of the main checkout, where Claude Code keeps your "don't ask again" rules. And a command that only a broad allow rule such as `Bash(/opt/homebrew/bin/*)` or `Bash(* run *)` would allow in its queued form is left as it was, so Claude Code asks about it as before; it isn't queued then.
+- The agent hook understands a redirection whose file name stands on the next line (`> \`, then the name). It took that name for the command.
 
 ## [0.5.0] - 2026-12-30
 
