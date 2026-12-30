@@ -9,6 +9,7 @@ import math
 import time
 
 from .config import ALONE_AFTER_S, ALONE_AFTER_STOP_S, default_ram_headroom_gb
+from .learned import _down
 from .procs import now
 from .validate import _Short
 
@@ -45,7 +46,7 @@ class AloneMixin(object):
         reserve, free = self._alone_reserve(), self.mac["ram_available_gb"]
         if free - (l["ram_gb"] or 0) < reserve:
             return False, "needs %.1f GB, and other programs leave %.1f GB for a job: waiting is unlikely to help, close some of " \
-                          "them, ask for less RAM%s" % (l["ram_gb"] or 0, max(0.0, free - reserve), " or lower the headroom"
+                          "them, ask for less RAM%s" % (l["ram_gb"] or 0, _down(max(0.0, free - reserve)), " or lower the headroom"
                                                         if reserve > self.settings()["ram_headroom_gb"] / 5.0 else "")
         if guarded:
             return False, why

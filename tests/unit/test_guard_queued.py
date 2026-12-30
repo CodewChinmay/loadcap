@@ -107,3 +107,11 @@ def test_a_little_too_little_memory_does_not_read_as_enough(core):
     for _ in range(3):
         core.guard_tick(sample(2.36))
     assert core.guard["status"] == "tripped" and core.guard["reason"] == "only 2.3 GB free, under the 2.4 GB headroom"
+
+
+def test_a_little_too_little_memory_for_a_job_does_not_read_as_enough_either(core):
+    """It said "needs 2.0 GB, and other programs leave 2.0 GB for a job: waiting is unlikely to help"."""
+    core.guard_tick(sample(2.46))               # (0.48 GB of it stay free next to the job)
+    sid = core.register_session({"name": "s"})["session_id"]
+    r = core.request_lease({"session_id": sid, "backend": "mac", "cpu_cores": 1, "ram_gb": 2})
+    assert r["reason"].startswith("needs 2.0 GB, and other programs leave 1.9 GB for a job")
