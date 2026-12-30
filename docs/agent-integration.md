@@ -788,6 +788,7 @@ loadcap run: its place in the queue is kept for 10 min. Do something else meanwh
 - **When it can't be kept** (the coordinator does not answer at that moment, or is older than this option), the message says
   so. A coordinator that is just restarting gets 5 seconds more.
 - **In scripts.** The lines above are printed also with `-q`. In a pipeline (`loadcap run ... | tail`) the shell reports the last command's exit code, and after `;` it goes on.
+- **Units.** A number alone means seconds. `90s`, `5m` and `1.5h` work too, since 0.5.1.
 - For all commands: `export LOADCAP_MAX_WAIT=90`. `--max-wait 0` lifts the limit for one of them.
 - Allow at least 40 seconds if the command may need to start below the headroom. Its 30 seconds start only once it is first and all the conditions hold.
 

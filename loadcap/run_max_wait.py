@@ -39,9 +39,9 @@ def seconds(text):
 
 
 def add_options(parser):
-    parser.add_argument("--max-wait", type=seconds, metavar="SECONDS", default=os.environ.get("LOADCAP_MAX_WAIT") or None,
-                        help="give up when the command has not started after this time: exit code %d, and the same command "
-                             "run again within 10 minutes keeps its place in the queue (default: $LOADCAP_MAX_WAIT, else "
+    parser.add_argument("--max-wait", type=seconds, metavar="TIME", default=os.environ.get("LOADCAP_MAX_WAIT") or None,
+                        help="give up when the command has not started after this time (90 or 90s, 5m, 1.5h): exit code %d, "
+                             "and the same command run again within 10 minutes keeps its place in the queue (default: $LOADCAP_MAX_WAIT, else "
                              "no limit; 0: no limit)" % EX_GAVE_UP)
     parser.add_argument("--strict", action="store_true",
                         help="when the coordinator can't be reached, don't run the command without it: exit code %d" % EX_NO_QUEUE)

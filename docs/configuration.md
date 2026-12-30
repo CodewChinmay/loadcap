@@ -19,7 +19,7 @@ If you already have one, add the new key to it by hand, for example `{"job_max_r
 | `LOADCAP_NO_START` | unset | `cli.py` | Any non-empty value stops `loadcap run` from starting a coordinator. Use `--strict` too if the command must queue. |
 | `LOADCAP_HOOK` | unset (on) | `agents/hooks/pre_tool_use.py`, `check.py` | `off`, `0`, `no` or `false` disables automatic wrapping. |
 | `LOADCAP_WORKER_LIMITS` | unset (on) | `run_workers.py` | `0`: `loadcap run --cpu N` does not tell the command's tools how many workers to start. The same for one run: `--no-worker-limits`. |
-| `LOADCAP_MAX_WAIT` | unset (no limit) | `run_max_wait.py` | Seconds after which `loadcap run` gives up waiting for its turn (exit code 75); `0`: no limit. The same for one run: `--max-wait`. See [Giving up after a while](agent-integration.md#giving-up-after-a-while---max-wait). |
+| `LOADCAP_MAX_WAIT` | unset (no limit) | `run_max_wait.py` | Time after which `loadcap run` gives up waiting for its turn (exit code 75), in seconds or with a unit (`90s`, `5m`, `1.5h`); `0`: no limit. The same for one run: `--max-wait`. See [Giving up after a while](agent-integration.md#giving-up-after-a-while---max-wait). |
 | `LOADCAP_ISOLATED` | unset | `core/config.py` | `1` forces test-instance behaviour; `0` turns it off (a real second instance). Unset: an instance is isolated when the port is not 7777, `LOADCAP_DB` is set, or the home is not `~/.loadcap`. |
 | `LOADCAP_ALLOW_RELAY_TOKEN` | unset | `core/config.py` | `1` lets an isolated instance read the relay token. |
 | `LOADCAP_ALLOW_KAGGLE` | unset | `core/config.py` | `1` lets an isolated instance run the real `kaggle` CLI. |

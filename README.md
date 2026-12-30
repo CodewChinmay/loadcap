@@ -349,7 +349,7 @@ run `loadcap start`. [Check jobs that finished during the outage](docs/faq.md#wh
 
 ## Roadmap
 
-See [planned work](docs/ROADMAP.md) on Linux CPU limits, GPU monitoring, Windows and editor integrations.
+See [planned work](docs/ROADMAP.md) on Linux CPU limits, Windows and editor integrations.
 
 ## Contributing
 
