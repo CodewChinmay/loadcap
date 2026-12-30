@@ -18,6 +18,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - After an upgrade, `loadcap shutdown` also stops an older loadcap whose pid file names another process. It said "left it alone", and the old version kept running.
 - `loadcap doctor` says when the plugin of Claude Code or Codex is older than loadcap, and names the lines that update it.
 - `loadcap status` no longer shows "CPU 0.0%" now and then on a busy computer. On macOS and Linux the CPU cap uses the same reading.
+- The agent hooks for Claude Code and Gemini CLI respect your permission rules that have `loadcap` in them only as the name of a folder or a package, such as `Bash(cd loadcap && cargo build)`. Only rules for `loadcap run` itself are treated differently.
 
 ## [0.5.0] - 2026-12-30
 
