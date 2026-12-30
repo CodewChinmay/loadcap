@@ -144,13 +144,13 @@ def core_checks():
 
     def sample(swap, avail=30.0):
         return {"cpu_pct": 1, "cores": 8, "ram_total_gb": 64.0, "ram_available_gb": avail, "ram_used_pct": 50,
-                "pressure": "normal", "swap_used_mb": swap, "swap_total_mb": 8192, "gpu_pct": 0, "ts": time.time()}
+                "pressure": "warn" if swap > 5000 else "normal", "swap_used_mb": swap, "swap_total_mb": 8192, "gpu_pct": 0, "ts": time.time()}
 
     core = Core(DB(os.path.join(TMP, "core1.db")))
     sid = core.register_session({"name": "core checks"})["session_id"]
     core.guard_tick(sample(5000))
     core.guard_tick(sample(5100))
-    core.guard_tick(sample(5100))                                # the guard trips on the 2nd bad sample in a row
+    core.guard_tick(sample(5100))                                # the guard trips on the 2nd bad sample in a row (swap grew and pressure is raised)
     tripped = core.guard["status"]
     core.guard_tick(sample(5100))
     lease = core.request_lease({"session_id": sid, "backend": "mac", "ram_gb": 1, "cpu_cores": 1})

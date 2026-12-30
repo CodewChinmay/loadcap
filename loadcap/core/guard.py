@@ -7,7 +7,7 @@ import psutil
 from .. import system
 from ..system import os, signal
 from .config import (COOP_ONLY, COOP_QUIET_S, GUARD_GRACE_S, GUARD_IDLE_S, GUARD_KILL_WAIT_S, GUARD_TERM_GRACE_S,
-    PID_START_TOLERANCE_S, STOP_TERM_GRACE_S)
+    PID_START_TOLERANCE_S, STOP_TERM_GRACE_S, SWAP_SETTLE_S)
 from .procs import (group_members, now, proc_started, proc_state)
 from .validate import ApiError
 
@@ -22,8 +22,25 @@ class GuardMixin(object):
         runs alone below it (alone.py): then half of what was expected to stay free next to it."""
         held = self.db.q("SELECT alone FROM leases WHERE status='granted' AND backend='mac' LIMIT 2")
         if len(held) == 1 and held[0]["alone"] is not None and held[0]["alone"] / 2.0 < headroom:
-            return held[0]["alone"] / 2.0, min(held[0]["alone"] * 0.75, headroom + self.guard_clear_margin_gb)
-        return headroom, headroom + self.guard_clear_margin_gb
+            return held[0]["alone"] / 2.0, min(held[0]["alone"] * 0.75, self._roomy_from(headroom))
+        return headroom, self._roomy_from(headroom)
+
+    def _roomy_from(self, headroom):
+        """Free RAM in GB from which on it isn't little: the headroom and a margin. (A small machine has a small headroom:
+        one of 8 GB might never have 1 GB more than that free again.)"""
+        return headroom + min(self.guard_clear_margin_gb, headroom / 4.0)
+
+    def _swap_settles(self, sw, short):
+        """Swap that grew while memory wasn't short is idle memory that the system has put away. After one to two minutes
+        of that it is the new baseline: else it would count as growth when memory is short some hours later."""
+        if short:
+            self._swap_seen = None
+        elif self._swap_seen is None:
+            self._swap_seen = (time.monotonic(), sw)
+        elif time.monotonic() - self._swap_seen[0] >= SWAP_SETTLE_S:
+            before = min(self._swap_seen[1], sw)
+            self._swap_seen = (time.monotonic(), sw)
+            self.guard["swap_baseline_mb"] = max(before, self.guard["swap_baseline_mb"])
 
     def _short_for_nothing(self, short):
         """short: free RAM is the only trouble. Has that been so for a while with no job of ours there? Then other
@@ -43,15 +60,19 @@ class GuardMixin(object):
         g["mode"], g["headroom_gb"] = st["guard_mode"], st["ram_headroom_gb"]
         g["free_gb"] = sample["ram_available_gb"]
         sw = sample["swap_used_mb"]
-        if g["swap_baseline_mb"] is None:
-            g["swap_baseline_mb"] = self.db.kv_get("swap_baseline_mb", None)
-            if g["swap_baseline_mb"] is None or sw < g["swap_baseline_mb"]:
-                g["swap_baseline_mb"] = sw
-        if sw < g["swap_baseline_mb"]:
-            g["swap_baseline_mb"] = sw          # swap shrank: tighten the baseline
-            self.db.kv_set("swap_baseline_mb", sw)
-        if not system.SWAP_GROWS_WHEN_SHORT:
+        if g["swap_baseline_mb"] is None or sw < g["swap_baseline_mb"]:
+            # The first look, or swap shrank. (Not kept over a restart: swap may have grown for days while no coordinator ran, and
+            # the first job would be stopped for that.)
+            g["swap_baseline_mb"] = sw
+        # More swap alone says little: macOS and Linux put idle memory there with plenty of RAM free. It counts while the
+        # system itself reports pressure (then "available" can look high: compressed memory, file cache) or RAM is little.
+        roomy = sample["ram_available_gb"] >= self._roomy_from(st["ram_headroom_gb"])
+        short = sample["pressure"] != "normal" or not roomy
+        if system.SWAP_GROWS_WHEN_SHORT:
+            self._swap_settles(sw, short)
+        else:
             g["swap_baseline_mb"] = sw          # Windows: free RAM decides alone, no growth ever counts
+        grew = st["guard_mode"] == "growth" and sw > g["swap_baseline_mb"] + st["swap_growth_mb"]
         reasons, watch = [], []
         line, enough = self._ram_line(st["ram_headroom_gb"])
         ram_short = sample["ram_available_gb"] < line
@@ -61,8 +82,10 @@ class GuardMixin(object):
             watch.append("free RAM close to the headroom")
         if st["guard_mode"] == "strict" and sw > 0 and system.SWAP_GROWS_WHEN_SHORT:
             reasons.append("swap in use (%.0f MB)" % sw)
-        elif st["guard_mode"] == "growth" and sw > g["swap_baseline_mb"] + st["swap_growth_mb"]:
-            reasons.append("swap grew by %.0f MB" % (sw - g["swap_baseline_mb"]))
+        elif grew and short:
+            reasons.append("swap grew by %.0f MB" % (sw - g["swap_baseline_mb"]) + (
+                "" if ram_short or sample["pressure"] == "critical" else " with memory pressure raised" if roomy else
+                " with only %.1f GB free" % sample["ram_available_gb"]))
         if sample["pressure"] == "critical":
             reasons.append("memory pressure critical")
         elif sample["pressure"] == "warn":
@@ -75,15 +98,16 @@ class GuardMixin(object):
         # Hysteresis: one odd sample neither trips the guard nor ends a trip. It trips after
         # guard_trip_samples bad samples in a row. A trip that was about free RAM ends only after
         # guard_clear_samples samples in a row with free RAM >= headroom + margin (otherwise it flaps
-        # around the headroom, granting and refusing leases); a swap/pressure trip ends with its cause.
-        self._guard_bad = self._guard_bad + 1 if bad else 0
+        # around the headroom, granting and refusing leases), and so does one while swap has grown; else a
+        # swap/pressure trip ends with its cause. Samples with grown swap count towards the trip from the
+        # first on, so that a shortage that follows is acted on at once.
+        self._guard_bad = self._guard_bad + 1 if bad or grew else 0
         if prev == "tripped":
             self._guard_ram = self._guard_ram or ram_short
-            roomy = sample["ram_available_gb"] >= enough
-            self._guard_good = self._guard_good + 1 if (not bad and roomy) else 0
-            tripped = bad or (self._guard_ram and self._guard_good < self.guard_clear_samples)
+            self._guard_good = self._guard_good + 1 if (not bad and sample["ram_available_gb"] >= enough) else 0
+            tripped = bad or ((self._guard_ram or grew) and self._guard_good < self.guard_clear_samples)
         else:
-            tripped = self._guard_bad >= self.guard_trip_samples
+            tripped = bad and self._guard_bad >= self.guard_trip_samples
             self._guard_ram, self._guard_good = tripped and ram_short, 0
         if tripped and not bad:
             watch = ["waiting for free RAM to stay above %g GB" % round(enough, 2)]
@@ -93,6 +117,9 @@ class GuardMixin(object):
             self.event("Swap/RAM guard: %s%s" % (g["status"], (" (%s)" % g["reason"]) if g["reason"] else ""),
                        level="warn" if g["status"] == "tripped" else "info")
             if prev == "tripped":
+                if grew:                        # ...and so does the growth: this one is over, memory isn't short any more
+                    g["swap_baseline_mb"] = sw
+                    self._guard_bad = 0         # (samples with grown swap had counted on)
                 self._guard_asked.clear()       # the next trip starts afresh
                 self._target = None
                 self._owed_resumes()            # Resumes pressed during the trip are carried out now
@@ -143,7 +170,6 @@ class GuardMixin(object):
             self._target = None
             if gone and grew:
                 g["swap_baseline_mb"] = sw   # acted on this growth; only new growth trips again
-                self.db.kv_set("swap_baseline_mb", sw)
             # one at a time: this tick's sample may predate the memory that job frees when it exits,
             # so pick the next job (if still tripped) from a fresh sample on the next tick
             return
@@ -188,7 +214,6 @@ class GuardMixin(object):
                 # asked job is still running the baseline stays: its memory has not been freed. That goes
                 # for a job without a pid as well, until its session says it has stopped.
                 g["swap_baseline_mb"] = sw
-                self.db.kv_set("swap_baseline_mb", sw)
             return
         t, why = self.guard_choice(cands)       # the job that is the reason first (over_use.py)
         self.request_pause(t["id"], "guard", exit_after_save=True)

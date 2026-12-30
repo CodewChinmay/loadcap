@@ -195,7 +195,7 @@ Those set how the kernel schedules processes you point them at. loadcap works on
 - **Admission.** Before a command starts, loadcap checks whether it fits (cores, RAM minus a headroom,
   GPU slots, your caps) and queues it if it does not. `nice` lowers priority but still lets five builds
   start at once and push the machine into swap.
-- **Memory pressure.** The guard checks free RAM, memory pressure and swap growth. It can stop a
+- **Memory pressure.** The guard checks free RAM and memory pressure, and swap growth while one of them is bad. It can stop a
   low-priority job to free memory. [Swap can still grow](benchmark.md#what-this-shows-and-what-it-does-not).
 - **Coordination across tools.** Several agents and scripts share one view of the machine and one queue,
   ordered by priority and age.

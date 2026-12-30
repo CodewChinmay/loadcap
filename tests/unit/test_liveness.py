@@ -479,6 +479,17 @@ def test_a_guess_larger_than_the_free_memory_is_stopped_only_when_it_is_known_no
     assert sim.core.guard["status"] == "tripped" and sim.core.job(a.jid)["reason"] == "guard"
 
 
+def test_swap_that_grows_with_memory_free_does_not_stop_a_guess_that_was_cut(sim):
+    sim.w.sys_ram = 9.0                                 # 7 GB free
+    ticks(sim, 1)
+    a = _client(sim, ram=8.0, guessed=["cpu_cores", "ram_gb"])
+    assert _lease(sim, a)["alone"] == 0.48
+    a.ram, a.proc.ram = 3.0 / 0.9, 3.0                  # 4 GB free
+    sim.w.swap += 500
+    ticks(sim, 10)
+    assert sim.core.guard["status"] != "tripped" and sim.core.job(a.jid)["state"] == "running"
+
+
 # ---- macOS: "available" contains memory of the jobs that run
 def test_what_running_jobs_hold_is_not_given_away_again_on_macos(sim):
     sim.w.macos, sim.w.sys_ram = True, 5.0

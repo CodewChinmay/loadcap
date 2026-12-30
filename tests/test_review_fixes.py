@@ -167,7 +167,8 @@ def raises(status, fn, *a, **kw):
     raise AssertionError("expected ApiError %d, nothing raised" % status)
 
 
-def sample(swap=5000, avail=30.0, pressure="normal"):
+def sample(swap=5000, avail=30.0, pressure=None):
+    pressure = pressure or ("warn" if swap > 5000 else "normal")        # (swap that grows counts only while memory is short)
     return {"cpu_pct": 1, "cores": 8, "ram_total_gb": 64.0, "ram_available_gb": avail, "ram_used_pct": 50,
             "pressure": pressure, "swap_used_mb": swap, "swap_total_mb": 8192, "gpu_pct": 0, "ts": time.time()}
 
