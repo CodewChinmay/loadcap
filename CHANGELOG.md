@@ -6,7 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-- `loadcap run` reports how long a queued command waited when it starts. Thanks to @tahaakkbar (#92).
 
 ## [0.5.1] - 2027-01-02
 
@@ -18,6 +17,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   start now. Leaving it out asks about CPU and RAM only, as before. Thanks to @shubham17290 (#150).
 - `loadcap run --approx-ram` accepts a unit like `--ram`: `4GB` or `512M`. It and `--approx-cpu` refuse `nan`, `inf` and negative numbers. Thanks to @shubham17290 (#147).
 - `loadcap run --max-wait` and `LOADCAP_MAX_WAIT` accept a unit: `90s`, `5m` or `1.5h`. A number alone still means seconds, and `0` still means no limit. Thanks to @shubham17290 (#135).
+- `loadcap run` reports how long a queued command waited when it starts. Thanks to @tahaakkbar (#162).
 - Show NVIDIA GPU load on Linux using `nvidia-smi`, together with AMD: the busiest card counts. Thanks to @crypto09killer (#131).
 - Show AMD GPU load on Linux using sysfs, with the highest utilisation when several cards are present. A sleeping card is left asleep. Thanks to @crypto09killer (#126).
 - The agent hook looks into `run-p`, `run-s` and `npm-run-all` for the `package.json` scripts they run, also with patterns such as `build:*`. Thanks to @Alexander683 (#91).
