@@ -7,7 +7,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.5.1] - 2027-01-02
+## [0.5.1] - 2026-12-31
 
 **After upgrading, restart the coordinator** (`loadcap init` again if it starts at login, or else `loadcap shutdown` and then `loadcap start`), and update the plugin or the Gemini CLI extension if you use one: they bring the agent hook, and are updated separately.
 
