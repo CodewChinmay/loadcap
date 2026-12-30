@@ -406,12 +406,12 @@ def cmd_run(args):
                 print("loadcap run: lease refused: %s" % cur.get("reason", "unknown"), file=sys.stderr)
                 return 1
 
-        if status == "granted":
-            waiting.over()
         if not args.quiet and run_wait.alone(cur):
             print(run_wait.alone(cur), file=sys.stderr, flush=True)
         if workers.line() and not args.quiet:
             print(workers.line(), file=sys.stderr, flush=True)
+        if status == "granted":
+            waiting.over()
         env = workers.apply(dict(os.environ, LOADCAP_SESSION_ID=sid, LOADCAP_JOB_ID=jid, LOADCAP_URL=base_url()))
         usage = run_sizes.Usage()
         early = []              # from here on a signal is for the command
