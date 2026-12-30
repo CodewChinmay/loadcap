@@ -74,6 +74,20 @@ def test_when_other_programs_hold_the_memory_the_line_says_what_ends_the_wait():
     assert "about 0.1 GB more" in run_wait.describe(dict(lease, reason=reason.replace("0.1 GB", "2.0 GB")), 1045.0)
 
 
+def test_behind_a_job_that_waits_too_the_line_says_what_for():
+    """The second of two terminals on a computer without free memory: nothing runs, and "the jobs ahead of it" explains nothing."""
+    first = {"id": "a", "status": "queued", "backend": "mac", "position": 1, "reason": "swap/RAM guard is active: only 0.4 GB free, under the 1.5 GB headroom"}
+    second = {"id": "b", "status": "queued", "backend": "mac", "position": 2, "reason": "waiting", "cpu_cores": 2, "ram_gb": 2.0, "held_by": [],
+              "free": {"cpu_cores": 2, "ram_gb": 0.0}}
+    out = io.StringIO()
+    run_wait.Waiting(out=out).update(second, [first, second])
+    assert out.getvalue().rstrip().endswith("; no loadcap job is running; the first in the queue waits too (swap/RAM guard is active: only 0.4 GB free, "
+                                            "under the 1.5 GB headroom); this one starts by itself when it is its turn")
+    assert run_wait.first_waits(first, [first, second]) == run_wait.first_waits(second, [second]) == ""
+    # (a job runs: the line names that one, or says that its end changes nothing)
+    assert run_wait.first_waits(dict(second, held_by=LEASE["held_by"]), [first, second]) == run_wait.first_waits(dict(second, held_by=None), [first]) == ""
+
+
 def test_the_line_for_a_job_that_starts_below_the_headroom():
     assert run_wait.alone({"alone": None}) is run_wait.alone({}) is run_wait.alone(None) is None
     assert run_wait.alone({"alone": 0.42}).startswith("loadcap run: runs below the RAM headroom") and "as little as 0.4 GB" in run_wait.alone({"alone": 0.42})

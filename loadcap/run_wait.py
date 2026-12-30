@@ -78,6 +78,15 @@ def describe(lease, now):
     return "loadcap run: %s" % "; ".join(parts)
 
 
+def first_waits(lease, leases):
+    """What the first in the queue waits for, for the line of a job behind it while no loadcap job runs, or "". leases: GET /leases. (Such a
+    job "waits for the jobs ahead of it", and none of them runs: that alone looks like a queue that is stuck.)"""
+    first = next((l for l in leases if l.get("status") == "queued" and l.get("position") == 1 and l.get("backend") == lease.get("backend")), None)
+    if lease.get("held_by") != [] or not first or lease.get("position") in (None, 1) or first.get("reason") in (None, "", "waiting"):
+        return ""
+    return "; the first in the queue waits too (%s); this one starts by itself when it is its turn" % plain(first["reason"], 200)
+
+
 def alone(lease):
     """The line for a job that starts below the RAM headroom (lease: with "alone", the GB expected to stay free), or None."""
     if (lease or {}).get("alone") is None:
@@ -93,7 +102,8 @@ class Waiting(object):
         self.quiet, self.out, self.clock = quiet, out, clock
         self.first = self.at = self.last = None
 
-    def update(self, lease):
+    def update(self, lease, leases=()):
+        """leases: all of GET /leases"""
         if self.quiet:
             return
         # (the numbers in a reason move all the time: a change is another kind of reason, another place in the queue or
@@ -106,7 +116,7 @@ class Waiting(object):
         if self.first is None:
             self.first = t
         self.at, self.last = t, key
-        print(describe(lease, time.time()), file=self.out or sys.stderr, flush=True)
+        print(describe(lease, time.time()) + first_waits(lease, leases), file=self.out or sys.stderr, flush=True)
 
     def over(self):
         if self.first is not None:

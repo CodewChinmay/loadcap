@@ -441,7 +441,7 @@ def cmd_run(args):
             cur = next((x for x in leases if x.get("id") == lid), None)
             if cur is not None and cur.get("status") == "queued":
                 if limit.left() > 0:
-                    waiting.update(cur)
+                    waiting.update(cur, leases)
                     time.sleep(limit.nap())
                     continue
                 cur = limit.leave(ask, cur)     # (exits, unless it is not queued any more)
