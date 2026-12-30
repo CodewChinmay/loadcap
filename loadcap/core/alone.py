@@ -11,6 +11,8 @@ from .config import ALONE_AFTER_S, ALONE_AFTER_STOP_S, default_ram_headroom_gb
 from .procs import now
 from .validate import _Short
 
+GUARD_ACTIVE = "swap/RAM guard is active"      # how the reason to wait for the guard begins (_admit_mac)
+
 
 class AloneMixin(object):
     """Starting one job below the RAM headroom when nothing of ours holds memory."""
@@ -35,13 +37,17 @@ class AloneMixin(object):
 
     def _alone_case(self, l, granted, why):
         """What becomes of a Mac lease that is not granted for the reason `why`. -> (may it start alone, the words)."""
-        if not isinstance(why, _Short) or any(g["backend"] == "mac" for g in granted) or self._our_jobs_there(l.get("job_id")):
+        # (the guard is active for free RAM that only other programs hold: what this job needs of it says more, and stays the same line)
+        guarded = self._guard_ram and why.startswith(GUARD_ACTIVE)
+        if not (guarded or isinstance(why, _Short)) or any(g["backend"] == "mac" for g in granted) or self._our_jobs_there(l.get("job_id")):
             return False, why
         reserve, free = self._alone_reserve(), self.mac["ram_available_gb"]
         if free - (l["ram_gb"] or 0) < reserve:
             return False, "needs %.1f GB, and other programs leave %.1f GB for a job: waiting is unlikely to help, close some of " \
                           "them, ask for less RAM%s" % (l["ram_gb"] or 0, max(0.0, free - reserve), " or lower the headroom"
                                                         if reserve > self.settings()["ram_headroom_gb"] / 5.0 else "")
+        if guarded:
+            return False, why
         if self.mac.get("pressure") != "normal":
             return False, "%s; it starts alone once memory pressure is normal" % why
         if not self._guard_rested():

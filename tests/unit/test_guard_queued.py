@@ -83,3 +83,20 @@ def test_strict_is_refused_where_swap_is_always_in_use(core, monkeypatch):
     with pytest.raises(ApiError, match="not here"):
         core.update_settings({"guard_mode": "strict"})
     assert core.settings()["guard_mode"] == "growth"
+
+
+def test_a_job_says_what_it_needs_also_while_the_guard_is_active_for_what_other_programs_hold(core):
+    """The guard trips a few seconds into the wait, for up to a minute, and its reason says nothing about how the wait ends."""
+    for _ in range(2):
+        core.guard_tick(sample(0.4))
+    assert core.guard["status"] == "tripped"
+    sid = core.register_session({"name": "s"})["session_id"]
+    big, small = [core.request_lease({"session_id": sid, "backend": "mac", "cpu_cores": 1, "ram_gb": ram}) for ram in (2, 0.05)]
+    core.schedule()
+    assert core.db.one("SELECT reason FROM leases WHERE id=?", (big["lease_id"],))["reason"].startswith(
+        "needs 2.0 GB, and other programs leave 0.0 GB for a job")
+    core.release_lease(big["lease_id"], "gone")
+    core.guard_tick(sample(0.6))                # it would fit: only the guard keeps it
+    core.schedule()
+    row = core.db.one("SELECT status, reason FROM leases WHERE id=?", (small["lease_id"],))
+    assert (row["status"], row["reason"]) == ("queued", "swap/RAM guard is active: only 0.6 GB free, under the 2.4 GB headroom")
