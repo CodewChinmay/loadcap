@@ -9,7 +9,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `loadcap run --approx-ram` accepts a unit like `--ram`: `4GB` or `512M`. A number alone still means GB. Thanks to @shubham17290.
+- `loadcap run --approx-ram` accepts a unit like `--ram`: `4GB` or `512M`. It and `--approx-cpu` refuse `nan`, `inf` and negative numbers. Thanks to @shubham17290 (#147).
 - `loadcap run --max-wait` and `LOADCAP_MAX_WAIT` accept a unit: `90s`, `5m` or `1.5h`. A number alone still means seconds, and `0` still means no limit. Thanks to @shubham17290 (#135).
 - Show NVIDIA GPU load on Linux using `nvidia-smi`, together with AMD: the busiest card counts. Thanks to @crypto09killer (#131).
 - Show AMD GPU load on Linux using sysfs, with the highest utilisation when several cards are present. A sleeping card is left asleep. Thanks to @crypto09killer (#126).
