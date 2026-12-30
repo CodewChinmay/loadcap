@@ -223,8 +223,11 @@ def sample():
     try:
         swap_total, swap_used = swap_usage_mb()
     except Exception:
-        sw = psutil.swap_memory()
-        swap_total, swap_used = sw.total / 1048576.0, sw.used / 1048576.0
+        if system.WINDOWS:      # its performance counters are broken: no reason not to start, the guard doesn't use swap there
+            swap_total = swap_used = 0.0
+        else:
+            sw = psutil.swap_memory()
+            swap_total, swap_used = sw.total / 1048576.0, sw.used / 1048576.0
     try:
         pressure = pressure_level()
     except Exception:
