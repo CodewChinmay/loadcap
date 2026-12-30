@@ -131,7 +131,7 @@ def test_explicit_sizes_win_each_on_its_own():
     assert pick(1.0, None, known)[:3] == (1.0, 7.5, ["ram_gb"]) and "memory: learned" in pick(1.0, None, known)[3]
     assert pick(None, 1.0, known)[:3] == (4.0, 1.0, ["cpu_cores"]) and "cores: learned" in pick(None, 1.0, known)[3]
     assert pick(2.0, 2.0, known) == (2.0, 2.0, [], None)
-    assert pick(None, None, None)[:3] == (2.0, 2.0, []) and "the default" in pick(None, None, None)[3]
+    assert pick(None, None, None)[:3] == (2.0, 2.0, ["cpu_cores", "ram_gb"]) and "the default" in pick(None, None, None)[3]
     cut = run_sizes.choose(None, None, dict(known, runs=1)).line({"cpu_cores": 4.0, "ram_gb": 5.0})
     assert "4 cores and 5 GB (learned from 1 earlier run; cut to" in cut
 
@@ -143,7 +143,7 @@ def test_an_estimate_ranks_below_a_learned_size_and_above_the_default():
     assert pick(None, None, known, guess, "cargo")[:3] == (4.0, 7.5, both)
     assert pick(None, None, None, guess) == (9.0, 3.0, both, "loadcap run: leasing 9 cores and 3 GB (estimated from the command)")
     assert pick(1.0, None, None, guess)[:3] == (1.0, 3.0, ["ram_gb"])
-    assert pick(None, None, None, {"cpu_cores": None, "ram_gb": 3.0})[:3] == (2.0, 3.0, ["ram_gb"])
+    assert pick(None, None, None, {"cpu_cores": None, "ram_gb": 3.0})[:3] == (2.0, 3.0, both)
     # the work of docker is done by a daemon, where it is not measured: the larger one, each on its own
     assert pick(None, None, known, guess, "docker")[:3] == (9.0, 7.5, both)
     assert pick(None, None, None, guess, "docker")[:3] == (9.0, 3.0, both)
@@ -296,6 +296,13 @@ def test_a_guess_starts_on_a_small_machine_where_other_programs_hold_the_memory(
     assert (r["status"], r["ram_gb"]) == ("granted", gets)
     second = ask(core, **dict(GUESS, ram_gb=4))         # (one at a time, as before)
     assert second["status"] == "queued"
+
+
+def test_the_first_run_of_an_unknown_command_starts_on_a_small_machine_too(core):
+    core.mac.update(cores=2, ram_total_gb=3.8, ram_available_gb=3.4)        # (an idle computer with 4 GB)
+    first = run_sizes.choose(None, None, None)
+    r = ask(core, job_id=start(core)["job_id"], cpu_cores=first.cpu, ram_gb=first.ram, guessed=first.guessed)
+    assert (r["status"], r["ram_gb"]) == ("granted", 1.9)
 
 
 def test_a_guess_known_to_need_more_than_there_is_waits_for_it(core, monkeypatch):

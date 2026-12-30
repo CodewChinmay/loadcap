@@ -60,8 +60,7 @@ def choose(cpu, ram, learned, estimate=None, program="", usual=()):
         out[name] = float(sizes[name])
         if why not in whys:
             whys.append(why)
-        if sizes is not sources[-1][0]:     # (the plain default is asked for as it is, as it always was)
-            guessed.append(name)
+        guessed.append(name)        # (the plain default too: a first run must start where a later one would)
     why = "; ".join(whys) or None
     if why and (cpu is not None or ram is not None):
         why = "%s: %s" % ("memory" if cpu is not None else "cores", why)

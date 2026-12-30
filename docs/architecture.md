@@ -346,8 +346,8 @@ would be counted once per worker. A lease whose job has nothing to measure (no p
 counts its full `ram_gb` until it is released.
 
 **Guessed sizes** (`guessed` in the request; `fit_guess` in `core/learned.py`). `loadcap run` marks sizes it chose
-itself from earlier runs. They are cut to the machine and the caps instead of being refused. While such a lease waits,
-its `ram_gb` counts as no more than the memory there would be if all loadcap jobs ended (at least 2 GB), worked out
+itself. They are cut to the machine and the caps instead of being refused. While such a lease waits,
+its `ram_gb` counts as no more than the memory there would be if all loadcap jobs ended (at least 2 GB; 1 GB if none runs), worked out
 again in every round and stored when the lease is granted. After 30 minutes at the front of the queue it asks for
 what is free then. Declared sizes are never changed.
 
