@@ -137,6 +137,7 @@ def test_handshake_and_tool_list(session):
     assert [n for n, t in tools.items() if t["annotations"].get("destructiveHint")] == ["stop_job"]
     assert tools["stop_job"]["description"].startswith("DESTRUCTIVE")
     assert tools["would_fit"]["inputSchema"]["required"] == ["cores", "ram_gb"]
+    assert tools["would_fit"]["inputSchema"]["properties"]["gpu"]["type"] == "boolean"
 
 
 def test_list_jobs_reports_only_known_positions_by_job_id(monkeypatch):
@@ -213,6 +214,18 @@ def test_status_would_fit_and_cpu_cap(coordinator, session):
         assert session.ok("would_fit", cores=2, ram_gb=0.1)["status"] == "refused"       # more than the cap: never
     finally:
         http(coordinator.url + "/settings", "PUT", {"max_cpu_cores": 0})
+    http(coordinator.url + "/settings", "PUT", {"mac_gpu_slots": 0})
+    try:
+        gpu = session.ok("would_fit", cores=0.5, ram_gb=0.1, gpu=True)
+        assert gpu["status"] == "refused" and "GPU" in gpu["reason"] and not gpu["fits_now"], gpu
+        assert session.ok("would_fit", cores=0.5, ram_gb=0.1)["status"] == "granted"       # omitted: as before
+        assert session.ok("would_fit", cores=0.5, ram_gb=0.1, gpu=False)["status"] == "granted"
+    finally:
+        http(coordinator.url + "/settings", "PUT", {"mac_gpu_slots": 1})
+    assert session.ok("would_fit", cores=0.5, ram_gb=0.1, gpu=True)["status"] == "granted"
+    for bad in (1, "true", None):
+        failed, why = session.tool("would_fit", cores=0.5, ram_gb=0.1, gpu=bad)
+        assert failed and "gpu" in why, (bad, why)
 
     assert session.ok("set_cpu_cap", percent=50) == {"cpu_cap_pct": 50}
     try:

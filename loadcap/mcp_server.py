@@ -98,8 +98,12 @@ def tool_status(_args):
 
 
 def tool_would_fit(args):
-    query = urllib.parse.urlencode({"cpu_cores": _number(args, "cores"), "ram_gb": _number(args, "ram_gb")})
-    res = api("GET", "/leases/check?" + query)
+    params = {"cpu_cores": _number(args, "cores"), "ram_gb": _number(args, "ram_gb")}
+    if "gpu" in args:
+        if type(args["gpu"]) is not bool:       # 1 and "true" are not booleans, however JSON-ish they look
+            raise ToolError("gpu must be true or false")
+        params["gpu"] = "true" if args["gpu"] else "false"
+    res = api("GET", "/leases/check?" + urllib.parse.urlencode(params))
     return {"fits_now": res.get("status") == "granted", "status": res.get("status"), "reason": res.get("reason")}
 
 
@@ -144,10 +148,11 @@ def _number(args, name):
     return v
 
 
-def _tool(name, title, description, fn, params=None, read_only=False, destructive=False, idempotent=True):
+def _tool(name, title, description, fn, params=None, read_only=False, destructive=False, idempotent=True,
+          optional=()):
     schema = {"type": "object", "properties": params or {}, "additionalProperties": False}
     if params:
-        schema["required"] = list(params)
+        schema["required"] = [name for name in params if name not in optional]
     annotations = {"title": title, "readOnlyHint": read_only, "openWorldHint": False}
     if not read_only:
         annotations.update(destructiveHint=destructive, idempotentHint=idempotent)
@@ -162,10 +167,13 @@ TOOLS = [
           "CPU, RAM and swap of this machine, the memory guard, the CPU cap and fan limit, and how many jobs "
           "are running or waiting. Changes nothing.", tool_status, read_only=True),
     _tool("would_fit", "Would a job fit now?",
-          "Whether a local job needing this many CPU cores and this much RAM would start now, wait in the queue "
-          "or be refused, and why. A dry run: it reserves nothing.", tool_would_fit,
+          "Whether a local job needing this many CPU cores and this much RAM (and the GPU, if gpu is true) "
+          "would start now, wait in the queue or be refused, and why. A dry run: it reserves nothing.",
+          tool_would_fit,
           {"cores": {"type": "number", "minimum": 0, "description": "CPU cores the command keeps busy"},
-           "ram_gb": {"type": "number", "minimum": 0, "description": "Peak RAM in GB"}}, read_only=True),
+           "ram_gb": {"type": "number", "minimum": 0, "description": "Peak RAM in GB"},
+           "gpu": {"type": "boolean", "description": "The command needs the local GPU (default false)"}},
+          read_only=True, optional=("gpu",)),
     _tool("list_jobs", "List active jobs",
           "Every job loadcap knows that has not finished: id, label, state, session and why it waits or is paused. "
           "Waiting jobs also have queue_position when known. Changes nothing.", tool_list_jobs, read_only=True),
