@@ -319,8 +319,9 @@ def uninstall(names, say=print, cursor_dir=None):
             remove_skill(say)
         _note_other_folder(n, say)
     if cursor_dir:
-        path = os.path.join(os.path.abspath(cursor_dir), CURSOR_RULE)
-        link = _cursor_link(cursor_dir, path)
+        cursor_root = os.path.abspath(cursor_dir)
+        path = os.path.join(cursor_root, CURSOR_RULE)
+        link = _cursor_link(cursor_root, path)
         if link:
             say("cursor: %s, so it was left as it is" % link)
         elif os.path.exists(path):

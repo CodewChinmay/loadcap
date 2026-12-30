@@ -369,3 +369,16 @@ def test_a_cursor_folder_linked_inside_the_project_gets_the_rule(home, tmp_path)
     assert (proj / "shared" / "rules" / "loadcap.mdc").read_text() == agents.cursor_rule_text()
     agents.uninstall([], cursor_dir=str(tmp_path / "way"))
     assert not (proj / "shared" / "rules" / "loadcap.mdc").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need a right of their own on Windows")
+def test_install_and_uninstall_mean_the_same_folder(home, tmp_path):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (tmp_path / "other" / "sub").mkdir(parents=True)
+    (proj / "way").symlink_to(tmp_path / "other" / "sub", target_is_directory=True)
+    named = os.path.join(str(proj), "way", os.pardir)
+    agents.install([], cursor_dir=named)
+    assert (proj / agents.CURSOR_RULE).exists()
+    agents.uninstall([], cursor_dir=named)
+    assert not (proj / agents.CURSOR_RULE).exists()
