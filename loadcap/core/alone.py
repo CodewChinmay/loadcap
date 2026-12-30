@@ -67,9 +67,11 @@ class AloneMixin(object):
         if not may or ok:
             self._alone_since = (None, 0)
         if ok and asked > (l["ram_gb"] or 0) and not any(g["backend"] == "mac" for g in granted):
-            # A guess cut to fit next to the headroom. The command will still use what it used before: if there is
-            # room for that, the guard must not stop it for going below the headroom.
-            rest = self.mac["ram_available_gb"] - asked
-            if self._alone_reserve() <= rest < self.settings()["ram_headroom_gb"]:
-                l["alone"] = round(rest, 2)
+            # A guess cut to fit next to the headroom. The command may still use all that was guessed: for going below the headroom
+            # the guard must not stop it, or it would be stopped again in every run. Only when it is known to need more than there
+            # is, the ordinary line counts.
+            free, reserve = self.mac["ram_available_gb"], self._alone_reserve()
+            rest = free - asked
+            if rest < self.settings()["ram_headroom_gb"] and max(rest, free - self.used_before(l["job_id"])) >= reserve:
+                l["alone"] = round(max(reserve, rest), 2)
         return ok, words

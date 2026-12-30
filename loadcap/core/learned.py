@@ -99,6 +99,16 @@ class LearnedMixin(object):
                 return dict(size, similar=i > 0)
         return None
 
+    def used_before(self, jid):
+        """The most memory in GB that earlier runs of this job's command used; 0 when none is known."""
+        for key in (self._learning.get(jid) or {"keys": ()})["keys"]:
+            row = self.db.one("SELECT data FROM command_sizes WHERE key=? AND updated_at > ?", (key, now() - SIZE_KEEP_DAYS * 86400.0))
+            data = row["data"] if row and isinstance(row["data"], dict) else {}
+            runs = (data.get("full") or []) + ([data["low"]] if data.get("low") else [])
+            if runs:
+                return max(r[0] for r in runs)
+        return 0
+
     def learn_tick(self):
         """Every round of the fast loop: read the footprint of the running jobs that are due. Memory only."""
         for jid, r in list(self._learning.items()):

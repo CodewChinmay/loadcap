@@ -1,5 +1,8 @@
 """Bugs found by the simulation in liveness_sim.py (and by reading beside it), each as the smallest case that
 shows it: a queue that stands still, a job left frozen, too much running at once, a stop nobody follows up."""
+import json
+import time
+
 import pytest
 
 from liveness_sim import Client, machine
@@ -455,6 +458,25 @@ def test_a_guess_that_was_cut_to_the_headroom_is_not_stopped_for_using_what_it_u
     a.proc.ram = 6.0
     ticks(sim, 10)
     assert sim.core.guard["status"] != "tripped" and sim.core.job(a.jid)["state"] == "running"
+
+
+@pytest.mark.parametrize("used, stopped", [(None, False), (6.0, False), (9.0, True)])
+def test_a_guess_larger_than_the_free_memory_is_stopped_only_when_it_is_known_not_to_fit(sim, used, stopped):
+    """The usual 8 GB of `cargo build` on a small machine: it got what was free next to the headroom, and was stopped in every run
+    that used more, where the same size typed by hand ran to its end."""
+    sim.w.sys_ram = 9.0                                 # 7 GB free
+    ticks(sim, 1)
+    if used:
+        sim.core.db.insert("command_sizes", {"key": "a" * 64, "name": "cargo", "data": json.dumps({"full": [], "low": [used, 1, 8]}),
+                                             "updated_at": time.time()}, replace=True)
+    a = _client(sim, ram=8.0, guessed=["cpu_cores", "ram_gb"], size_keys=["a" * 64])
+    assert _lease(sim, a)["ram_gb"] == 4.6 and _lease(sim, a)["alone"] == (None if stopped else 0.48)     # (a fifth of the headroom)
+    a.ram, a.proc.ram = 6.0 / 0.9, 6.0
+    ticks(sim, 10)
+    assert (sim.core.guard["status"] == "tripped") is stopped
+    sim.w.sys_ram = 9.9                                 # 0.1 GB free
+    ticks(sim, 4)
+    assert sim.core.guard["status"] == "tripped" and sim.core.job(a.jid)["reason"] == "guard"
 
 
 # ---- macOS: "available" contains memory of the jobs that run

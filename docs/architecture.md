@@ -372,8 +372,8 @@ the job runs:
 - `loadcap run` says so in one line.
 
 When free RAM does not cover the job either, the queue's reason says that waiting is unlikely to help, and what to change.
-A guessed size that was cut to fit next to the headroom is granted at once, with `alone` set when free RAM covers the size
-before the cut: the command will probably use that much again. A size that can never fit (more than the machine's RAM
+A guessed size that was cut to fit next to the headroom is granted at once, with `alone` set to what the size before the
+cut would leave, but at least the reserve, unless earlier runs of the command are known to have used more than there is. A size that can never fit (more than the machine's RAM
 minus the headroom) is still refused.
 
 ### Sizes nobody declared, the queue, and release

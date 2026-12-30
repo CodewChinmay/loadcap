@@ -686,7 +686,7 @@ A command first in the queue can [start alone below the headroom](architecture.m
 after 30 seconds. It still needs a small reserve, normal memory pressure and no other local loadcap job running:
 
 ```
-loadcap run: runs below the RAM headroom, as no other loadcap job is running: about 0.4 GB will stay free, and nothing else is started next to it until there is more
+loadcap run: runs below the RAM headroom, as no other loadcap job is running: as little as 0.4 GB may stay free, and nothing else is started next to it until there is more
 ```
 
 When it does not fit even then, the reason says that waiting is unlikely to help:

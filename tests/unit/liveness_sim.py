@@ -319,7 +319,7 @@ class Client(object):
     reports its own pid, polls and obeys. "hand": a session that runs a job by hand and registers no pid."""
 
     def __init__(self, sim, kind, cores=1, ram=1.0, gpu=False, prio=2, life=10 ** 6, grow=0.5, stubborn=False, kids=0,
-                 guessed=None):
+                 guessed=None, size_keys=None):
         self.sim, self.kind, self.cores, self.ram, self.gpu, self.life = sim, kind, cores, ram, gpu, life
         self.grow, self.stubborn, self.kids = grow, stubborn, kids
         self.gone, self.pid, self.lid, self.stage, self.proc = False, None, None, "queued", None
@@ -331,7 +331,7 @@ class Client(object):
             self.wrapper = sim.w.n_wrappers
             sim.w.wrappers.add(self.wrapper)
         self.jid = c.create_job({"session_id": self.sid, "backend": "mac", "label": kind, "cwd": "/", "resume_cmd": "x",
-                                 "waiter": self.wrapper})["job_id"]
+                                 "waiter": self.wrapper, "size_keys": size_keys})["job_id"]
         r = c.request_lease({"session_id": self.sid, "job_id": self.jid, "cpu_cores": cores, "ram_gb": ram, "gpu": gpu,
                              "guessed": guessed})
         self.lid = r["lease_id"]
