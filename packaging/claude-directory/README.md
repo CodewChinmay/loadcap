@@ -9,7 +9,8 @@ The plugin holds instructions for Claude and nothing else: no hook, no script, n
 
 ## Install
 
-The queue itself is the tool `loadcap`, which you install yourself. It runs on macOS and Linux. Pick one line (`brew` is for macOS):
+The queue itself is the tool `loadcap`, which you install yourself, outside Claude. The plugin doesn't install or start it. It runs on
+macOS and Linux. Pick one line (`brew` is for macOS):
 
 ```bash
 brew install ibrahem-al/tap/loadcap
@@ -17,8 +18,8 @@ pipx install git+https://github.com/Ibrahem-al/loadcap
 uv tool install git+https://github.com/Ibrahem-al/loadcap
 ```
 
-Then start it, now and at every login, with `loadcap init`. Or type `/loadcap:setup` in Claude Code: Claude looks at what is
-there, shows you the line that fits, and asks before it starts anything.
+Then start it with `loadcap start`, and see one job wait for another with `loadcap doctor`. After a restart of the computer it has to be
+started again; [the project's page](https://github.com/Ibrahem-al/loadcap#other-installs-and-upgrades) says how to change that.
 
 In a cloud session there is no other agent to share the computer with, so the plugin is of no use there.
 
@@ -37,9 +38,8 @@ endorsed by Anthropic.
 
 ## What is in it
 
-- **The skill `loadcap`**: when to put `loadcap run` in front of a command, and how to show, pause, stop and limit jobs. Claude
-  uses it by itself when a command is likely to be heavy.
-- **The skill `setup`**: runs only when you type `/loadcap:setup`.
+One skill, `loadcap`: when to put `loadcap run` in front of a command, and how to show, pause, stop and limit jobs. Claude uses it by
+itself when a command is likely to be heavy.
 
 Claude decides for each command, so it can miss one. loadcap can also be set up to look at every command; its
 [guide for agents](https://github.com/Ibrahem-al/loadcap/blob/main/docs/agent-integration.md) describes that.
