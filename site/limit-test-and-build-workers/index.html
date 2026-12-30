@@ -142,7 +142,7 @@ npx jest --maxWorkers=50%</code></pre></div>
 
 <h2 id="when-a-coding-agent-runs-the">When a coding agent runs the tests</h2>
 <p>An agent tends to run whatever the project’s scripts say. Put the lower number in the configuration file or in an environment variable, and it applies whoever starts the run. A sentence in <code>AGENTS.md</code> or <code>CLAUDE.md</code> also helps, but it can be forgotten.</p>
-<p>These limits count per run. Four workers in each of five sessions is still twenty. In a monorepo, <a href="/loadcap/monorepo-concurrency-turbo-nx-pnpm/">Turborepo, Nx and pnpm</a> multiply them once more.</p>
+<p>These limits count per run. Four workers in each of five sessions is still twenty. In a monorepo, <a href="/loadcap/monorepo-concurrency-turbo-nx-pnpm/">Turborepo, Nx and pnpm</a> multiply them once more. We measured <a href="/loadcap/four-agents-build-at-once/">four builds at once</a> on a 16 GB Linux machine and a 7 GB Mac.</p>
 
 <section class="with">
 <h2 id="where-loadcap-fits">Where loadcap fits</h2>
