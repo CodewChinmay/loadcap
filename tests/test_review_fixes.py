@@ -7544,12 +7544,13 @@ def test_107_public_sleep_and_wake_lines_count_publishable_jobs_only():
     kg = c.create_job({"session_id": sid, "backend": "kaggle", "label": "hidden-kg", "private": True})["job_id"]
     c.progress(kg, {"step": 1}, via_relay=True)
     c.update_settings({"pause_cloud_on_sleep": True})
-    lines = lambda word: [e for e in c.db.q("SELECT * FROM events WHERE msg LIKE ? ORDER BY id", ("Mac %" + word + "%",))]  # noqa
+    from loadcap.core.config import LOCAL, MACHINE
+    lines = lambda word: [e for e in c.db.q("SELECT * FROM events WHERE msg LIKE ? ORDER BY id", (MACHINE + " %" + word + "%",))]  # noqa
     c.finish_sleep(c.on_sleep())
     pub = [e["msg"] for e in c.public_snapshot()["events"] if "going to sleep" in e["msg"]]
-    assert pub == ["Mac is going to sleep: paused 0 Mac job(s)"], "the public line counts a private job: %s" % pub
+    assert pub == [f"{MACHINE} is going to sleep: paused 0 {LOCAL}job(s)"], "the public line counts a private job: %s" % pub
     local = [e for e in lines("going to sleep") if e["private"]]
-    assert len(local) == 1 and "1 Mac job(s)" in local[0]["msg"], "the full count is nowhere: %s" % [e["msg"] for e in lines("going to sleep")]
+    assert len(local) == 1 and f"1 {LOCAL}job(s)" in local[0]["msg"], "the full count is nowhere: %s" % [e["msg"] for e in lines("going to sleep")]
     c.on_wake("test")
     pub = [e["msg"] for e in c.public_snapshot()["events"] if "woke up" in e["msg"]]
     assert len(pub) == 1 and "resumed 0 sleep-paused job(s)" in pub[0], "the public line counts private jobs: %s" % pub
@@ -7561,15 +7562,15 @@ def test_107_public_sleep_and_wake_lines_count_publishable_jobs_only():
     c.finish_sleep(c.on_sleep())
     c.on_wake("test")
     snap = [e["msg"] for e in c.public_snapshot()["events"]]
-    assert "Mac is going to sleep: paused 1 Mac job(s)" in snap and any("resumed 1 sleep-paused job(s)" in m for m in snap), snap
-    assert not any("3 sleep" in m or "2 Mac" in m or "hidden" in m for m in snap), snap
+    assert f"{MACHINE} is going to sleep: paused 1 {LOCAL}job(s)" in snap and any("resumed 1 sleep-paused job(s)" in m for m in snap), snap
+    assert not any("3 sleep" in m or f"2 {LOCAL}job(s)" in m or "hidden" in m for m in snap), snap
     c = mk()
     sid = c.register_session({"name": "pub"})["session_id"]
     jid = c.create_job({"session_id": sid, "backend": "mac", "label": "shown", "pid": os.getpid()})["job_id"]
     c.progress(jid, {"step": 1})
     c.finish_sleep(c.on_sleep())
     c.on_wake("test")
-    ev = c.db.q("SELECT msg, private FROM events WHERE msg LIKE 'Mac %'")
+    ev = c.db.q("SELECT msg, private FROM events WHERE msg LIKE ?", (MACHINE + " %",))
     assert len(ev) == 2 and not any(e["private"] for e in ev), ev
 
 
