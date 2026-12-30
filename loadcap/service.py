@@ -40,7 +40,10 @@ def port():
 
 
 def url():
-    return os.environ.get("LOADCAP_URL", "").rstrip("/") or "http://127.0.0.1:%d" % port()
+    given = os.environ.get("LOADCAP_URL", "")
+    if given and not given.startswith(("http://", "https://")):
+        raise ValueError("LOADCAP_URL must begin with http:// or https:// (it is %r)" % given)
+    return given.rstrip("/") or "http://127.0.0.1:%d" % port()
 
 
 def is_mac():
