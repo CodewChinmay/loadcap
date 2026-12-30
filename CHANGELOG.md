@@ -9,6 +9,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The MCP `would_fit` tool takes an optional `gpu` boolean, so an agent can ask whether a GPU job would
+  start now. Leaving it out asks about CPU and RAM only, as before. Thanks to @shubham17290.
 - `loadcap run --approx-ram` accepts a unit like `--ram`: `4GB` or `512M`. It and `--approx-cpu` refuse `nan`, `inf` and negative numbers. Thanks to @shubham17290 (#147).
 - `loadcap run --max-wait` and `LOADCAP_MAX_WAIT` accept a unit: `90s`, `5m` or `1.5h`. A number alone still means seconds, and `0` still means no limit. Thanks to @shubham17290 (#135).
 - Show NVIDIA GPU load on Linux using `nvidia-smi`, together with AMD: the busiest card counts. Thanks to @crypto09killer (#131).
