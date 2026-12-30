@@ -345,7 +345,7 @@ def test_an_allow_rule_that_fits_only_the_new_line_keeps_the_command_out(env, ho
         claude_rules(home, deny=[rule])
         assert wrapped("cargo build", env), rule
     for rule in ("*", ":*", "* --release", "cd *", folder, "loadcap run *", "*loadcap run * -- cargo build *", "*loadcap*cargo*",
-                 folder + "/loadcap *", folder + "/loadcap:*"):
+                 folder + "/loadcap *", folder + "/loadcap:*", folder + "/loadcap*"):
         claude_rules(home, allow=[rule])
         assert wrapped("cargo build --release", env), rule
 

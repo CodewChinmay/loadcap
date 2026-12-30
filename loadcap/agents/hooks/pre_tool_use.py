@@ -763,7 +763,7 @@ def allows_only_new(agent, cwd, pairs):
     Claude Code is to ask about the command as before. pairs: (command, new command). A rule for loadcap itself is meant so."""
     if agent != "claude":
         return False
-    allowed, ours = [], r"(^|[/*])loadcap(\s+(run\b|\*)|:\*)|^\*?loadcap\*"
+    allowed, ours = [], r"(^|[/*])loadcap(\s+(run\b|\*)|:\*|\*(\s|$))|^\*?loadcap\*"
     list(_claude_rules(cwd or "/", allowed))
     pairs = pairs + [[" ".join(_rule_words(t)) for t in pair] for pair in pairs]        # (it compares without the quotes too)
     return any(_fits(rule, new) and not _fits(rule, old)
