@@ -576,7 +576,8 @@ loadcap run: leasing 4 cores and 7.5 GB (learned from 6 earlier runs)
   **A peak shorter than that can be missed**, so 20 % is added, rounded up to half a GB. Cores: the command's CPU
   time divided by its running time, so an average, and at most half of the machine's cores (at least 4). Work done elsewhere is not
   seen: the Docker daemon, a Gradle daemon, processes that move to a process group of their own. Give `--ram` for
-  those. A learned size is never below 2 cores and 2 GB.
+  those. A learned size is never below 2 cores and 2 GB, except when other programs leave less memory and no job
+  of loadcap's runs: then a command gets what is free, down to 1 GB, unless earlier runs used more than there is.
 - **Which runs count.** The largest of the last 8 counts. A run that failed, was cancelled, paused, slowed or
   stopped by the guard, took under 10 seconds or had fewer than two samples can only raise the size for the next 8 full runs.
 - **What is the same command.** The program and its arguments in the same project folder; all worktrees of a Git

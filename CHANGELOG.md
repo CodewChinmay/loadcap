@@ -20,7 +20,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `loadcap run` reports how long a queued command waited when it starts. Thanks to @tahaakkbar (#162).
 - Show NVIDIA GPU load on Linux using `nvidia-smi`, together with AMD: the busiest card counts. Thanks to @crypto09killer (#131).
 - Show AMD GPU load on Linux using sysfs, with the highest utilisation when several cards are present. A sleeping card is left asleep. Thanks to @crypto09killer (#126).
-- The agent hook looks into `run-p`, `run-s` and `npm-run-all` for the `package.json` scripts they run, also with patterns such as `build:*`. Thanks to @Alexander683 (#91).
+- The agent hook looks into `run-p`, `run-s` and `npm-run-all` for the `package.json` scripts they run, also with patterns such as `build:*`. Thanks to @Alexander683 (#123).
 
 ### Security
 
@@ -37,6 +37,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The memory guard no longer stops a job only because swap grew, or because it had grown before loadcap was started. macOS and Linux also put idle memory into swap with plenty of RAM free. Growth now counts only with raised memory pressure or with free RAM near the headroom. After a shortage the queue also opens sooner on computers with less than 27 GB of RAM: with 8 GB, at 1.9 GB free instead of 2.5 GB.
 - After an upgrade, `loadcap shutdown` also stops an older loadcap whose pid file names another process. It said "left it alone", and the old version kept running.
 - `loadcap doctor` says when the plugin of Claude Code or Codex is older than loadcap, and names the lines that update it.
+- On a computer with little free memory, a command whose size loadcap guesses now starts when no other job runs: it asks for as little as 1 GB instead of at least 2 GB. On an 8 GB Mac with less than 2.3 GB free, nothing started before.
 - When only other programs hold the memory, a waiting `loadcap run` says how much more has to become free, and that it then starts by itself. Before, it wasn't clear how the wait would end. Reported by @muhammadhuraizasghar (#150).
 - With `LOADCAP_PORT` set and `LOADCAP_HOME` not, the message names the variable that is missing. Reported by @muhammadhuraizasghar (#150).
 - On an overloaded computer, `loadcap run` waits up to about a minute for a coordinator that is slow to answer or to start. After a few seconds it took its own coordinator for another program and ran every command at once, outside the queue. `loadcap status`, `loadcap doctor` and `loadcap init` no longer call it another program either. Commands that begin at the same moment no longer start two coordinators.
@@ -48,8 +49,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Dashboard: an error message stays until you close it. It went away after a few seconds, also when it was long. Thanks to @Tushar7777op (#151).
 - `loadcap awake -m 5` says so when the computer already stays awake for longer. It said 5 minutes, although the longer time stayed in force. Thanks to @aprasad-atlassian (#156).
 - Linux: messages about sleep and the fan limit no longer call the computer a Mac. Thanks to @namanraii (#155).
+- Windows: loadcap also starts where the performance counters are broken. Seen by @tahaakkbar (#162).
 - Windows: a paused job stands still for as long as it is paused. Windows can start new threads in a program that is paused, and those worked on.
 - macOS: Pause and Stop also reach a process that the job is starting at that very moment. Now and then one ran on until it ended by itself. After Stop it ends within about 30 seconds.
+- For people who work on loadcap: `scripts/demo_instance.py` cleans up when its terminal is closed (thanks to @Leonidas328, #159), and `tests/run_all.py` answers `--help` and refuses unknown options (thanks to @yashdagar56, #161).
 
 ## [0.5.0] - 2026-12-30
 
