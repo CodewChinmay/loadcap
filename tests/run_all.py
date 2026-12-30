@@ -78,13 +78,31 @@ def run(name, argv, needs_instance):
 
 def main():
     args, jobs = [], 1
+    help_requested = list_requested = verbose = False
     rest = iter(sys.argv[1:])
     for a in rest:
-        if a == "-j":
-            jobs = max(1, int(next(rest, "1")))
-        elif not a.startswith("-"):
+        if a in ("--help", "-h"):
+            help_requested = True
+        elif a == "--list":
+            list_requested = True
+        elif a == "-v":
+            verbose = True
+        elif a == "-j" or (a.startswith("-j") and a[2:].isdigit()):
+            value = next(rest, None) if a == "-j" else a[2:]
+            try:
+                jobs = max(1, int(value))
+            except (TypeError, ValueError):
+                print("-j requires an integer. Use --help for usage.", file=sys.stderr)
+                return 2
+        elif a.startswith("-"):
+            print("Unknown option: %s. Use --help for usage." % a, file=sys.stderr)
+            return 2
+        else:
             args.append(a)
-    if "--list" in sys.argv:
+    if help_requested:
+        print(__doc__.strip())
+        return 0
+    if list_requested:
         for n in SUITES:
             print(n)
         return 0
@@ -124,7 +142,7 @@ def main():
             print(out[-3000:])
         elif rc != 0:
             failed.append(n)
-            if "-v" in sys.argv or not logdir:
+            if verbose or not logdir:
                 print(out[-4000:])
     print("\n%d/%d suites passed%s%s" % (len(chosen) - len(failed) - len(soft), len(chosen),
                                         "" if not failed else "; FAILED: " + ", ".join(failed),
