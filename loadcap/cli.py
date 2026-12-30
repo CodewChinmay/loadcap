@@ -468,6 +468,8 @@ def cmd_run(args):
         if workers.line() and not args.quiet:
             print(workers.line(), file=sys.stderr, flush=True)
         env = workers.apply(dict(os.environ, LOADCAP_SESSION_ID=sid, LOADCAP_JOB_ID=jid, LOADCAP_URL=base_url()))
+        # MSBuild's server (.NET 11) and workers would build for other jobs too: Pause and Stop then miss a build, or hit another's
+        env.setdefault("MSBUILDDISABLENODEREUSE", "1")
         usage = run_sizes.Usage()
         early = []              # from here on a signal is for the command
         signal.signal(signal.SIGINT, on_signal)

@@ -129,6 +129,15 @@ def test_a_guessed_size_and_the_switch_leave_it_alone(run, options):
     assert not (ALWAYS | {SET}) & set(run(*options))
 
 
+@pytest.mark.parametrize("own, given_to_it", [(None, "1"), ("0", "0")])
+def test_msbuild_works_in_the_job_and_not_in_a_server_that_other_builds_use(run, monkeypatch, own, given_to_it):
+    """Else Pause and Stop miss the build (.NET 11 has such a server by default), or end the one of another job."""
+    monkeypatch.delenv("MSBUILDDISABLENODEREUSE", raising=False)
+    if own:
+        monkeypatch.setenv("MSBUILDDISABLENODEREUSE", own)
+    assert run("--ram", "1")["MSBUILDDISABLENODEREUSE"] == given_to_it
+
+
 def test_without_a_lease_the_environment_is_untouched(run, monkeypatch):
     monkeypatch.setattr(cli, "ensure_up", lambda: False)
     monkeypatch.setattr(cli.sandbox_queue, "connect", lambda: None)

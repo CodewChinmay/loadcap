@@ -624,7 +624,8 @@ one. Each count takes about 10 ms per GB on a quiet Mac, and 25 to 45 ms for fou
 **What is counted.** Private memory, also when it is compressed or swapped out, and shared memory once, not once per process. Not counted:
 
 - files that are only read or mapped (the system can drop those at any time). Where the kernel holds the limit, it drops them first;
-- work done elsewhere: the Docker daemon and its containers, `systemd-run`, a build daemon that was already running;
+- work done elsewhere: the Docker daemon and its containers, `systemd-run`, a build daemon that was already running. `loadcap run` keeps
+  .NET builds out of a shared MSBuild server (`MSBUILDDISABLENODEREUSE=1`; what you have set yourself stays);
 - with the measuring process: a daemon that detaches itself completely (its parent ends and it leaves the session) faster than the next look,
   processes of another user (`sudo`), and files in a RAM disk such as `/dev/shm` that no process has mapped;
 - processes that are still there when the command itself has ended. The kernel's limit stays on those.
