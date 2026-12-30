@@ -3,7 +3,8 @@
 A coding agent ran these tests on behalf of the loadcap project on 26 December 2026,
 using an Apple silicon Mac with 64 GB of RAM and macOS 27.2.1. These are small scheduling
 tests. They tell you when commands started and what happened to their output. They don't
-measure speed, memory savings or how a laptop feels during a real build.
+measure speed, memory savings or how a laptop feels during a real build. For a lock file, GNU `sem`, Task Spooler and
+Pueue, see [the guide to build queues](https://ibrahem-al.github.io/loadcap/build-queue-for-coding-agents/).
 
 ## Which queue fits your workflow?
 

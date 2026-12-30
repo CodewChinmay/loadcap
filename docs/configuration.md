@@ -1,7 +1,10 @@
-# Configuration
+# Configure loadcap: environment variables, settings and files
 
 Most users can keep the defaults. Environment variables and `config.json` control how loadcap starts
 and runs commands. [Settings](#settings) live in the database and can change while it runs.
+
+`config.json` is one JSON object. The `echo ... > ~/.loadcap/config.json` lines on this page replace the whole file.
+If you already have one, add the new key to it by hand, for example `{"job_max_ram_gb": 8, "sandbox_queue": false}`.
 
 ## Environment variables
 
@@ -87,9 +90,7 @@ loadcap shutdown
 loadcap start
 ```
 
-Sandboxed commands then run directly, without a lease, and `loadcap status` has no answer in there.
-(`config.json` is one JSON object: if you also use
-`allow_relaunch`, put both in it.) Like `allow_relaunch`, it cannot be changed over the API.
+Sandboxed commands then run directly, without a lease, and `loadcap status` has no answer in there. Like `allow_relaunch`, it cannot be changed over the API.
 
 ### A memory limit for every run (`job_max_ram_gb`)
 

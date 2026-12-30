@@ -16,10 +16,9 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#f1f4f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#00463c">
 <link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/loadcap/assets/fonts/archivo-condensed.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/loadcap/assets/site.css">
 <script src="/loadcap/assets/site.js" defer></script>
 <script type="application/ld+json">
@@ -31,7 +30,7 @@
   "url": "https://ibrahem-al.github.io/loadcap/codex-exit-code-137/",
   "image": "https://ibrahem-al.github.io/loadcap/og.png",
   "datePublished": "2026-12-28",
-  "dateModified": "2026-12-28",
+  "dateModified": "2026-12-30",
   "inLanguage": "en",
   "author": {
     "@type": "Person",
@@ -44,7 +43,7 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="wrap">
-  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
   <nav aria-label="Main">
     <a href="/loadcap/#install">Install</a>
     <a href="/loadcap/#how">How it works</a>
@@ -52,13 +51,27 @@
     <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
   </nav>
 </div></header>
-<main id="main" class="guide"><article>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
 <h1>Exit code 137 in Codex: who killed the command?</h1>
 <div class="answer">
 <p>137 means that the command was ended with signal 9,&nbsp;<code>SIGKILL</code>. Codex sees only the number and has to guess the reason. Often it is memory, but it can also be a timeout, a stop, or a broken signature. Check it yourself in a normal terminal: inside the sandbox, Codex cannot.</p>
 </div>
-
-<h2>Which number did you get?</h2>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#which-number-did-you-get">Which number did you get?</a></li>
+<li><a href="#first-make-sure-you-see-every">First, make sure you see every 137</a></li>
+<li><a href="#was-it-memory">Was it memory?</a></li>
+<li><a href="#if-it-was-not-memory">If it was not memory</a></li>
+<li><a href="#fix-it-when-memory-was-the">Fix it when memory was the reason</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="which-number-did-you-get">Which number did you get?</h2>
 <p>We ran each case with <code>codex sandbox</code>, which runs a command in Codex’s sandbox without a model:</p>
 <div class="tablewrap"><table>
 <thead><tr><th scope="col">Exit code</th><th scope="col">What happened</th><th scope="col">Look for</th></tr></thead>
@@ -70,7 +83,7 @@
 </tbody></table></div>
 <p>So the sandbox alone does not explain a 137. Giving Codex full access will not fix it.</p>
 
-<h2>First, make sure you see every 137</h2>
+<h2 id="first-make-sure-you-see-every">First, make sure you see every 137</h2>
 <p>Agents like to shorten output with <code>| tail</code>. The exit code is then that of <code>tail</code>, and a killed build looks fine:</p>
 <div class="code"><pre tabindex="0"><code>sh -c 'kill -9 $$' | tail -1; echo $?</code></pre></div>
 <pre tabindex="0"><code>0</code></pre>
@@ -78,19 +91,22 @@
 <div class="code"><pre tabindex="0"><code>set -o pipefail
 sh -c 'kill -9 $$' | tail -1; echo $?</code></pre></div>
 <pre tabindex="0"><code>137</code></pre>
-<p>The opposite happens too: if only a worker was killed, the tool around it ends with another number. Search the output for <code>Killed</code>, <code>signal: 9</code>, <code>SIGKILL</code> or, from Python, <code>-9</code>.</p>
+<p>The opposite happens too: if only a worker was killed, the tool around it ends with another number. Search the output for <code>Killed</code>, <code>signal: 9</code>, <code>SIGKILL</code> or, from Python, <code class="flag">-9</code>.</p>
 
-<h2>Was it memory?</h2>
+<h2 id="was-it-memory">Was it memory?</h2>
 <p>Do this outside Codex. In the default sandbox on a Mac, we got <code>Operation not permitted</code> from <code>ps</code>, <code>top</code> and <code>sysctl vm.swapusage</code>, and <code>log</code> said <code>Cannot run while sandboxed</code>. Only <code>memory_pressure -Q</code> worked.</p>
 
 <h3>On a Mac</h3>
-<p>When macOS kills for memory, it writes a report whose name begins with <code>JetsamEvent</code>. List the newest and compare the time:</p>
-<div class="code"><pre tabindex="0"><code>ls -lt /Library/Logs/DiagnosticReports | grep Jetsam | head -3</code></pre></div>
+<p>When macOS kills for memory, it writes a report whose name begins with <code>JetsamEvent</code>. macOS moves older ones to a subfolder, <code>Retired</code>, so search both and compare the time:</p>
+<div class="code"><pre tabindex="0"><code>ls -ltR /Library/Logs/DiagnosticReports | grep Jetsam | head -5</code></pre></div>
 <p>This prints what was killed in the newest one, why, and its size:</p>
 <div class="code"><pre tabindex="0"><code>python3 - &lt;&lt;'END'
 import glob, json, os
 files = glob.glob(
-    "/Library/Logs/DiagnosticReports/JetsamEvent-*.ips")
+    "/Library/Logs/DiagnosticReports/**/JetsamEvent-*.ips",
+    recursive=True)
+if not files:
+    raise SystemExit("No JetsamEvent report")
 newest = max(files, key=os.path.getmtime)
 body = json.loads(open(newest).read().split("\n", 1)[1])
 page = body["memoryStatus"]["pageSize"]
@@ -105,7 +121,7 @@ END</code></pre></div>
 <div class="code"><pre tabindex="0"><code>sudo dmesg -T | grep -i 'killed process'</code></pre></div>
 <p>A line with your compiler, linker or test runner settles it. The <a href="/loadcap/exit-code-137-killed/">general guide to exit code 137</a> explains the line, and what to do in Docker and GitHub Actions.</p>
 
-<h2>If it was not memory</h2>
+<h2 id="if-it-was-not-memory">If it was not memory</h2>
 <ul>
 <li><strong>Killed at once, before any output, on a Mac:</strong> check the program’s signature with <code>codesign -v ./my-tool</code>. If it prints <code>invalid signature</code>, build or download it again.</li>
 <li><strong>Killed after a round number of seconds:</strong> look for <code>timeout -s KILL</code> or <code>timeout -k</code> in the command or a script.</li>
@@ -113,7 +129,7 @@ END</code></pre></div>
 <li><strong>In a container or a cloud task:</strong> the limit is that of the container, not of your computer. Use fewer workers there.</li>
 </ul>
 
-<h2>Fix it when memory was the reason</h2>
+<h2 id="fix-it-when-memory-was-the">Fix it when memory was the reason</h2>
 <h3>Run the same command alone, with fewer workers</h3>
 <p>Stop the other sessions and try once more. For example:</p>
 <div class="code"><pre tabindex="0"><code>cargo test -j 2
@@ -132,12 +148,14 @@ or test into another command.</code></pre></div>
 <p>Two sessions do not know about each other’s builds. A <a href="/loadcap/codex-subagents-memory-mac/#builds">lock that works in Codex’s sandbox</a> makes them take turns. If one session starts too much itself, <a href="/loadcap/codex-subagents-memory-mac/">limit its subagents</a>.</p>
 
 <section class="with">
-<h2>Where loadcap fits</h2>
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
 <p>If commands die only when several run at once, <a href="/loadcap/">loadcap</a>, our open-source tool, can queue them across sessions. Each starts when the memory it asks for is free:</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 2 --ram 4 -- cargo test -j 2</code></pre></div>
 <p>It works in Codex’s default sandbox if you start it once outside with <code>loadcap start</code>. It cannot save a single command that is too big for the machine, and it does not see the limit of a container.</p>
 </section>
-<p class="meta">Checked on 28 December 2026 with Codex CLI 0.180.0 on macOS 27.2: every command except <code>dmesg</code>, which we checked on Ubuntu 26.04 for the general guide. Codex’s own limits are from its source code for that version.</p>
+<p class="meta">Checked on 28 December 2026 with Codex CLI 0.180.0 on macOS 27.2: every command except <code>dmesg</code>, which we checked on Ubuntu 26.04 for the general guide. The search for memory reports was checked again on 29 December. Codex’s own limits are from its source code for that version.</p>
+</div>
+</div>
 </article></main>
 <footer class="foot"><div class="wrap">
   <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>

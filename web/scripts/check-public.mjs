@@ -1,7 +1,8 @@
 // Fails if any control endpoint string leaked into the public bundle.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-const dir = new URL('../../relay/dist/', import.meta.url).pathname;
+import { fileURLToPath } from 'node:url';
+const dir = fileURLToPath(new URL('../../relay/dist/', import.meta.url));
 const banned = ['/pause-all', '/resume-all', '/resume', '/pause', '/settings', '/notes', '/publish',
   '/cancel', '/priority', 'stop-after-epoch', '/stream', 'EventSource', 'makeMockState', 'Mock mode', 'Preview public snapshot', 'Your controls', 'Pause all', 'Only visible on this Mac', 'Session controls', 'Note to this session', 'Publish to public site',
   // local-only fan/heat/caps settings and job notes (item 90)

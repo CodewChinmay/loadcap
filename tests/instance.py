@@ -37,6 +37,10 @@ WRAPPER_VARS = ("LOADCAP_JOB_ID", "LOADCAP_SESSION_ID", "LOADCAP_URL")
 CALM = {"ram_headroom_gb": 0, "swap_growth_mb": 1000000}
 
 
+class PortTaken(RuntimeError):
+    pass
+
+
 def free_port():
     while True:
         s = socket.socket()
@@ -60,7 +64,9 @@ class Instance(object):
     server_args = ["-m", "loadcap.server"]
 
     def __init__(self, port=None, home=None, python=None, allow_relaunch=False):
-        self.port = int(port or os.environ.get("LOADCAP_TEST_PORT") or free_port())
+        port = port or os.environ.get("LOADCAP_TEST_PORT")
+        self._own_port = not port
+        self.port = int(port or free_port())
         if self.port == LIVE_PORT:
             raise SystemExit("refusing: 7777 is the default (live) coordinator port")
         self._own_home = home is None
@@ -78,6 +84,19 @@ class Instance(object):
                          LOADCAP_DB=os.path.join(self.home, "test.db"), LOADCAP_NO_SLEEPWATCH="1", **extra)
 
     def start(self, timeout=20):
+        for _ in range(4):
+            try:
+                return self._start(timeout)
+            except PortTaken:
+                # Another program took it between free_port() and the coordinator's start. Only a port nobody asked for
+                # may change, and only before the first start: later on somebody may know the address already.
+                if not self._own_port:
+                    raise
+                self.port = free_port()
+                self.url = "http://127.0.0.1:%d" % self.port
+        return self._start(timeout)
+
+    def _start(self, timeout):
         address = ("127.0.0.1", self.port)
         # Windows can spend two seconds connecting to an unused loopback port.
         # A successful bind proves it is free. After a restart TIME_WAIT may
@@ -88,7 +107,7 @@ class Instance(object):
         except OSError:
             with socket.socket() as probe:
                 if probe.connect_ex(address) == 0:
-                    raise RuntimeError("port %d is already in use" % self.port)
+                    raise PortTaken("port %d is already in use" % self.port)
         self.log = open(os.path.join(self.home, "coordinator.log"), "ab")
         self.proc = subprocess.Popen([self.python] + self.server_args, cwd=ROOT, env=self.env(),
                                      stdout=self.log, stderr=subprocess.STDOUT)
@@ -107,11 +126,14 @@ class Instance(object):
                 except Exception:
                     self.stop()
                     raise
+                self._own_port = False
                 return self
             time.sleep(0.2)
         self.stop()
         with open(os.path.join(self.home, "coordinator.log")) as f:
-            raise RuntimeError("test instance did not start:\n" + f.read()[-2000:])
+            said = f.read()[-2000:]
+        taken = "address already in use" in said or "[Errno 10048]" in said     # (uvicorn: Linux and macOS, Windows)
+        raise (PortTaken if taken else RuntimeError)("test instance did not start:\n" + said)
 
     def _calm(self):
         r = urllib.request.Request(self.url + "/settings", method="PUT", data=json.dumps(CALM).encode(),

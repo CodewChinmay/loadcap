@@ -16,10 +16,9 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="A terminal: a dev server in a second git worktree stops because port 3000 is in use.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#f1f4f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#00463c">
 <link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/loadcap/assets/fonts/archivo-condensed.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/loadcap/assets/site.css">
 <script src="/loadcap/assets/site.js" defer></script>
 <script type="application/ld+json">
@@ -31,7 +30,7 @@
   "url": "https://ibrahem-al.github.io/loadcap/git-worktrees-parallel-agents/",
   "image": "https://ibrahem-al.github.io/loadcap/git-worktrees-parallel-agents/og.png",
   "datePublished": "2026-12-25",
-  "dateModified": "2026-12-28",
+  "dateModified": "2026-12-30",
   "inLanguage": "en",
   "author": {
     "@type": "Person",
@@ -44,7 +43,7 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="wrap">
-  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
   <nav aria-label="Main">
     <a href="/loadcap/#install">Install</a>
     <a href="/loadcap/#how">How it works</a>
@@ -52,13 +51,29 @@
     <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
   </nav>
 </div></header>
-<main id="main" class="guide"><article>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
 <h1>Run several coding agents in git worktrees</h1>
 <div class="answer">
 <p>A worktree gives each agent its own files and its own branch. Everything else is still shared or missing: ports, <code>.env</code> files, installed packages, databases, memory. Give each worktree its own port and its own install, and do not let all of them build at once.</p>
 </div>
-
-<h2>What is separate and what is not</h2>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#what-is-separate-and-what-is">What is separate and what is not</a></li>
+<li><a href="#create-them">Create them</a></li>
+<li><a href="#env">Copy the .env files</a></li>
+<li><a href="#modules">Install packages in each one</a></li>
+<li><a href="#ports">Give each worktree its own port</a></li>
+<li><a href="#builds">Do not build everything at once</a></li>
+<li><a href="#clean-up">Clean up</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="what-is-separate-and-what-is">What is separate and what is not</h2>
 <div class="tablewrap"><table>
 <thead><tr><th scope="col">Thing</th><th scope="col">In a new worktree</th><th scope="col">What to do</th></tr></thead>
 <tbody>
@@ -70,7 +85,7 @@
 <tr><th scope="row"><a href="#builds">CPU and memory</a></th><td data-l="In a new worktree">Shared</td><td data-l="What to do">Fewer workers, or take turns</td></tr>
 </tbody></table></div>
 
-<h2>Create them</h2>
+<h2 id="create-them">Create them</h2>
 <p>One worktree for each task, next to the repository:</p>
 <div class="code"><pre tabindex="0"><code>git worktree add ../app-login -b login
 git worktree add ../app-search -b search
@@ -139,20 +154,22 @@ lsof -a -d cwd -p 12345   # with the PID from the first command</code></pre></di
 <li>Do not share one <code>CARGO_TARGET_DIR</code> between worktrees. Besides the waiting, <a href="/loadcap/codex-worktrees-cargo-target/#shared">tests can pass on the code of another branch</a>. On a Mac, clone a finished <code>target</code> folder instead. If you see <a href="/loadcap/cargo-build-directory-lock/">“Blocking waiting for file lock on build directory”</a>, check which paths the two builds share.</li>
 </ul>
 
-<h2>Clean up</h2>
+<h2 id="clean-up">Clean up</h2>
 <p>Worktrees with their packages and build output add up. Remove them with Git, not with <code>rm</code>:</p>
 <div class="code"><pre tabindex="0"><code>git worktree remove ../app-login
 git branch -d login      # the branch stays until you delete it
 git worktree prune       # forgets folders that were deleted by hand</code></pre></div>
-<p><code>remove</code> refuses if there are changed or untracked files. Look at them first, because adding <code>--force</code> deletes them.</p>
+<p><code>remove</code> refuses if there are changed or untracked files. Look at them first, because adding <code class="flag">--force</code> deletes them. It does not warn about <em>ignored</em> files: a <code>.env</code> you edited there is deleted without a question. Copy it out first. <a href="/loadcap/git-worktrees-disk-space/">What you can safely delete when the disk is full</a>.</p>
 
 <section class="with">
-<h2>Where loadcap fits</h2>
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
 <p>It covers one row of the first table: CPU and memory. With <a href="/loadcap/">loadcap</a>, a build in any worktree waits until the cores and memory it asks for are free, and small jobs can still run side by side:</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 --label "login" -- npm run build</code></pre></div>
 <p>It does not create worktrees or manage ports, packages or databases. With two agents and light builds, a lower worker count is enough.</p>
 </section>
 <p class="meta">Commands checked on 25 December 2026 with Git 2.56, Next.js 16.5, Vite 8.4, pnpm 12.30 and Docker 29.4 on Ubuntu, and on macOS 27.2.</p>
+</div>
+</div>
 </article></main>
 <footer class="foot"><div class="wrap">
   <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>

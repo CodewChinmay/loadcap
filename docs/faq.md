@@ -1,4 +1,4 @@
-# FAQ
+# loadcap FAQ and troubleshooting
 
 ### Does loadcap throttle applications it did not launch?
 
@@ -29,7 +29,7 @@ Turn Tier 3 off completely with `PUT /settings {"throttle_agent_children": false
 
 ### Does it need root?
 
-No. The service is a launchd user agent on macOS or a systemd user unit on Linux. The macOS helpers read
+No. The service is a launchd user agent on macOS, a systemd user unit on Linux or a startup entry on Windows. The macOS helpers read
 the power state and the fan sensors without privileges. loadcap only signals processes running as your
 user, and only the ones listed above or ended by you with `loadcap leftovers --stop`.
 
@@ -91,9 +91,11 @@ macOS-only parts are disabled on Linux:
 - **Background priority.** `taskpolicy` does not exist, so throttle level 1 does nothing and Tier 3
   background priority does nothing. Slowing is done by the slices alone
   ([why](architecture.md#background-priority-on-linux)).
-- **GPU utilisation** is not reported (`gpu_pct` is null). GPU leases still count against
-  `mac_gpu_slots`.
 - **Memory footprint** of a job is measured with USS instead of the macOS footprint.
+
+GPU utilisation is reported for AMD cards that expose `gpu_busy_percent` in sysfs; with several cards the highest value
+is shown. NVIDIA cards are read with `nvidia-smi`, unless all of them sleep. If no card can be read, `gpu_pct` is null.
+GPU leases still count against `mac_gpu_slots`.
 
 Linux support is early; see [ROADMAP.md](ROADMAP.md) for the planned Linux backends.
 
@@ -235,23 +237,32 @@ In a container, or in WSL without systemd, `loadcap init` installs no service an
 it is needed. On a server you reach by SSH, systemd ends your user services when you log out; `loginctl enable-linger` keeps
 them.
 
-### My command ended with exit code 122, 75 or 69. Why?
+### My command ended with exit code 143, 137, 122, 75 or 69. Why?
 
 loadcap ended it at its memory limit (122), gave up waiting (75) or did not run it without the queue or the memory limit
-you asked for (69). The message on stderr says which. [How a run can end](agent-integration.md#how-a-run-can-end) lists every case.
+you asked for (69). The message on stderr says which. 143 means SIGTERM ended the command: you stopped or cancelled it, the memory guard
+did, or something outside loadcap. 137 means SIGKILL: often the system, [because memory ran out](https://ibrahem-al.github.io/loadcap/exit-code-137-killed/),
+or loadcap, when a command it stopped was still running after 30 seconds (60 for the guard).
+[How a run can end](agent-integration.md#how-a-run-can-end) lists every case.
 
 ### My agent's builds don't show up in the queue
 
-Run `loadcap doctor`. It tries the queue and each agent's hook, and says what is missing. The usual reasons: Codex has not
-been told to trust the hook (it skips it without a message), the session was open before the rules or the hook were
-installed, or the command is not one that the [hook recognizes](agent-integration.md#what-counts-as-heavy).
+Run `loadcap doctor`. It tries the queue and the hooks installed with `loadcap agents install`. The usual reasons:
+
+- The coordinator isn't running. The hook then leaves every command alone. `loadcap init` starts it at every login.
+- Codex has not been told to trust the hook. It skips it without a message.
+- The session was open before the rules or the hook were installed. Start a new one.
+- You always allow the command in the agent's permissions. The hook leaves it alone, and doctor doesn't notice.
+  [Replace the rule](agent-integration.md#what-it-leaves-alone).
+- The command is not one that the [hook recognizes](agent-integration.md#what-counts-as-heavy).
 
 ### Why did my command wait?
 
 `loadcap run` reports your place in the queue, available resources and which jobs hold the rest on
 stderr about every 30 seconds. Check `loadcap status` or the dashboard. Press Ctrl-C to leave the queue
-without starting the command. Retry with a smaller `--ram` only if the estimate was too high. If no
-loadcap job is running and waiting is unlikely to help, close other programs to free memory.
+without starting the command. Retry with a smaller `--ram` only if the estimate was too high. If it
+was a guess, use `--approx-ram` instead: loadcap cuts it to what fits. If no loadcap job is running and
+waiting is unlikely to help, close other programs to free memory.
 
 ### Why was my command refused?
 

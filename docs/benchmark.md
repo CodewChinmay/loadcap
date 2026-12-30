@@ -2,6 +2,7 @@
 
 loadcap exists for one case: several heavy jobs that together need more memory than the machine has. This page
 measures that case. The same jobs are started all at once, and then through `loadcap run`.
+One run told second by second, with what to do about it: [Four agents build at once](https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/).
 
 **In short**, on a 4-core machine with 16 GB of RAM:
 

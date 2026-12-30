@@ -5,9 +5,9 @@
     python scripts/check_site.py --external   # also asks every other site we link to whether the page is there
     python scripts/check_site.py --serve      # preview at http://127.0.0.1:8090/loadcap/
 
-The pages are plain HTML and are edited by hand. The header and footer are repeated in every page; this
-script fails if one copy differs, if a page is missing from sitemap.xml, or if the structured data says something
-else than the page.
+The pages are plain HTML and are edited by hand. The header and footer are repeated in every page of a language;
+this script fails if one copy differs, if the hreflang links of two languages don't match, if a page is missing from
+sitemap.xml, or if the structured data says something else than the page.
 """
 import argparse
 import concurrent.futures
@@ -41,12 +41,15 @@ class Page(HTMLParser):
         self.links, self.loads, self.ids, self.meta = [], [], [], {}
         self.title, self.canonical, self.h1, self._in = "", None, 0, None
         self.ld, self.heading, self.levels = "", "", []
+        self.lang, self.versions = None, {}
         self.feed(self.text)
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if a.get("id"):
             self.ids.append(a["id"])
+        if tag == "html":
+            self.lang = a.get("lang")
         if tag == "a" and a.get("href"):
             self.links.append(a["href"])
         if a.get("src"):
@@ -54,6 +57,8 @@ class Page(HTMLParser):
         if tag == "link":
             if a.get("rel") == "canonical":
                 self.canonical = a["href"]
+            elif a.get("rel") == "alternate" and a.get("hreflang"):
+                self.versions[a["hreflang"]] = a["href"]
             else:
                 self.loads.append(a["href"])
         if tag == "meta" and (a.get("name") or a.get("property")):
@@ -125,8 +130,14 @@ def check():
                 bad("loads something from another site: " + ref)
         for part in ("header", "footer"):
             m = re.search(r"<%s\b.*?</%s>" % (part, part), page.text, re.S)
-            if not m or m.group(0) != shared.setdefault(part, m.group(0)):
+            if not m or m.group(0) != shared.setdefault((part, page.lang), m.group(0)):
                 bad("its <%s> differs from the other pages" % part)
+        if page.versions and page.versions.get(page.lang) != page.canonical:
+            bad("its hreflang links don't name the page itself as %s" % page.lang)
+        for lang, ref in page.versions.items():
+            f = target(ref[len(ORIGIN):]) if ref.startswith(ORIGIN + "/") else None
+            if not f or pages[f].versions != page.versions or lang not in (pages[f].lang, "x-default"):
+                bad("hreflang %s: %s is missing, in another language or names other versions" % (lang, ref))
         if page.h1 != 1:
             bad("needs exactly one <h1>")
         if any(b > a + 1 for a, b in zip([0] + page.levels, page.levels)):

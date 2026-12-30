@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Code subagents: slow computer, high memory use</title>
+<meta name="description" content="What 16 subagents cost in memory, measured, and what to set: how many run at once, fewer build workers, and no builds or tests inside subagents.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/claude-code-subagents-memory/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/claude-code-subagents-memory/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Claude Code subagents: slow computer, high memory use">
+<meta property="og:description" content="What 16 subagents cost in memory, measured, and what to set: how many run at once, fewer build workers, and no builds or tests inside subagents.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Many Claude Code subagents make the computer slow",
+  "description": "What 16 subagents cost in memory, measured, and what to set: how many run at once, fewer build workers, and no builds or tests inside subagents.",
+  "url": "https://ibrahem-al.github.io/loadcap/claude-code-subagents-memory/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Many Claude Code subagents make the computer slow</h1>
+<div class="answer">
+<p>The subagents themselves are cheap: they share one <code>claude</code> process. <strong>What they run is not.</strong> Ten subagents can start ten test suites. Let fewer run at once (normally up to 64 can):</p>
+<div class="code"><pre tabindex="0"><code>CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=4 claude</code></pre></div>
+<p>To make it permanent, and on Windows, <a href="#limit">put it in the settings file and give build tools fewer workers</a>. Or <a href="#hook">let only the main conversation build</a>. If <code>claude</code> itself uses many gigabytes, <a href="#claude">update and restart it</a>.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#what-one-more-subagent-costs">What one more subagent costs</a></li>
+<li><a href="#see-what-yours-are-running">See what yours are running</a></li>
+<li><a href="#limit">Run fewer at once, with fewer workers</a></li>
+<li><a href="#hook">Let only the main conversation build</a></li>
+<li><a href="#turns">Make builds of several sessions take turns</a></li>
+<li><a href="#linux">On Linux and WSL, set a memory limit</a></li>
+<li><a href="#claude">When claude is the large one</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="what-one-more-subagent-costs">What one more subagent costs</h2>
+<p>We started Claude Code 2.1.358 on a Mac with one small local MCP server and gave each subagent a <code>sleep</code> to run. A script on the same Mac played the model.</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Running</th><th scope="col"><code>claude</code> processes</th><th scope="col">Memory of <code>claude</code></th><th scope="col">MCP servers</th><th scope="col">Shells</th></tr></thead>
+<tbody>
+<tr><th scope="row">No subagent</th><td data-l="claude processes">1</td><td data-l="Memory of claude">141 MB</td><td data-l="MCP servers">1</td><td data-l="Shells">1</td></tr>
+<tr><th scope="row">4 subagents</th><td data-l="claude processes">1</td><td data-l="Memory of claude">152 MB</td><td data-l="MCP servers">1</td><td data-l="Shells">4</td></tr>
+<tr><th scope="row">16 subagents</th><td data-l="claude processes">1</td><td data-l="Memory of claude">160 MB</td><td data-l="MCP servers">1</td><td data-l="Shells">16</td></tr>
+</tbody></table></div>
+<p>These conversations were seconds old and almost empty. Long ones take more. The pattern is what matters: another subagent adds a shell and whatever runs in it, while <strong>another session adds a whole <code>claude</code> process and its own local MCP servers</strong>. <a href="https://code.claude.com/docs/en/agent-view#the-supervisor-process">Background sessions</a> are separate processes too.</p>
+
+<h2 id="see-what-yours-are-running">See what yours are running</h2>
+<p>Run this in a normal terminal while the computer is slow, on a Mac or Linux. It adds up the processes below each <code>claude</code>, which can also appear under its version number:</p>
+<div class="code"><pre tabindex="0"><code>ps -axo pid=,ppid=,rss=,comm= | awk '
+  { p = $1; up[p] = $2; mem[p] = $3
+    $1 = $2 = $3 = ""; sub(/^ +/, ""); sub(/.*\//, "")
+    if (/^[0-9]+\.[0-9]+\.[0-9]+$/) $0 = "claude"
+    name[p] = $0 }
+  END {
+    for (p in up) {
+      for (q = p; q &gt; 1 &amp;&amp; name[q] != "claude";) q = up[q]
+      if (q &gt; 1) {
+        k = "claude " q ": " name[p]
+        n[k]++; kb[k] += mem[p]
+      }
+    }
+    for (k in n) printf "%s x%d, %d MB\n", k, n[k], kb[k]/1024
+  }' | sort</code></pre></div>
+<p>With eight subagents in the test above, it printed:</p>
+<pre tabindex="0"><code>claude 28239: Python x1, 10 MB
+claude 28239: claude x1, 151 MB
+claude 28239: sleep x8, 9 MB
+claude 28239: zsh x8, 23 MB</code></pre>
+<ul>
+<li><strong><code>node</code>, <code>rustc</code>, <code>clang</code>, <code>python</code> or a browser</strong> at the top: builds and tests. The next three sections are for you.</li>
+<li><strong><code>claude</code> itself</strong> at the top: go to <a href="#claude">when <code>claude</code> is the large one</a>.</li>
+</ul>
+<p>The megabytes are rough, because shared memory is counted more than once. Inside Claude Code, <code>/tasks</code> lists running shells and subagents. Pressing <kbd>Ctrl+X Ctrl+K</kbd> twice <a href="https://code.claude.com/docs/en/interactive-mode">stops all background subagents</a> of the session.</p>
+
+<h2 id="limit">Run fewer at once, with fewer workers</h2>
+<p>Put this in <code>~/.claude/settings.json</code>. If the file has an <code>env</code> block already, add the lines there. A session that is already running <a href="https://code.claude.com/docs/en/env-vars#in-settings-files">takes them over</a> when you save the file:</p>
+<div class="code"><pre tabindex="0"><code>{
+  "env": {
+    "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "4",
+    "CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS": "4",
+    "CARGO_BUILD_JOBS": "2",
+    "PYTEST_XDIST_AUTO_NUM_WORKERS": "2"
+  }
+}</code></pre></div>
+<ul>
+<li>The first line needs version 2.1.217, the second 2.1.269. With the limit at 2, our third subagent did not start, and Claude was told: <code>Concurrent subagent limit reached: 2 are already running</code>. It can try again when one has finished.</li>
+<li><a href="https://code.claude.com/docs/en/sub-agents#concurrent-subagent-limit">Workflows, agent teams and Ultracode sessions</a> are not held by that limit. Workflows have their own, the second line: normally up to 16 agents for each run.</li>
+<li>The other two lines reach every command, also those of subagents. They are for Cargo and for <code>pytest -n auto</code>. Here are <a href="/loadcap/limit-test-and-build-workers/">the settings of other tools</a>.</li>
+</ul>
+<p>All of these count for one session. Three sessions with four subagents each can still run twelve builds.</p>
+
+<h2 id="hook">Let only the main conversation build</h2>
+<p>Subagents that search, read and edit rarely need a full test run each. You can ask for that in <code>CLAUDE.md</code>, but a request can be forgotten. A hook is not. Save this as <code>~/.claude/hooks/no-subagent-builds</code> and make it executable with <code>chmod +x</code>. It needs <code>jq</code>, which macOS 27 includes:</p>
+<div class="code"><pre tabindex="0"><code>#!/bin/sh
+exec jq 'select(.agent_id and (.tool_input.command
+    | test("cargo (build|test)|pytest|npm (run )?(test|build)|xcodebuild")))
+  | {hookSpecificOutput: {hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: "Subagents do not build or test. Say in your report what to run."}}'</code></pre></div>
+<p>Then add it to <code>~/.claude/settings.json</code>, next to <code>env</code>:</p>
+<div class="code"><pre tabindex="0"><code>"hooks": {
+  "PreToolUse": [{
+    "matcher": "Bash",
+    "hooks": [{
+      "type": "command",
+      "command": "~/.claude/hooks/no-subagent-builds"
+    }]
+  }]
+}</code></pre></div>
+<p>It works because Claude Code passes <a href="https://code.claude.com/docs/en/hooks#common-input-fields">an <code>agent_id</code></a> only when a subagent runs the command. In our test every subagent was refused <code>cargo test</code> and got the sentence as the reason. The same command ran in the main conversation. Put your own commands in the list. It only compares text: a script with another name gets through, and <code>cat pytest.ini</code> is refused.</p>
+
+<h2 id="turns">Make builds of several sessions take turns</h2>
+<p>For this you need something outside Claude Code. The simplest is a lock file: <a href="/loadcap/mac-slow-parallel-coding-agents/#lock">a two-line script called <code>heavy</code></a> lets one command run and the next one wait.</p>
+<p>Waiting counts as running time. After two minutes, unless Claude asked for longer, Claude Code <a href="https://code.claude.com/docs/en/tools-reference#timeout-and-output-limits">moves the command to the background</a>. It keeps its place there, but Claude may carry on without the result. In <code>claude -p</code> it is stopped after 10 more minutes. To wait ten minutes first, add <code>"BASH_DEFAULT_TIMEOUT_MS": "600000"</code> to <code>env</code>. Commands of a background subagent can still move after three minutes.</p>
+
+<h2 id="linux">On Linux and WSL, set a memory limit</h2>
+<p>Claude Code can cap all commands of a session together. If they go over, the kernel ends one of them instead of your desktop:</p>
+<div class="code"><pre tabindex="0"><code>export CLAUDE_CODE_TOOL_MEMORY_LIMIT=8G
+export CLAUDE_CODE_WARN_MEMORY_FREE_GIB=4
+claude</code></pre></div>
+<p>The second line has Claude warned when less than 4 GiB is available. It has to be set like this, not in <code>settings.json</code>. Anthropic describes <a href="https://code.claude.com/docs/en/tools-reference#memory-limit-on-linux-and-wsl">the limit</a> and <a href="https://code.claude.com/docs/en/env-vars">the warning</a>. We have not run them. They do nothing on a Mac.</p>
+
+<h2 id="claude">When <code>claude</code> is the large one</h2>
+<ul>
+<li><strong>Update with <code>claude update</code>.</strong> Versions 2.1.314 and 2.1.323 <a href="https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md">keep less of each subagent in memory</a>. In summer 2026, people with several subagents <a href="https://github.com/anthropics/claude-code/issues/74001">reported single processes of 6 to 38 GB</a>. That is a fault, and a lower limit does not repair it.</li>
+<li><strong>Restart and continue</strong> with <code>claude --continue</code>. Anthropic’s <a href="https://code.claude.com/docs/en/troubleshooting#high-cpu-or-memory-usage">troubleshooting page</a> recommends it above 2.5 GB, and explains <code>/heapdump</code>.</li>
+<li><strong>Leave out MCP servers.</strong> <code>claude --strict-mcp-config</code> starts a session without the ones you configured.</li>
+<li><strong>Look for old processes.</strong> Earlier versions could <a href="https://github.com/anthropics/claude-code/issues/20369">leave subagents running</a> after the terminal was closed. <a href="/loadcap/coding-agent-left-processes-running/">Check what a process belongs to</a> before you stop it.</li>
+</ul>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>A lock runs one command at a time, even if three would fit. <a href="/loadcap/">loadcap</a>, our open-source tool, is a queue that knows sizes. It works across sessions, and its hook puts builds and tests of subagents in the queue too. Once loadcap is installed:</p>
+<div class="code"><pre tabindex="0"><code>loadcap agents install --claude --hooks</code></pre></div>
+<p>It does not limit how many subagents start, and it does nothing about MCP servers or a <code>claude</code> process that has grown too large. The hook does not work on Windows yet, and in <code>claude -p</code> it acts only with <code>bypassPermissions</code>.</p>
+</section>
+<p class="meta">Measured on 29 December 2026 with Claude Code 2.1.358 on macOS 27.2, in <code>claude -p</code> with a stand-in for the model, so no real task was run. Memory is the resident size from <code>ps</code>. The workflow limit, the change in a running session, the Linux settings, the three and ten minutes for background commands and the keyboard shortcut are from Anthropic’s documentation. We did not run anything on Linux. AI helped run the tests and write this guide.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

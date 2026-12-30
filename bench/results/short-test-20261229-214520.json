@@ -1,0 +1,247 @@
+{
+ "when": "2026-12-29T21:32:56-0500",
+ "machine": {
+  "os": "macOS-27.2.1-arm64-arm-64bit",
+  "machine": "arm64",
+  "logical_cores": 18,
+  "ram_total_gb": 64.0,
+  "python": "3.9.6",
+  "cpu": "Apple M5 Pro"
+ },
+ "rounds": 5,
+ "commit": "2db5cb95db234a65eef9476ce074ac2f5a3b2f60",
+ "build_s": 10,
+ "test_s": 2,
+ "load_before": [
+  41.861328125,
+  66.6298828125,
+  80.919921875
+ ],
+ "batches": [
+  {
+   "way": "at-once",
+   "test_s": 2.03,
+   "builds_s": [
+    10.03,
+    10.04,
+    10.09
+   ],
+   "all_s": 10.09,
+   "round": 1
+  },
+  {
+   "way": "lock-file",
+   "test_s": 31.34,
+   "builds_s": [
+    10.05,
+    20.33,
+    30.34
+   ],
+   "all_s": 32.38,
+   "round": 1
+  },
+  {
+   "way": "loadcap",
+   "test_s": 37.14,
+   "builds_s": [
+    10.79,
+    22.81,
+    35.13
+   ],
+   "all_s": 38.61,
+   "round": 1
+  },
+  {
+   "way": "loadcap-priority",
+   "test_s": 16.7,
+   "builds_s": [
+    18.48,
+    30.52,
+    40.71
+   ],
+   "all_s": 49.16,
+   "round": 1
+  },
+  {
+   "way": "lock-file",
+   "test_s": 32.55,
+   "builds_s": [
+    10.24,
+    20.76,
+    31.24
+   ],
+   "all_s": 33.77,
+   "round": 2
+  },
+  {
+   "way": "loadcap",
+   "test_s": 36.77,
+   "builds_s": [
+    10.35,
+    22.25,
+    34.26
+   ],
+   "all_s": 37.79,
+   "round": 2
+  },
+  {
+   "way": "loadcap-priority",
+   "test_s": 12.19,
+   "builds_s": [
+    10.51,
+    24.33,
+    34.38
+   ],
+   "all_s": 34.4,
+   "round": 2
+  },
+  {
+   "way": "at-once",
+   "test_s": 2.13,
+   "builds_s": [
+    10.09,
+    10.09,
+    30.89
+   ],
+   "all_s": 31.05,
+   "round": 2
+  },
+  {
+   "way": "loadcap",
+   "test_s": 85.83,
+   "builds_s": [
+    16.11,
+    28.65,
+    41.59
+   ],
+   "all_s": 87.35,
+   "round": 3
+  },
+  {
+   "way": "loadcap-priority",
+   "test_s": 7.51,
+   "builds_s": [
+    16.25,
+    17.32,
+    17.48
+   ],
+   "all_s": 19.06,
+   "round": 3
+  },
+  {
+   "way": "at-once",
+   "test_s": 2.06,
+   "builds_s": [
+    10.02,
+    10.08,
+    10.1
+   ],
+   "all_s": 10.18,
+   "round": 3
+  },
+  {
+   "way": "lock-file",
+   "test_s": 31.15,
+   "builds_s": [
+    12.16,
+    21.47,
+    30.57
+   ],
+   "all_s": 35.92,
+   "round": 3
+  },
+  {
+   "way": "loadcap-priority",
+   "test_s": 14.38,
+   "builds_s": [
+    10.28,
+    28.61,
+    40.44
+   ],
+   "all_s": 40.53,
+   "round": 4
+  },
+  {
+   "way": "at-once",
+   "test_s": 2.13,
+   "builds_s": [
+    10.76,
+    11.31,
+    13.13
+   ],
+   "all_s": 15.17,
+   "round": 4
+  },
+  {
+   "way": "lock-file",
+   "test_s": 43.51,
+   "builds_s": [
+    11.01,
+    21.9,
+    31.99
+   ],
+   "all_s": 44.83,
+   "round": 4
+  },
+  {
+   "way": "loadcap",
+   "test_s": 53.94,
+   "builds_s": [
+    18.59,
+    40.85,
+    52.29
+   ],
+   "all_s": 63.27,
+   "round": 4
+  },
+  {
+   "way": "at-once",
+   "test_s": 2.24,
+   "builds_s": [
+    10.32,
+    10.35,
+    10.93
+   ],
+   "all_s": 11.57,
+   "round": 5
+  },
+  {
+   "way": "lock-file",
+   "test_s": 31.06,
+   "builds_s": [
+    10.04,
+    20.05,
+    30.06
+   ],
+   "all_s": 32.1,
+   "round": 5
+  },
+  {
+   "way": "loadcap",
+   "test_s": 36.09,
+   "builds_s": [
+    10.2,
+    20.54,
+    32.38
+   ],
+   "all_s": 37.11,
+   "round": 5
+  },
+  {
+   "way": "loadcap-priority",
+   "test_s": 12.52,
+   "builds_s": [
+    12.8,
+    24.3,
+    34.27
+   ],
+   "all_s": 36.54,
+   "round": 5
+  }
+ ],
+ "load_after": [
+  129.47216796875,
+  160.28662109375,
+  126.8369140625
+ ]
+}

@@ -5,7 +5,9 @@ Together they can use up the machine's memory. Put the heavy commands through `l
 local queue. Jobs that fit together run together. The others wait for cores or RAM.
 
 The queue doesn't reduce the Codex app's own memory use, manage MCP servers or make a single oversized build fit.
-For that last case, [use fewer workers](agent-integration.md#workers-inside-a-command).
+For the first two, see [what fills a Mac's memory with Codex subagents](https://ibrahem-al.github.io/loadcap/codex-subagents-memory-mac/).
+For the last, [use fewer workers](https://ibrahem-al.github.io/loadcap/limit-test-and-build-workers/);
+`loadcap run --cpu 4` [sets that for some tools](agent-integration.md#workers-inside-a-command).
 
 ## Try it without changing Codex settings
 

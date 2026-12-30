@@ -16,10 +16,9 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#f1f4f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#00463c">
 <link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/loadcap/assets/fonts/archivo-condensed.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/loadcap/assets/site.css">
 <script src="/loadcap/assets/site.js" defer></script>
 <script type="application/ld+json">
@@ -31,7 +30,7 @@
   "url": "https://ibrahem-al.github.io/loadcap/limit-cpu-of-a-build-macos/",
   "image": "https://ibrahem-al.github.io/loadcap/og.png",
   "datePublished": "2026-12-25",
-  "dateModified": "2026-12-28",
+  "dateModified": "2026-12-30",
   "inLanguage": "en",
   "author": {
     "@type": "Person",
@@ -44,7 +43,7 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="wrap">
-  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
   <nav aria-label="Main">
     <a href="/loadcap/#install">Install</a>
     <a href="/loadcap/#how">How it works</a>
@@ -52,12 +51,28 @@
     <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
   </nav>
 </div></header>
-<main id="main" class="guide"><article>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
 <h1>Limit the CPU usage of a process on macOS</h1>
 <div class="answer">
 <p>macOS has no built-in command that holds a process to a percentage of the CPU. To keep the Mac usable, move the process to the background: <code>taskpolicy -b -p PID</code>. For a build, lower its job count. <code>cpulimit</code> from Homebrew <strong>does not work properly on Apple silicon</strong>: its version 0.2 lets a process use about 42 times what you ask for.</p>
 </div>
-
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#find-the-process">Find the process</a></li>
+<li><a href="#taskpolicy-move-it-to-the-background">taskpolicy: move it to the background</a></li>
+<li><a href="#nice-let-others-go-first">nice: let others go first</a></li>
+<li><a href="#cpulimit">cpulimit: why it fails on Apple silicon</a></li>
+<li><a href="#script">A script that needs no installation</a></li>
+<li><a href="#use-fewer-cores">Use fewer cores</a></li>
+<li><a href="#none-of-these-save-memory">None of these save memory</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
 <div class="tablewrap"><table>
 <thead><tr><th scope="col">Command</th><th scope="col">What it does</th><th scope="col">A real ceiling?</th></tr></thead>
 <tbody>
@@ -68,25 +83,28 @@
 <tr><th scope="row"><a href="#script">A short script</a></th><td data-l="Does">The same, without installing anything</td><td data-l="Ceiling">Yes, a share of the time, for one process</td></tr>
 </tbody></table></div>
 
-<h2>Find the process</h2>
+<h2 id="find-the-process">Find the process</h2>
 <div class="code"><pre tabindex="0"><code>top -l 2 -o cpu -n 5 -stats pid,cpu,command | tail -5</code></pre></div>
 <p>100 means one full core, so a process with several threads can show 800. The number in the first column is the PID that the commands below need.</p>
 
-<h2>taskpolicy: move it to the background</h2>
-<div class="code"><pre tabindex="0"><code>taskpolicy -b -p 12345   # to the background
-taskpolicy -B -p 12345   # and back
-taskpolicy -b npm run build   # start it there</code></pre></div>
+<h2 id="taskpolicy-move-it-to-the-background">taskpolicy: move it to the background</h2>
+<p>The first line moves a running process to the background, the second brings it back:</p>
+<div class="code"><pre tabindex="0"><code>taskpolicy -b -p 12345
+taskpolicy -B -p 12345</code></pre></div>
+<p>To start a command there:</p>
+<div class="code"><pre tabindex="0"><code>taskpolicy -b npm run build</code></pre></div>
 <p>On Apple silicon, macOS keeps background work <a href="https://eclecticlight.co/2025/05/09/what-is-quality-of-service-and-how-does-it-matter/">on the slower group of cores</a>, so the faster ones stay free for you. Disk access gets lower priority too. On a busy M5 Pro, a loop that had 96% of a core fell to 4% after the first command.</p>
-<p>With <code>-p</code> you change that one process. Children it has already started keep their priority. If you start a command with <code>taskpolicy -b</code>, everything it starts is in the background as well.</p>
+<p>With <code class="flag">-p</code> you change that one process. Children it has already started keep their priority. If you start a command with <code>taskpolicy -b</code>, everything it starts is in the background as well.</p>
 <p>The price is time, and how much depends on what else is running. The same short calculation, three runs each, on that busy Mac:</p>
 <pre tabindex="0"><code>seconds
 normal                0.42 0.46 0.57
 nice -n 20            0.39 0.45 0.67
 taskpolicy -c utility 0.56 1.25 1.67
 taskpolicy -b         0.85 1.99 2.03</code></pre>
-<p>On a quieter day <code>-b</code> took 0.8 seconds instead of 0.4. <code>-c utility</code> is a milder step. The manual page lists it only for starting a command, not for <code>-p</code>.</p>
+<p>On a quieter day <code class="flag">-b</code> took 0.8 seconds instead of 0.4. <strong>On an overloaded Mac it can almost stand still</strong>: with a load average of about 100 on 18 cores, a job of 0.2 seconds took between 1.6 and 194 seconds in six runs with <code class="flag">-b</code>, and 0.2 to 0.5 with <code>-c utility</code>. So do not use it for a command that has a timeout.</p>
+<p><code>-c utility</code> is a milder step. The manual page lists it only for starting a command, not for <code class="flag">-p</code>.</p>
 
-<h2>nice: let others go first</h2>
+<h2 id="nice-let-others-go-first">nice: let others go first</h2>
 <div class="code"><pre tabindex="0"><code>nice -n 10 npm run build
 renice -n 10 -p 12345</code></pre></div>
 <p>A higher nice value means lower priority. It matters only when programs compete for the CPU. On an idle machine a “nice” build still uses every core, and in the runs above even <code>nice -n 20</code> made no clear difference. Without root you can raise the value but not lower it again.</p>
@@ -100,13 +118,13 @@ cpulimit -l 1    41%   85%</code></pre>
 <p>The limit of 50% did nothing, and 1% allowed 41%. The reason is in <a href="https://github.com/opsengine/cpulimit/blob/v0.2/src/process_iterator_apple.c">its source</a>: it reads the CPU time that macOS reports as if it were in nanoseconds. On Apple silicon the unit is a tick of 41.67 nanoseconds, so cpulimit sees only a small part of the real use. Users have <a href="https://github.com/opsengine/cpulimit/issues/121">reported it since 2024</a>. On an Intel Mac both units are the same.</p>
 <p>What you can do:</p>
 <ul>
-<li><strong>Divide by 42.</strong> One step of <code>-l</code> is about 42% of a core, so <code>-l 1</code> is the lowest limit and <code>-l 5</code> should be about two cores (calculated, not run).</li>
+<li><strong>Divide by 42.</strong> One step of <code class="flag">-l</code> is about 42% of a core, so <code>-l 1</code> is the lowest limit and <code>-l 5</code> should be about two cores (calculated, not run).</li>
 <li><strong>Use a repaired copy.</strong> <a href="https://github.com/HiGarfield/cpulimit">HiGarfield/cpulimit</a> converts the unit. It held our loop at 25% and at 50% when asked to. It is a small project that you compile yourself, and we have not reviewed its code:</li>
 </ul>
 <div class="code"><pre tabindex="0"><code>git clone https://github.com/HiGarfield/cpulimit
 make -C cpulimit/src cpulimit
 ./cpulimit/src/cpulimit -l 50 -p 12345</code></pre></div>
-<p><strong>Builds have a second problem.</strong> <code>-i</code> should include child processes. On macOS, version 0.2 finds only the direct children. <code>npm run build</code> starts a shell which starts the real work, and that grandchild kept 97% of a core in our test with <code>-l 1 -i</code>. The repaired copy held a grandchild at 26% with <code>-l 25 -i</code>.</p>
+<p><strong>Builds have a second problem.</strong> <code class="flag">-i</code> should include child processes. On macOS, version 0.2 finds only the direct children. <code>npm run build</code> starts a shell which starts the real work, and that grandchild kept 97% of a core in our test with <code>-l 1 -i</code>. The repaired copy held a grandchild at 26% with <code>-l 25 -i</code>.</p>
 
 <h2 id="script">A script that needs no installation</h2>
 <p>cpulimit works by stopping and continuing the process. For a single process you can do that yourself. Save this as <code>slow.sh</code>:</p>
@@ -120,25 +138,27 @@ while kill -CONT "$1" 2&gt;/dev/null; do
 done</code></pre></div>
 <p><code>sh slow.sh 12345</code> held our loop at 25% of a core. It gives a process a quarter of the <em>time</em>, so one that would use eight cores still gets about two on average. Ctrl-C ends it and lets the process go on. If the script is killed in another way, the process can stay stopped: <code>kill -CONT 12345</code> wakes it up. Do not use it on an app you are working in, because the app freezes many times a second.</p>
 
-<h2>Use fewer cores</h2>
+<h2 id="use-fewer-cores">Use fewer cores</h2>
 <p>For builds and tests this is the simplest true limit, and it saves memory as well, because each parallel job needs its own.</p>
 <div class="code"><pre tabindex="0"><code>make -j4
 cargo build -j 4
 xcodebuild -scheme App -jobs 4 build</code></pre></div>
 <p>macOS has no command like Linux’s <code>taskset</code> that keeps a program on certain cores, so the setting has to come from the tool: here is <a href="/loadcap/build-tools-use-fewer-cores/">the option for each build tool</a>. For test runners and Next.js, see <a href="/loadcap/limit-test-and-build-workers/">limit workers in each tool</a>.</p>
 
-<h2>None of these save memory</h2>
+<h2 id="none-of-these-save-memory">None of these save memory</h2>
 <p>A slowed-down process keeps the memory it has, and holds it for longer. If the Mac freezes because it is swapping, lower priority will not fix it. <a href="/loadcap/see-what-is-using-memory-mac/">Check memory pressure first</a>.</p>
 
 <section class="with">
-<h2>Where loadcap fits</h2>
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
 <p>These tools act on one process. If several builds run at once, for example from coding agents, <a href="/loadcap/">loadcap</a> makes them wait for each other and applies one limit to all jobs started through it. You can change it while they run:</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 -- npm run build
 loadcap cap 50
 loadcap cap off</code></pre></div>
 <p>Like <code>cpulimit</code>, it slows jobs with stop and continue signals. It cannot limit an app or a process that you started without it. For a single process, the commands above are enough.</p>
 </section>
-<p class="meta">Everything here was run on macOS 27.2 on an M5 Pro, 25 and 28 December 2026, except on Intel, which we do not have. Percentages are CPU time over five to eight seconds. Other programs were using the Mac.</p>
+<p class="meta">Everything here was run on macOS 27.2 on an M5 Pro, 25, 28 and 29 December 2026, except on Intel, which we do not have. Percentages are CPU time over five to eight seconds. Other programs were using the Mac.</p>
+</div>
+</div>
 </article></main>
 <footer class="foot"><div class="wrap">
   <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>

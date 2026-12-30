@@ -6,6 +6,7 @@ sleep, trips the guard and uses pause-all, which would also touch real jobs on :
 """
 import json
 import os
+import shlex
 import shutil
 import signal
 import socket
@@ -122,9 +123,9 @@ class SSE(threading.Thread):
 def start_job(sid, tid, label, steps=20000, sleep=0.005, prefix="", register=True):
     d = os.path.join(TMP, label)
     cmd = "%s%s %s train --dir %s --steps %d --sleep %s --label %s --session-id %s --tab-id %s" % (
-        prefix, PY, SELFTEST, d, steps, sleep, label, sid, tid)
+        prefix, shlex.quote(PY), shlex.quote(SELFTEST), d, steps, sleep, label, sid, tid)
     env = dict(os.environ, LOADCAP_URL=U, LOADCAP_CKPT_SECONDS="0.5", LOADCAP_POLL_SECONDS="0.3")
-    p = subprocess.Popen(cmd + " --resume-cmd '%s'" % cmd.replace("'", ""), shell=True, env=env,
+    p = subprocess.Popen(cmd + " --resume-cmd " + shlex.quote(cmd), shell=True, env=env,
                          stdout=open(os.path.join(TMP, label + ".log"), "a"), stderr=subprocess.STDOUT,
                          start_new_session=True)
     if not register:

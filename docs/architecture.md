@@ -1,4 +1,4 @@
-# Architecture
+# loadcap architecture
 
 This document describes how loadcap is put together and how its parts behave. Every statement here is
 meant to be checkable in the code; file and function names are given so you can.
@@ -41,6 +41,9 @@ another `loadcap run` it registers nothing and runs the command in the lease of 
 On macOS it also starts `caffeinate -i -w <pid>` so the machine does not idle-sleep while the command
 runs.
 
+Other commands: `status`, `sizes`, `cap`, `fan`, `pause`, `resume`, `stop`, `cancel`, `stop-after-save`, `leftovers`, `awake`,
+`doctor`, `init`, `install`, `uninstall`, `agents`, `mcp`, `start`, `shutdown`, `serve`. Run `loadcap <command> --help`.
+
 ### Sandbox queue (`loadcap/sandbox_queue.py`)
 
 Used by `loadcap run` only, and only inside an agent's sandbox that blocks `127.0.0.1`. `Client.api` takes the place
@@ -56,9 +59,6 @@ CPU time within the precision of the measurement (0.15 % of a core).
 it when something in it has changed, at most once a second, and otherwise every 20 s, and removes it when it stops.
 The reader first checks the coordinator's lock on `box`, and shows nothing that is older than 60 s. Only when the
 request to `127.0.0.1` has failed inside a sandbox is the file read at all.
-
-Other commands: `status`, `cap`, `fan`, `pause`, `resume`, `stop`, `stop-after-save`, `leftovers`, `awake`, `doctor`, `init`,
-`install`, `uninstall`, `agents`, `start`, `shutdown`, `serve`. Run `loadcap <command> --help`.
 
 ### Leftovers
 
@@ -181,7 +181,8 @@ can never leave a job stopped mid-slice.
 
 CPU and RAM come from psutil everywhere. Swap: `sysctlbyname("vm.swapusage")` on macOS, psutil on Linux.
 Memory pressure: `kern.memorystatus_vm_pressure_level` on macOS, PSI (`/proc/pressure/memory`) on Linux
-when the kernel provides it. GPU utilisation: Apple GPUs via `ioreg` on macOS; `None` on other systems.
+when the kernel provides it. GPU utilisation: Apple GPUs via `ioreg` on macOS, the highest AMD GPU busy percentage
+from sysfs or NVIDIA utilisation from `nvidia-smi` on Linux, and `None` if unavailable.
 On macOS the sample also says how memory is divided up (`host_statistics64`: free, file cache, programs), for admission.
 
 ### Dashboard (`web/`)

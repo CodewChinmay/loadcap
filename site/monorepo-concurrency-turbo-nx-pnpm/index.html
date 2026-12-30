@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turborepo, Nx and pnpm concurrency: one limit for all terminals</title>
+<meta name="description" content="Defaults and settings for turbo --concurrency, nx --parallel and pnpm --workspace-concurrency, why two terminals double them, and a limit that two runs share.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/monorepo-concurrency-turbo-nx-pnpm/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/monorepo-concurrency-turbo-nx-pnpm/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Turborepo, Nx and pnpm concurrency: one limit for all terminals">
+<meta property="og:description" content="Defaults and settings for turbo --concurrency, nx --parallel and pnpm --workspace-concurrency, why two terminals double them, and a limit that two runs share.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Turborepo, Nx and pnpm: limit tasks across all terminals",
+  "description": "Defaults and settings for turbo --concurrency, nx --parallel and pnpm --workspace-concurrency, why two terminals double them, and a limit that two runs share.",
+  "url": "https://ibrahem-al.github.io/loadcap/monorepo-concurrency-turbo-nx-pnpm/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Turborepo, Nx and pnpm: limit tasks across all terminals</h1>
+<div class="answer">
+<p><code>turbo --concurrency</code> (10 by default), <code>nx --parallel</code> (3) and <code>pnpm --workspace-concurrency</code> (at most 4) each limit one run. Here is <a href="#one-run">how to lower them</a>. A second terminal, worktree or coding agent gets the full number again. For a limit that all runs share, pnpm 12.5 and later has <a href="#shared">concurrency groups</a>. They also hold back Turborepo and Nx when those start your package scripts through pnpm.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#what-two-runs-add-up-to">What two runs add up to</a></li>
+<li><a href="#one-run">Lower the number for one run</a></li>
+<li><a href="#shared">One limit for every terminal, with pnpm</a></li>
+<li><a href="#without-pnpm">Without pnpm</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="what-two-runs-add-up-to">What two runs add up to</h2>
+<p>We ran a workspace of 24 small packages without dependencies between them, and logged when each task started and ended. Then we ran the same command in two checkouts at once.</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Command, no limit set</th><th scope="col">One run</th><th scope="col">Two checkouts</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>turbo run build</code></th><td data-l="One run">10 tasks at once</td><td data-l="Two checkouts">20</td></tr>
+<tr><th scope="row"><code>pnpm -r run build</code></th><td data-l="One run">4</td><td data-l="Two checkouts">8</td></tr>
+<tr><th scope="row"><code>nx run-many -t build</code></th><td data-l="One run">3</td><td data-l="Two checkouts">6</td></tr>
+</tbody></table></div>
+<p>Two Nx runs in the same checkout also reached 6. A task is not a core either: a bundler or test runner inside it <a href="/loadcap/limit-test-and-build-workers/">starts workers of its own</a>.</p>
+
+<h2 id="one-run">Lower the number for one run</h2>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Tool</th><th scope="col">Once</th><th scope="col">For the repository</th><th scope="col">For your shell</th></tr></thead>
+<tbody>
+<tr><th scope="row"><a href="https://turborepo.dev/docs/reference/run">Turborepo</a></th><td data-l="Once"><code>turbo run build --concurrency=2</code></td><td data-l="Repository"><code>"concurrency": "2"</code> in <code>turbo.json</code></td><td data-l="Shell"><code>export TURBO_CONCURRENCY=2</code></td></tr>
+<tr><th scope="row"><a href="https://nx.dev/docs/kb/run-tasks-in-parallel">Nx</a></th><td data-l="Once"><code>nx run-many -t build --parallel=2</code></td><td data-l="Repository"><code>"parallel": 2</code> in <code>nx.json</code></td><td data-l="Shell"><code>export NX_PARALLEL=2</code></td></tr>
+<tr><th scope="row"><a href="https://pnpm.io/cli/recursive">pnpm</a></th><td data-l="Once"><code>pnpm -r --workspace-concurrency=2 run build</code></td><td data-l="Repository"><code>workspaceConcurrency: 2</code> in <code>pnpm-workspace.yaml</code></td><td data-l="Shell"><code>export pnpm_config_workspace_concurrency=2</code></td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>The shell variable suits a laptop.</strong> It reaches every checkout and leaves the shared files alone. In Turborepo it won over <code>turbo.json</code>, and the option on the command line won over both.</li>
+<li><strong><code>pnpm -r --parallel</code> removes the limit.</strong> All 24 tasks ran at once. It also ignores the order between packages. Look for it in your scripts. With <code>turbo --parallel</code>, <a href="https://turborepo.dev/docs/reference/run">Turborepo ignores <code class="flag">--concurrency</code></a> too.</li>
+<li><strong>Nx’s <code>"parallelism": false</code> counts per run too.</strong> A target with it ran alone in one checkout, and next to its twin from the other.</li>
+</ul>
+
+<h2 id="shared">One limit for every terminal, with pnpm</h2>
+<p>A <a href="https://pnpm.io/workspace-task-orchestration">concurrency group</a> is counted across all pnpm processes of your user. Add this to <code>pnpm-workspace.yaml</code> in each checkout:</p>
+<div class="code"><pre tabindex="0"><code>tasks:
+  build:
+    concurrencyGroup: builds
+    dependsOn:
+      - ^build
+concurrencyGroups:
+  builds: 2</code></pre></div>
+<p>With this, two checkouts together never ran more than two builds, whether we started them with <code>pnpm -r run build</code>, <code>turbo run build</code> or <code>nx run-many -t build</code>. It also held for <code>pnpm -r --parallel</code>. Turborepo and Nx need no change, because in a pnpm workspace they start a package’s script with pnpm. An Nx target that calls its tool directly, not through a package script, is not counted: there we saw 6 again.</p>
+<p>To see who holds a place and who waits (pnpm 12.6):</p>
+<div class="code"><pre tabindex="0"><code>pnpm tasks status</code></pre></div>
+
+<h3>Or let whole runs take turns</h3>
+<p>Give the run a script in the root <code>package.json</code>, such as <code>"build:all": "turbo run build"</code>, and a group with one place:</p>
+<div class="code"><pre tabindex="0"><code>tasks:
+  build:all:
+    concurrencyGroup: heavy
+    dependsOn: []
+concurrencyGroups:
+  heavy: 1</code></pre></div>
+<p>Now <code>pnpm run build:all</code> in a second checkout waits until the first has ended, and says so. We never saw more than Turborepo’s 10 tasks. Somebody who types <code>turbo run build</code> goes past this queue.</p>
+
+<h3>Before you rely on it</h3>
+<ul>
+<li><strong>Keep <code>dependsOn</code>.</strong> Once a task has an entry, pnpm no longer builds its dependencies first unless you write <code>^build</code>.</li>
+<li><strong>Everyone needs the newer pnpm.</strong> Version 12.4 stopped with “not a known task setting”. Raise the version in <code>packageManager</code> in the same commit.</li>
+<li><strong>A sandbox can break it.</strong> The places are files in <a href="https://pnpm.io/settings/other#statedir">pnpm’s state folder</a>, <code>~/.local/state/pnpm</code> on macOS and Linux. When we made it read-only, the task failed with <code>ERR_PNPM_CONCURRENCY_GROUP_SLOT_FAILED</code>. An agent that may only write inside the project needs access to that folder.</li>
+<li><strong><code>XDG_STATE_HOME</code> can split the limit.</strong> If your shell sets it, pnpm keeps the places there, but Turborepo does not hand the variable to its tasks. One <code>pnpm -r</code> run and one <code>turbo</code> run then reached 4 together, not 2. With <code>"globalPassThroughEnv": ["XDG_STATE_HOME"]</code> in <code>turbo.json</code> it was 2 again.</li>
+<li><strong>It counts tasks, not memory.</strong> Two small builds and two huge ones take the same two places.</li>
+</ul>
+
+<h2 id="without-pnpm">Without pnpm</h2>
+<p>Divide by hand: for three terminals and room for six tasks, set each to 2. Or let whole runs take turns with <a href="/loadcap/mac-slow-parallel-coding-agents/#lock">a two-line lock script</a>, for macOS 27 and Linux. Turborepo users have <a href="https://github.com/vercel/turborepo/discussions/7493">asked for limits per task and by memory</a>; its documentation today has one number for each run. If memory is what runs out, <a href="/loadcap/exit-code-137-killed/">check what was killed</a> first: one bundler that is too large stays too large at <code class="flag">--concurrency=1</code>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p><a href="/loadcap/">loadcap</a> is a queue for whole commands, from any tool. A run waits until the cores and memory you name are free, also behind a Cargo or Xcode build. Keep the tool’s own limit, because loadcap does not set it for these three:</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 8 -- turbo run build --concurrency=4</code></pre></div>
+<p>Replace 8 GB with what your build uses. loadcap does not see single packages: it cannot let half of a run start. If all your heavy work goes through pnpm scripts of similar size, a concurrency group is enough.</p>
+</section>
+<p class="meta">Commands run on 29 December 2026 with Turborepo 2.11.18, Nx 24.2.1 and pnpm 12.31.0 on macOS 27.2, 18 cores.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

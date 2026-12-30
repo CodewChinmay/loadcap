@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What happens when four coding agents build at once, measured</title>
+<meta name="description" content="Four builds at once, second by second: when the kernel kills two of them, when taking turns is faster, when it is slower, and what to do.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="What happens when four coding agents build at once, measured">
+<meta property="og:description" content="Four builds at once, second by second: when the kernel kills two of them, when taking turns is faster, when it is slower, and what to do.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Four agents build at once: what really happens",
+  "description": "Four builds at once, second by second: when the kernel kills two of them, when taking turns is faster, when it is slower, and what to do.",
+  "url": "https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Four agents build at once: what really happens</h1>
+<div class="answer">
+<p><strong>It depends on memory, more than on cores.</strong> If all four builds fit in memory, start them together: a queue mostly makes you wait. If they are far from fitting, taking turns was much faster. On a 16 GB Linux machine, two of four type-checks were killed each time, and all four were done after 219 seconds, against 120 when they took turns. On a 7 GB Mac nothing was killed, but none of the four builds was done after five minutes. One at a time, all four took 163 seconds. Times are medians of four runs.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#second-by-second-on-16-gb">Second by second on 16 GB</a></li>
+<li><a href="#even-the-last-in-the-queue">Even the last in the queue was done sooner</a></li>
+<li><a href="#a-mac-does-not-kill-it">A Mac does not kill, it slows down</a></li>
+<li><a href="#loses">When a queue loses</a></li>
+<li><a href="#what-to-do-without-loadcap">What to do, without loadcap</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+<li><a href="#method">How it was measured</a></li>
+</ul>
+</nav>
+<div class="text">
+<p>We make a queue, <a href="/loadcap/">loadcap</a>, so read this with that in mind. The cases where a queue loses are <a href="#loses">below</a>, most of the advice needs no tool of ours, and the raw data is linked <a href="#method">at the end</a>.</p>
+
+<h2 id="second-by-second-on-16-gb">Second by second on 16 GB</h2>
+<p>Agents run type-checks all day. We took the one of VS Code, in four separate checkouts. Alone it takes about 30 seconds, 3.4 cores and 7.5 GB. The machine has 4 cores, 16 GB and 3 GB of swap. We started the four commands ourselves, without agents, and did it four times. This is the fourth run:</p>
+<figure class="chart" id="c1-f">
+<svg viewBox="0 0 640 536" role="img" aria-labelledby="c1"><text class="name" x="46" y="26">All four at once</text><path class="grid" d="M46 40 V230"/><text class="mid" x="46" y="252">0</text><path class="grid" d="M188 40 V230"/><text class="mid" x="188" y="252">50</text><path class="grid" d="M331 40 V230"/><text class="mid" x="331" y="252">100</text><path class="grid" d="M474 40 V230"/><text class="mid" x="474" y="252">150</text><path class="grid" d="M616 40 V230"/><text class="mid" x="616" y="252">200</text><text class="end" x="38" y="235">0</text><text class="end" x="38" y="188">5</text><text class="end" x="38" y="140">10</text><text class="end" x="38" y="92">15</text><text class="end" x="38" y="45">GB</text><path class="ram" d="M46 230 L46 222 49 220 52 212 55 204 58 197 60 190 63 184 66 176 69 169 72 162 75 156 78 148 80 141 83 134 86 126 89 120 92 115 95 112 98 108 101 104 104 100 106 95 109 90 112 87 115 86 118 84 121 84 124 83 127 84 129 84 132 84 135 84 138 84 141 84 144 84 147 84 149 84 152 83 155 84 158 84 161 84 164 84 167 83 170 83 172 83 175 84 178 83 181 84 184 83 187 84 190 83 193 82 195 116 198 115 201 113 204 111 207 109 210 107 213 105 216 102 218 100 221 98 224 95 227 93 230 91 233 89 236 86 239 84 241 83 244 83 247 83 250 83 253 82 256 83 259 83 261 84 264 83 267 83 270 83 273 83 276 83 279 83 281 82 284 83 287 83 290 83 293 83 296 83 299 83 302 83 304 83 307 83 310 83 313 83 316 83 319 82 322 83 324 83 327 83 330 82 333 83 336 83 339 83 342 82 344 82 347 82 350 82 353 96 356 129 359 128 362 127 364 126 367 125 370 123 373 122 376 121 379 119 382 118 384 116 387 115 390 113 393 112 396 111 399 109 402 107 405 105 407 103 410 101 413 98 416 96 419 94 422 91 425 89 427 88 430 148 433 147 436 147 439 147 442 201 L442 230 Z"/><path class="swap" d="M46 222 49 220 52 212 55 204 58 197 60 190 63 184 66 176 69 169 72 162 75 156 78 148 80 141 83 134 86 126 89 120 92 115 95 112 98 108 101 104 104 100 106 95 109 90 112 87 115 85 118 83 121 81 124 79 127 78 129 77 132 76 135 74 138 73 141 71 144 70 147 69 149 69 152 68 155 67 158 66 161 65 164 64 167 63 170 62 172 61 175 59 178 58 181 57 184 56 187 55 190 54 193 54 195 96 198 95 201 93 204 91 207 90 210 88 213 86 216 85 218 83 221 82 224 80 227 79 230 76 233 74 236 72 239 70 241 68 244 67 247 67 250 66 253 65 256 65 259 64 261 64 264 63 267 62 270 62 273 61 276 61 279 61 281 61 284 60 287 60 290 60 293 59 296 59 299 58 302 58 304 58 307 57 310 57 313 57 316 56 319 56 322 56 324 56 327 55 330 55 333 55 336 55 339 54 342 54 344 54 347 54 350 54 353 70 356 112 359 111 362 111 364 111 367 110 370 109 373 108 376 106 379 105 382 103 384 102 387 100 390 99 393 98 396 97 399 95 402 93 405 91 407 89 410 86 413 84 416 82 419 80 422 77 425 75 427 74 430 139 433 138 436 139 439 138 442 199 L442 201 439 147 436 147 433 147 430 148 427 88 425 89 422 91 419 94 416 96 413 98 410 101 407 103 405 105 402 107 399 109 396 111 393 112 390 113 387 115 384 116 382 118 379 119 376 121 373 122 370 123 367 125 364 126 362 127 359 128 356 129 353 96 350 82 347 82 344 82 342 82 339 83 336 83 333 83 330 82 327 83 324 83 322 83 319 82 316 83 313 83 310 83 307 83 304 83 302 83 299 83 296 83 293 83 290 83 287 83 284 83 281 82 279 83 276 83 273 83 270 83 267 83 264 83 261 84 259 83 256 83 253 82 250 83 247 83 244 83 241 83 239 84 236 86 233 89 230 91 227 93 224 95 221 98 218 100 216 102 213 105 210 107 207 109 204 111 201 113 198 115 195 116 193 82 190 83 187 84 184 83 181 84 178 83 175 84 172 83 170 83 167 83 164 84 161 84 158 84 155 84 152 83 149 84 147 84 144 84 141 84 138 84 135 84 132 84 129 84 127 84 124 83 121 84 118 84 115 86 112 87 109 90 106 95 104 100 101 104 98 108 95 112 92 115 89 120 86 126 83 134 80 141 78 148 75 156 72 162 69 169 66 176 63 184 60 190 58 197 55 204 52 212 49 220 46 222 Z"/><path class="max" d="M46 82 H616"/><path class="kill" d="M195 40 V230"/><text class="on" x="201" y="218">killed</text><path class="kill" d="M355 40 V230"/><text class="on" x="361" y="218">killed</text><text class="mid note" x="528" y="170">2 started</text><text class="mid note" x="528" y="192">again</text><text class="name" x="46" y="302">One at a time, through a queue</text><path class="grid" d="M46 316 V506"/><text class="mid" x="46" y="528">0</text><path class="grid" d="M188 316 V506"/><text class="mid" x="188" y="528">50</text><path class="grid" d="M331 316 V506"/><text class="mid" x="331" y="528">100</text><path class="grid" d="M474 316 V506"/><text class="mid" x="474" y="528">150</text><path class="grid" d="M616 316 V506"/><text class="mid" x="616" y="528">200</text><text class="end" x="38" y="511">0</text><text class="end" x="38" y="464">5</text><text class="end" x="38" y="416">10</text><text class="end" x="38" y="368">15</text><text class="end" x="38" y="321">GB</text><path class="ram" d="M46 506 L46 498 49 496 52 495 55 488 57 480 60 475 63 468 66 463 69 461 72 460 75 458 77 456 80 453 83 451 86 449 89 446 92 443 95 441 97 440 100 439 103 438 106 436 109 436 112 435 115 435 117 435 120 433 123 431 126 430 129 440 132 492 135 492 137 487 140 481 143 473 146 468 149 464 152 461 155 458 157 455 160 453 163 451 166 449 169 448 172 447 175 445 177 445 180 443 183 442 186 440 189 439 192 437 195 435 197 433 200 430 203 428 206 427 209 493 212 493 215 492 217 486 220 481 223 474 226 469 229 464 232 461 235 458 237 456 240 454 243 452 246 451 249 449 252 449 255 448 257 445 260 443 263 441 266 440 269 438 272 436 275 434 277 432 280 430 283 428 286 426 289 467 292 494 295 492 297 486 300 480 303 473 306 470 309 465 312 461 315 458 317 456 320 454 323 453 326 451 329 450 332 450 335 449 337 446 340 444 343 442 346 440 349 438 352 437 355 435 357 432 360 430 363 428 366 426 369 426 372 426 375 493 L375 506 Z"/><path class="max" d="M46 358 H616"/><text class="mid note" x="496" y="446">all done</text></svg>
+<figcaption id="c1">Memory in use in gigabytes, over seconds. Green is RAM, red is swap on top of it, the line is all the RAM there is. The benchmark did not record memory while the two killed jobs ran again.</figcaption>
+</figure>
+<ol>
+<li><strong>0 to 20 seconds: all looks well.</strong> Four compilers share four cores and fill about 0.7 GB a second.</li>
+<li><strong>25 seconds: the RAM is full.</strong> Nothing fails. Linux starts to move memory to swap, and the builds slow down.</li>
+<li><strong>52 seconds: swap is full too.</strong> The kernel kills one type-check. The agent sees <a href="/loadcap/exit-code-137-killed/">“Killed” and exit code 137</a>, with nothing about memory and nothing about the other three.</li>
+<li><strong>108 seconds: the same again.</strong> Three are still too many. The second one dies after almost two minutes of work.</li>
+<li><strong>139 seconds: two are left and finish.</strong> Each took more than four times as long as it does alone. The two killed ones start again and need another 55 seconds.</li>
+</ol>
+<p>It went this way in all four runs: two of four killed, the first after 52 to 82 seconds.</p>
+
+<h2 id="even-the-last-in-the-queue">Even the last in the queue was done sooner</h2>
+<p>Waiting feels like losing. Here are the same four jobs, one line for each agent:</p>
+<figure class="chart" id="c2-f">
+<svg viewBox="0 0 640 360" role="img" aria-labelledby="c2"><path class="grid" d="M46 34 V328"/><text class="mid" x="46" y="350">0</text><path class="grid" d="M188 34 V328"/><text class="mid" x="188" y="350">50</text><path class="grid" d="M331 34 V328"/><text class="mid" x="331" y="350">100</text><path class="grid" d="M474 34 V328"/><text class="mid" x="474" y="350">150</text><path class="grid" d="M616 34 V328"/><text class="mid" x="616" y="350">200</text><text class="name" x="46" y="26">All four at once</text><text class="end" x="34" y="58">1</text><rect class="run" x="46" y="40" width="384" height="22" rx="2"/><text class="end" x="34" y="88">2</text><rect class="run" x="46" y="70" width="396" height="22" rx="2"/><text class="end" x="34" y="118">3</text><rect class="dead" x="46" y="100" width="149" height="22" rx="2"/><rect class="wait" x="197" y="100" width="243" height="22" rx="2"/><rect class="run" x="442" y="100" width="157" height="22" rx="2"/><text class="red" x="54" y="117">killed</text><text class="end" x="34" y="148">4</text><rect class="dead" x="46" y="130" width="309" height="22" rx="2"/><rect class="wait" x="357" y="130" width="83" height="22" rx="2"/><rect class="run" x="442" y="130" width="157" height="22" rx="2"/><text class="red" x="54" y="147">killed</text><text class="name" x="46" y="190">One at a time, through a queue</text><text class="end" x="34" y="222">1</text><rect class="run" x="47" y="204" width="84" height="22" rx="2"/><text class="end" x="34" y="252">2</text><rect class="wait" x="46" y="234" width="84" height="22" rx="2"/><text class="amber" x="54" y="251">waits</text><rect class="run" x="132" y="234" width="77" height="22" rx="2"/><text class="end" x="34" y="282">3</text><rect class="wait" x="46" y="264" width="164" height="22" rx="2"/><text class="amber" x="54" y="281">waits</text><rect class="run" x="212" y="264" width="78" height="22" rx="2"/><text class="end" x="34" y="312">4</text><rect class="wait" x="46" y="294" width="244" height="22" rx="2"/><text class="amber" x="54" y="311">waits</text><rect class="run" x="292" y="294" width="83" height="22" rx="2"/></svg>
+<figcaption id="c2">Seconds from the common start. Green is a build that succeeds, red is work thrown away, dashed is waiting. The benchmark starts killed jobs again once the others have ended. An agent might try again earlier, into a machine that is still full.</figcaption>
+</figure>
+<p>With turns, the first agent had its answer after 30 seconds and the last after 115. At once, the first answer came after 135. In all four runs, <strong>the last agent in the queue finished before the first one in the crowd</strong>:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Which run</th><th scope="col">At once: first success</th><th scope="col">At once: all four</th><th scope="col">Taking turns: all four</th></tr></thead>
+<tbody>
+<tr><th scope="row">Run 1</th><td data-l="At once, first success">193 s</td><td data-l="At once, all four">254 s</td><td data-l="Taking turns, all four">125 s</td></tr>
+<tr><th scope="row">Run 2</th><td data-l="At once, first success">137 s</td><td data-l="At once, all four">193 s</td><td data-l="Taking turns, all four">114 s</td></tr>
+<tr><th scope="row">Run 3</th><td data-l="At once, first success">164 s</td><td data-l="At once, all four">244 s</td><td data-l="Taking turns, all four">161 s</td></tr>
+<tr><th scope="row">Run 4</th><td data-l="At once, first success">135 s</td><td data-l="At once, all four">194 s</td><td data-l="Taking turns, all four">115 s</td></tr>
+</tbody></table></div>
+<p>There is a counterexample. In <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md#before-the-fix">an earlier round</a> one machine had its swap switched off by mistake. Three of the four were killed within a minute, and the fourth was done after 60 seconds, before the last in the queue at 95. Until all four had succeeded it took 185. The other three machines of that round agree with the table.</p>
+<p>The gain is no trick of our queue. One type-check already keeps most of the four cores busy, so there was no speed to gain from a second one. Four times the time of one alone is 109 to 154 seconds, about what the queue took. A plain loop would have done as well.</p>
+
+<h2 id="a-mac-does-not-kill-it">A Mac does not kill, it slows down</h2>
+<p>macOS compresses memory before it swaps, so nothing dies early. We ran four production builds of Excalidraw, 2.5 GB each, on a virtual Mac with 3 cores and 7 GB. These are medians of four runs:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">How</th><th scope="col">All builds done</th><th scope="col">Unpacked again from compressed memory</th><th scope="col">Slowest reply to a tiny command</th></tr></thead>
+<tbody>
+<tr><th scope="row">One build alone</th><td data-l="All builds done">34 s</td><td data-l="Unpacked again">almost none</td><td data-l="Slowest reply">0.1 s</td></tr>
+<tr><th scope="row">Four at once</th><td data-l="All builds done">none after 300 s, in any run</td><td data-l="Unpacked again">58 GB</td><td data-l="Slowest reply">1.1 s</td></tr>
+<tr><th scope="row">Four, taking turns</th><td data-l="All builds done">163 s</td><td data-l="Unpacked again">0.4 GB</td><td data-l="Slowest reply">0.2 s</td></tr>
+</tbody></table></div>
+<p>The trap is that the processor looks busy. In those 300 seconds the four builds used about 890 core-seconds without finishing. One after another, all four need 382 to 534. If Activity Monitor shows full cores and nothing gets done, look at <a href="/loadcap/see-what-is-using-memory-mac/">memory pressure</a>. We gave up after 300 seconds, so we do not know how long the builds would have needed. Macs sold today have more memory than this one, and there it takes larger or more builds to get here.</p>
+
+<h2 id="loses">When a queue loses</h2>
+<ul>
+<li><strong>Everything fits.</strong> Six test jobs of 1.5 GB on a Mac with 18 cores and 64 GB took 23 seconds at once. Through loadcap, told to use at most 6 cores, they took 42. Nothing was short, so nothing was gained except a quieter machine.</li>
+<li><strong>It is slightly too much, and the memory lies idle.</strong> Six test jobs that needed 16.5 GB on the 16 GB machine finished in 47 seconds at once and 66 through the queue, two at a time. They filled their memory once and never read it again, so swap was cheap. Real builds do read theirs again. Even here “at once” took 111 seconds in one of the four runs.</li>
+<li><strong>One at a time is too few.</strong> Six Grafana builds took 175 seconds one by one and 155 two at a time. Two fit in memory, and one alone left about 30 % of the processor unused. All six at once took 191, with 5 of 24 builds killed in the four runs. The builds that survived were done after 156, before the last one in the queue.</li>
+<li><strong>A short test arrives behind long builds.</strong> A test of 2 seconds came a second after three builds of 10 seconds, with one job allowed at a time. It was done after 31 seconds behind a lock file, 37 through loadcap, and 13 through loadcap with <code class="flag">--priority 1</code>, which lets it pass the builds that have not started. Without a queue: 2 seconds. So let quick tests skip the queue. (<a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/short-test-20261229-214520.json">Raw data</a>, medians of five rounds with loadcap 0.5.0. The jobs only slept. The computer was overloaded, and the slowest round through loadcap took 86 seconds.)</li>
+<li><strong>The queue itself fails.</strong> In one of the five rounds of that test loadcap did not answer in time, reported “coordinator unavailable” and ran all four commands at once. That is its default. <code>loadcap run --strict</code> refuses to start them instead.</li>
+</ul>
+
+<h2 id="what-to-do-without-loadcap">What to do, without loadcap</h2>
+<h3>1. Find out how many fit</h3>
+<p>Run one build alone and note its peak memory. On a Mac put <code>/usr/bin/time -l</code> in front of it, on Linux <code>/usr/bin/time -v</code>. Both report only the largest single process, so for a build with many workers <a href="/loadcap/see-what-is-using-memory-mac/">watch the total</a> as well. Then divide the memory that is free while your editor, browser and agents are open by that peak:</p>
+<div class="code"><pre tabindex="0"><code>10 GB free / 2.5 GB for one build = 4 fit, so allow 3
+10 GB free / 7.5 GB for one build = 1 fits, so take turns</code></pre></div>
+<p>If all of them fit, stop here. You do not need a queue.</p>
+<h3>2. Make each build smaller</h3>
+<p>Most test runners start about one worker for each core, and four agents start four times that. <a href="/loadcap/limit-test-and-build-workers/">Fewer workers</a> cost one build some speed and are often enough. This does not help when a single process takes the memory.</p>
+<h3>3. Take turns</h3>
+<p>If only one fits, a lock file does it. On macOS 27 save this as <code>heavy</code> on your <code>PATH</code> and make it executable; on Linux write <code>flock</code> in place of <code>lockf -k</code>:</p>
+<div class="code"><pre tabindex="0"><code>#!/bin/sh
+exec lockf -k "/tmp/heavy-$(id -u).lock" "$@"</code></pre></div>
+<p>Never call <code>heavy</code> from inside a command that was started with it, because the inner one waits for ever. For two or three at a time, <a href="/loadcap/build-queue-for-coding-agents/">we compared eight queues</a>.</p>
+<h3>4. Tell the agents</h3>
+<p>None of this works unless every agent does it. Put it in <code>CLAUDE.md</code> or <code>AGENTS.md</code>, with the exit code, so that an agent does not go looking for a bug in the code:</p>
+<div class="code"><pre tabindex="0"><code>Other agents build on this computer too. Start every build,
+type-check and test suite with `heavy`: `heavy npm run build`.
+Run quick commands and single tests directly.
+Exit code 137 or "Killed" usually means the memory ran out, not that
+the code is wrong. Run the command again once before changing anything.</code></pre></div>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>A lock knows one number: one. <a href="/loadcap/">loadcap</a> knows cores and gigabytes, so three small builds run together and a large one waits for room:</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --cpu 3 --ram 7.5 -- pnpm run typecheck-client</code></pre></div>
+<p>It helps when the jobs differ and you do not want to do the sums. It is one more thing to install and a small process that keeps running. If your builds are all alike, the script above is enough.</p>
+</section>
+
+<h2 id="method">How it was measured</h2>
+<ul>
+<li><strong>Linux:</strong> GitHub’s <code>ubuntu-26.04</code> runners, 4 virtual cores, 15.3 to 15.6 GB of usable RAM. VS Code 1.151.1 and Grafana 13.4.1, a fresh machine for each run, all ways on the same machine in changing order.</li>
+<li><strong>Mac:</strong> GitHub’s <code>macos-26</code> runners, a virtual M1. Excalidraw 0.18.1.</li>
+<li><strong>The queue</strong> was loadcap from before 0.2 on Linux and 0.2.1 on the Mac, with the size of each job given. Newer versions were not measured this way.</li>
+<li><strong>Not measured:</strong> real agent sessions, which also take memory themselves, builds that share a cache, and how a browser or an editor feels meanwhile.</li>
+<li>Four runs are few. Compare the ways within a run, not the seconds with your own machine.</li>
+</ul>
+<p>Everything is public: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md">method, limits and every run</a>, the <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/oversubscribed-20261226/oversubscribed-vscode-4.json">raw file behind both charts</a>, <a href="https://github.com/Ibrahem-al/loadcap/tree/main/bench/results">all raw results</a> and <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/oversubscribed.py">the script</a>. It fills a machine’s memory on purpose, so run it only on one you can throw away.</p>
+<p class="meta">Builds measured on 26 December 2026, the short test on 29 December. The six jobs that fit are from 13 December. AI helped run the measurements and write this page.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

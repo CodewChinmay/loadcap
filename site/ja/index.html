@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Codex・Claude Codeの並列ビルドを順番待ちに | loadcap</title>
+<meta name="description" content="CodexやClaude Codeを1台で並列に動かすと、ビルドやテストが重なってメモリが足りなくなることがあります。loadcapは、空きに収まるまで重いコマンドを待たせる無料のローカルキューです。">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/ja/">
+<link rel="alternate" hreflang="en" href="https://ibrahem-al.github.io/loadcap/">
+<link rel="alternate" hreflang="zh-Hans" href="https://ibrahem-al.github.io/loadcap/zh/">
+<link rel="alternate" hreflang="ja" href="https://ibrahem-al.github.io/loadcap/ja/">
+<link rel="alternate" hreflang="ko" href="https://ibrahem-al.github.io/loadcap/ko/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/ja/">
+<meta property="og:type" content="article">
+<meta property="og:locale" content="ja_JP">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Codex・Claude Codeの並列ビルドを順番待ちに | loadcap">
+<meta property="og:description" content="CodexやClaude Codeを1台で並列に動かすと、ビルドやテストが重なってメモリが足りなくなることがあります。loadcapは、空きに収まるまで重いコマンドを待たせる無料のローカルキューです。">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="5つのビルドを同時に始めるとメモリの上限を超え、順番に実行すると上限内に収まることを示す図。">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "複数のコーディングエージェントのビルドを、順番待ちさせる",
+  "description": "CodexやClaude Codeを1台で並列に動かすと、ビルドやテストが重なってメモリが足りなくなることがあります。loadcapは、空きに収まるまで重いコマンドを待たせる無料のローカルキューです。",
+  "url": "https://ibrahem-al.github.io/loadcap/ja/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "ja",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/ja/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="メイン">
+    <a href="/loadcap/ja/#install">インストール</a>
+    <a href="/loadcap/ja/#limits">できないこと</a>
+    <a href="/loadcap/" lang="en" hreflang="en">English</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>複数のコーディングエージェントのビルドを、順番待ちさせる</h1>
+<div class="answer">
+<p>CodexやClaude Codeを1台で何セッションも動かすと、それぞれが互いを知らないままビルドやテストを始めます。重なればCPUを奪い合い、メモリが足りなくなることもあります。</p>
+<p><strong>loadcap</strong>は、そうしたコマンドのための無料のローカルキューです。コマンドの前に<code>loadcap run --</code>を付けると、CPUとメモリの空きに収まるときに実行し、収まらなければ理由を表示して待たせます。</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">このページの内容</h2>
+<ul>
+<li><a href="#part">なぜ重くなるのか</a></li>
+<li><a href="#install">インストール</a></li>
+<li><a href="#part-2">最初のコマンド</a></li>
+<li><a href="#part-3">エージェントに使わせる</a></li>
+<li><a href="#limits">できないこと</a></li>
+<li><a href="#part-4">さらに詳しく</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="part">なぜ重くなるのか</h2>
+<p>テストランナーやコンパイラの多くは、マシン全体を使える前提で並列数を決めます。たとえば10コアのMacで3つのセッションが<code>pytest -n auto</code>を実行すると、ワーカーは合計30個になります。git worktreeで分かれるのは作業ファイルだけで、CPUとメモリは共有したままです。</p>
+<p>重いコマンドを常に1つずつ実行すれば十分なら、loadcapは要りません。<a href="/loadcap/mac-slow-parallel-coding-agents/#lock" hreflang="en">ロックファイルを使う短いスクリプト（英語）</a>で足ります。loadcapが役立つのは、大きさの違うコマンドが別々のセッションから始まり、収まる分は同時に動かしたいときです。</p>
+
+<h2 id="install">インストール</h2>
+<p>macOS（Homebrew）</p>
+<div class="code"><pre tabindex="0"><code>brew install ibrahem-al/tap/loadcap</code></pre></div>
+<p>LinuxとWindows（pipxとPython 3.9以降が必要。Windows対応は実験的）</p>
+<div class="code"><pre tabindex="0"><code>pipx install git+https://github.com/Ibrahem-al/loadcap</code></pre></div>
+<p>root権限もアカウント登録も不要で、テレメトリの送信もありません。続けて、普段のターミナルで動作を確かめます。</p>
+<div class="code"><pre tabindex="0"><code>loadcap start
+loadcap doctor</code></pre></div>
+<p><code>loadcap doctor</code>は短いジョブを2つ起動し、2つ目が1つ目の終了を待つことを確認します。試すのをやめるときは<code>loadcap shutdown</code>で停止します。</p>
+
+<h2 id="part-2">最初のコマンド</h2>
+<p>いつものビルドの前に付けるだけです。</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 --label "next build" -- npm run build</code></pre></div>
+<p><code>--cpu</code>は使うコア数、<code>--ram</code>は最大メモリ使用量（GB）の見積もりです。省略すると、過去の実行の記録、よく使われるコマンドの目安、2コア・2 GBの順で決まります。</p>
+<p>空きが足りなければ、次のように表示して待ち、空きしだい自動で始まります。18コアのMacで、別のジョブが17コアを確保しているときの実際の出力です（読みやすいように改行しています）。</p>
+<pre tabindex="0"><code>loadcap run: queued, number 1 in the queue
+  (waiting for CPU cores (17 of 18 in use));
+  needs 4 cores and 6 GB,
+  free for jobs: 1 core and 22.8 GB;
+  held by 'api tests' (running 6 s)</code></pre>
+<p>別のターミナルで<code>loadcap status</code>を実行すると、実行中と待機中のジョブが見えます。コマンドの終了コードはそのまま返ります。</p>
+
+<h2 id="part-3">エージェントに使わせる</h2>
+<p>使うエージェントの行だけを実行し、そのあと新しいセッションを始めてください。</p>
+<div class="code"><pre tabindex="0"><code>loadcap agents install --codex
+loadcap agents install --claude</code></pre></div>
+<p><code>~/.codex/AGENTS.md</code>や<code>~/.claude/CLAUDE.md</code>に「重いコマンドは<code>loadcap run</code>を通す」というルールを書き加えます。既存のファイルはバックアップされ、<code>loadcap agents uninstall --all</code>で元の指示を残したままルールだけを取り除けます。</p>
+<p>macOSとLinuxでは、エージェントがルールを忘れたときのために、<code>cargo test</code>や<code>next build</code>などの前に自動で<code>loadcap run</code>を付けるフックも使えます。</p>
+<div class="code"><pre tabindex="0"><code>loadcap agents install --codex --claude --hooks
+loadcap init</code></pre></div>
+<p><code>loadcap init</code>は、ログイン時にloadcapを自動で起動する設定です（解除は<code>loadcap uninstall</code>）。フックやCodexのサンドボックスはloadcapを起動できないため、止まっているとコマンドはキューを通らずに実行されます。Codexでは、次の起動時にフックの内容を確認して許可してください。詳しくは<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/agent-integration.md" hreflang="en">エージェント連携の説明（英語）</a>にあります。</p>
+
+<h2 id="limits">できないこと</h2>
+<ul>
+<li><strong><code>--cpu</code>と<code>--ram</code>は見積もりで、上限ではありません。</strong>コマンドが見積もりを超えることも、マシンがスワップすることもあります。macOSとLinuxでは、<code>--max-ram 8</code>を付けると、8 GBを超えたと検出した時点でそのコマンドを終了させます。</li>
+<li><strong>キューを通らないコマンドは待たせられません。</strong>ルールは指示にすぎません。フックが対象にするのは決まった種類のコマンドだけで、エージェントの権限設定で個別に指定したコマンドにも手を加えません。</li>
+<li><strong>メモリが足りなくなると、実行中のジョブを止めることがあります。</strong>見積もりを大きく超えたジョブが先で、その次が優先度の低いジョブです。止められたコマンドは、もう一度実行する必要があります。</li>
+<li><strong>ビルドそのものは速くなりません。</strong>メモリ不足による失敗を減らせることはありますが、同時に動かせたはずのジョブまで待たせると、かえって時間がかかります。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md" hreflang="en">測定結果（英語）</a>には、遅くなった例も載せています。</li>
+<li><strong>エージェント自体のメモリは減りません。</strong>大きくなっているのが<code>claude</code>や<code>codex</code>のプロセスなら、<a href="/loadcap/mac-slow-parallel-coding-agents/" hreflang="en">見分け方と対処（英語）</a>を見てください。</li>
+<li><strong>待ち時間も、エージェント側のタイムアウトに数えられます。</strong>長く待つと、始まる前にエージェントがコマンドを打ち切ることがあります。</li>
+<li><strong>Windowsでは一部の機能が使えません。</strong>フック、<code>--max-ram</code>、<code>127.0.0.1</code>への接続を禁じるサンドボックス内での順番待ちなどです。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md#does-it-run-on-windows" hreflang="en">対応状況（英語）</a></li>
+</ul>
+<p>2026年12月に公開したばかりで、メンテナーは1人です。</p>
+
+<section class="with">
+<h2 id="part-4">さらに詳しく</h2>
+<p>コマンドの出力とドキュメントは英語です。使い方の全体は<a href="https://github.com/Ibrahem-al/loadcap#readme" hreflang="en">README</a>、困ったときは<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md" hreflang="en">FAQ</a>、loadcapなしでもできる対処は<a href="/loadcap/#guides" hreflang="en">ガイド一覧</a>にあります。</p>
+</section>
+<p class="meta">loadcap 0.5.0の内容です。このページはClaude Codeで書いたもので、日本語を母語とする人の確認はまだ受けていません。不自然な表現や誤りは<a href="https://github.com/Ibrahem-al/loadcap/issues" hreflang="en">Issue</a>で教えてください。</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcapはApache-2.0ライセンスのオープンソースです。このサイトにトラッカーはありません。</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">ソースコード</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md" hreflang="en">FAQ（英語）</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">問題を報告する</a></li>
+    <li><a href="/loadcap/" lang="en" hreflang="en">English</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

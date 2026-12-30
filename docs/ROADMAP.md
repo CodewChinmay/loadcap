@@ -9,7 +9,6 @@ Nothing here has a date. Each item will be tracked as a GitHub issue; ones marke
 - A cgroup v2 / systemd slice backend for CPU limits and pausing, as an alternative to signal slicing (`--max-ram` has one). Background
   priority (throttle level 1) on Linux depends on it too:
   [what else was tried](architecture.md#background-priority-on-linux).
-- GPU utilisation for NVIDIA and AMD GPUs.
 
 ## More platforms and deployment targets
 
@@ -19,7 +18,7 @@ Nothing here has a date. Each item will be tracked as a GitHub issue; ones marke
 
 ## Integrations
 
-- The hook that wraps heavy commands (Codex CLI and Claude Code today) for other agents that support hooks.
+- The hook that wraps heavy commands (Codex CLI, Claude Code and Gemini CLI today) for other agents that support hooks.
 - A VS Code status bar extension.
 
 ## Dashboard

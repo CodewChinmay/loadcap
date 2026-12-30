@@ -19,6 +19,10 @@ spec = importlib.util.spec_from_file_location("loadcap_pre_tool_use", agent_hook
 hook = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hook)
 
+# The first lines of a program in Python. The path of a Python with a space in it can't stand behind "#!", so sh starts it.
+# For Python itself the second line is only a text.
+PYTHON = '#!/bin/sh\n"exec" "%s" "$0" "$@"\n' % sys.executable
+
 SETTINGS = {"backends": {"mac": True}, "max_cpu_cores": 0, "max_ram_gb": 0, "ram_headroom_gb": 0.1}
 
 
@@ -187,8 +191,8 @@ def test_the_shell_runs_the_same_command_after_the_rewrite(env, tmp_path):
     real = tmp_path / "bin"
     (real / "loadcap").write_text('#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done; shift\necho wrapped >>"$FLAG"; exec "$@"\n')
     for n in ("cargo", "pytest", "ffmpeg"):
-        (real / n).write_text('#!%s -S\nimport os, sys\nprint([os.path.basename(sys.argv[0])] + sys.argv[1:], os.environ.get("A"), '
-                              'os.environ.get("PYTHONPATH"))\nsys.exit(3)\n' % sys.executable)
+        (real / n).write_text(PYTHON + 'import os, sys\nprint([os.path.basename(sys.argv[0])] + sys.argv[1:], os.environ.get("A"), '
+                              'os.environ.get("PYTHONPATH"))\nsys.exit(3)\n')
     (real / "env").unlink()
     os.symlink("/usr/bin/env", str(real / "env"))
     for command in ("""A='x  y' cargo build "$HOME" 'it'"'"'s' a\\ b '*' "q\\"q" \\$X -- --label z""", "PYTHONPATH='s p' pytest -n 4 -k 'a or b'",
@@ -534,10 +538,9 @@ def test_a_rewritten_command_runs_through_a_real_coordinator(env, tmp_path, monk
     from instance import Instance
     bin_ = tmp_path / "bin"
     root = os.path.dirname(os.path.dirname(os.path.abspath(hook.__file__)))
-    (bin_ / "loadcap").write_text("#!%s\nimport sys\nsys.path.insert(0, %r)\nfrom loadcap.cli import main\nmain()\n"
-                                  % (sys.executable, os.path.dirname(os.path.dirname(root))))
-    (bin_ / "cargo").write_text("#!%s\nimport os, sys\nprint(sys.argv[1:], bool(os.environ.get('LOADCAP_JOB_ID')))\nsys.exit(3)\n"
-                                % sys.executable)
+    (bin_ / "loadcap").write_text(PYTHON + "import sys\nsys.path.insert(0, %r)\nfrom loadcap.cli import main\nmain()\n"
+                                  % os.path.dirname(os.path.dirname(root)))
+    (bin_ / "cargo").write_text(PYTHON + "import os, sys\nprint(sys.argv[1:], bool(os.environ.get('LOADCAP_JOB_ID')))\nsys.exit(3)\n")
     with Instance() as inst:
         def settings(**s):
             urllib.request.urlopen(urllib.request.Request(inst.url + "/settings", json.dumps(s).encode(),

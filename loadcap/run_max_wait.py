@@ -25,13 +25,16 @@ AGENT_IDS = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSAT
 
 
 def seconds(text):
-    """The value of --max-wait or LOADCAP_MAX_WAIT; 0 is no limit."""
+    """The value of --max-wait or LOADCAP_MAX_WAIT, in seconds; 0 is no limit. A plain number is seconds, and
+    90s, 5m and 1.5h say the unit."""
+    unit = text[-1:] if text[-1:] in ("s", "m", "h") else ""
+    factor = {"": 1, "s": 1, "m": 60, "h": 3600}[unit]
     try:
-        n = float(text)
+        n = float(text[:-len(unit)] if unit else text) * factor
     except ValueError:
         n = -1.0
     if not math.isfinite(n) or n < 0:
-        raise argparse.ArgumentTypeError("%r (or LOADCAP_MAX_WAIT) is not a number of seconds" % text)
+        raise argparse.ArgumentTypeError("%r (or LOADCAP_MAX_WAIT) is not a time such as 90, 5m or 1h" % text)
     return n
 
 

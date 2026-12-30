@@ -145,10 +145,10 @@ W, PAD, FONT, LINE = 830, 30, 22, 29
 CELLS_Y, CELL, CELL_H = 42, 62, 46
 WAIT_X = W - PAD - 4 * CELL
 HOLD = 4.0          # how long the end stays before it starts again
-LIGHT = dict(bg="#f1f4f4", panel="#ffffff", ink="#12181c", muted="#4b575f", line="#c6cfd3", lease="#0b6b7d", leasefill="#bfe3ea",
-             wait="#7d5200", waitfill="#f7e3b5")
-DARK = dict(bg="#0f1216", panel="#171b21", ink="#e8ebee", muted="#a2acb6", line="#3a434e", lease="#5cc8de", leasefill="#164753",
-            wait="#e8b34b", waitfill="#44350f")
+LIGHT = dict(bg="#eef5e6", panel="#ffffff", ink="#10231c", muted="#46594f", line="#cfdad0", lease="#00594b", leasefill="#c8f169",
+             wait="#10231c", waitfill="#ffffff")
+DARK = dict(bg="#15251f", panel="#0b1612", ink="#eaf2e8", muted="#a9bcb0", line="#3a5047", lease="#c8f169", leasefill="#1f4a3a",
+            wait="#eaf2e8", waitfill="#0b1612")
 
 
 def rows_of(p, cols):

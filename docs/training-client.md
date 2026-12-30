@@ -1,4 +1,4 @@
-# Training client
+# Training client: pause, resume and checkpoint a training run
 
 `loadcap/client.py` makes a training loop pausable, resumable and safe to stop. It checkpoints by compute
 time, restores the exact state (model, optimizer, RNG, data-loader position), and honours pause, stop and

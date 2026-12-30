@@ -34,6 +34,7 @@ body:
         - macOS (Apple Silicon)
         - macOS (Intel)
         - Linux
+        - Windows
         - Other
     validations:
       required: true
@@ -41,27 +42,28 @@ body:
     id: os-version
     attributes:
       label: OS version
-      description: For example the macOS version, or the Linux distribution and kernel (`uname -r`).
+      description: For example the macOS version, the Linux distribution and kernel (`uname -r`), or what `winver` shows on Windows.
     validations:
       required: true
   - type: input
-    id: python-version
+    id: installed-with
     attributes:
-      label: Python version
-      description: Output of `python3 --version` (the Python loadcap is installed in).
+      label: How you installed loadcap
+      description: Homebrew, pipx, uv or mise. From a clone or with pip, also the output of `python --version` there.
     validations:
       required: true
   - type: input
     id: loadcap-version
     attributes:
       label: loadcap version
-      description: Output of `loadcap --version`.
+      description: Output of `loadcap --version`. If it doesn't install or start, write that.
     validations:
       required: true
   - type: textarea
     id: status
     attributes:
       label: Output of `loadcap status`
+      description: If it prints an error, paste that.
       render: text
     validations:
       required: true
@@ -70,8 +72,8 @@ body:
     attributes:
       label: Relevant coordinator log lines
       description: |
-        From `~/.loadcap/logs/coordinator.log` (on macOS and Linux alike, also under the launchd agent or
-        the systemd user unit). Only the lines around the problem, please.
+        From `~/.loadcap/logs/coordinator.log` (also under the launchd agent or the systemd user unit; on
+        Windows `%USERPROFILE%\.loadcap\logs\coordinator.log`). Only the lines around the problem, please.
       render: text
     validations:
       required: false

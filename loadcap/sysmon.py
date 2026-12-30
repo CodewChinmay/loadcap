@@ -1,7 +1,8 @@
 """Cheap system sampling.
 
 macOS: swap and memory pressure via sysctlbyname (no fork), Apple GPU utilisation via ioreg (sampled less
-often). Linux: swap via psutil, memory pressure from PSI (/proc/pressure/memory) when the kernel has it.
+often). Linux: swap via psutil, memory pressure from PSI (/proc/pressure/memory) when the kernel has it,
+AMD GPU utilisation from sysfs, NVIDIA from nvidia-smi.
 Windows: its low-memory notification.
 RAM and CPU via psutil everywhere.
 """
@@ -12,6 +13,7 @@ import platform
 import re
 import subprocess
 import time
+from pathlib import Path
 
 import psutil
 
@@ -91,21 +93,71 @@ def pressure_level():
 
 _GPU_RE = re.compile(rb'"Device Utilization %"=(\d+)')
 _gpu_cache = {"t": 0.0, "v": None}
+_DRM_ROOT = Path("/sys/class/drm")
+
+
+def _linux_amd_gpu_pct():
+    """Highest AMD GPU busy percentage; None when no card can be read. A sleeping card is left out: a read can wake it."""
+    values = []
+    for path in _DRM_ROOT.glob("card*/device/gpu_busy_percent"):
+        try:
+            if (path.parent / "power" / "runtime_status").read_text(encoding="ascii").strip() == "suspended":
+                continue
+        except (OSError, ValueError):
+            pass
+        try:
+            raw = path.read_text(encoding="ascii").strip()
+            if raw.isdecimal():
+                value = int(raw)
+                if value <= 100:
+                    values.append(value)
+        except (OSError, ValueError):
+            continue
+    return max(values, default=None)
+
+
+def _nvidia_asleep():
+    """True when every NVIDIA card in sysfs sleeps. nvidia-smi would wake them."""
+    states = []
+    for device in _DRM_ROOT.glob("card*/device"):
+        try:
+            if (device / "vendor").read_text(encoding="ascii").strip() == "0x10de":
+                states.append((device / "power" / "runtime_status").read_text(encoding="ascii").strip())
+        except (OSError, ValueError):
+            continue
+    return bool(states) and all(state == "suspended" for state in states)
+
+
+def _linux_nvidia_gpu_pct():
+    """Highest NVIDIA GPU utilisation; None when nvidia-smi is missing, too slow or gives no number."""
+    if _nvidia_asleep():
+        return None
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+                             capture_output=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    values = [int(line) for line in out.splitlines() if line.strip().isdigit()]
+    return max((v for v in values if v <= 100), default=None)
 
 
 def gpu_pct(max_age=6.0):
-    """Apple GPU utilisation (macOS); None elsewhere (GPU monitoring on Linux is a tracked gap)."""
-    if not MAC:
+    """Apple GPU utilisation (macOS) or the busiest AMD or NVIDIA GPU (Linux); None if unavailable."""
+    if not (MAC or LINUX):
         return None
     now = time.time()
     if now - _gpu_cache["t"] < max_age:
         return _gpu_cache["v"]
     _gpu_cache["t"] = now
     try:
-        out = subprocess.run(["/usr/sbin/ioreg", "-r", "-d", "1", "-c", "IOAccelerator"],
-                             capture_output=True, timeout=3).stdout
-        m = _GPU_RE.search(out)
-        _gpu_cache["v"] = int(m.group(1)) if m else None
+        if MAC:
+            out = subprocess.run(["/usr/sbin/ioreg", "-r", "-d", "1", "-c", "IOAccelerator"],
+                                 capture_output=True, timeout=3).stdout
+            m = _GPU_RE.search(out)
+            _gpu_cache["v"] = int(m.group(1)) if m else None
+        else:
+            readings = (_linux_amd_gpu_pct(), _linux_nvidia_gpu_pct())
+            _gpu_cache["v"] = max((v for v in readings if v is not None), default=None)
     except Exception:
         _gpu_cache["v"] = None
     return _gpu_cache["v"]

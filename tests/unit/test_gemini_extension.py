@@ -202,8 +202,8 @@ def test_only_rules_for_loadcap_run_itself_are_passed_over(proj, home, file, tex
 def test_rules_given_as_flags(proj, monkeypatch):
     """`gemini -p --allowed-tools ...`: the hook finds the flag in the process above its shell."""
     monkeypatch.undo()
-    code = ("import subprocess, sys; subprocess.run(['/bin/sh', '-c', '%s -c \"import sys; sys.path.insert(0, sys.argv[1]); import gemini; "
-            "print(gemini.rules_in_flags())\" %s; true'])" % (sys.executable, HOOKS))
+    code = ("import subprocess, sys; subprocess.run(['/bin/sh', '-c', '\"%s\" -c \"import sys; sys.path.insert(0, sys.argv[1]); import gemini; "
+            "print(gemini.rules_in_flags())\" \"%s\"; true'])" % (sys.executable, HOOKS))
     for flags, want in ((["--yolo"], "False"), (["--allowed-tools", "run_shell_command(cargo)"], "True")):
         out = subprocess.run([sys.executable, "-B", "-c", code] + flags, stdout=subprocess.PIPE,
                              env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1")).stdout

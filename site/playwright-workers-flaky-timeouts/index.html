@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Playwright workers: flaky timeouts and too much memory</title>
+<meta name="description" content="Playwright tests time out or crash only when many run at once? Slow a page down to find out why, pick a worker count and retry failures alone.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/playwright-workers-flaky-timeouts/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/playwright-workers-flaky-timeouts/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Playwright workers: flaky timeouts and too much memory">
+<meta property="og:description" content="Playwright tests time out or crash only when many run at once? Slow a page down to find out why, pick a worker count and retry failures alone.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Playwright tests time out or crash when many run at once",
+  "description": "Playwright tests time out or crash only when many run at once? Slow a page down to find out why, pick a worker count and retry failures alone.",
+  "url": "https://ibrahem-al.github.io/loadcap/playwright-workers-flaky-timeouts/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Playwright tests time out or crash when many run at once</h1>
+<div class="answer">
+<p>Run the failing file with one worker, ten times in a row. If it still fails, the number of workers is not the cause: look at the test or the app. If it passes now, the test needs more processor time or memory than it got, or it shares something with another test. For the first, use fewer workers and let Playwright 1.62 or newer retry failures alone at the end. A longer timeout comes last.</p>
+<div class="code"><pre tabindex="0"><code>npx playwright test tests/report.spec.ts --workers=1 --repeat-each=10</code></pre></div>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#what-the-error-tells-you">What the error tells you</a></li>
+<li><a href="#slow">Make the failure happen on purpose</a></li>
+<li><a href="#number">Pick a number of workers</a></li>
+<li><a href="#retries">Retry when the others are done</a></li>
+<li><a href="#if-you-raise-a-timeout-raise">If you raise a timeout, raise the right one</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<p>Without a setting, Playwright starts <a href="https://playwright.dev/docs/api/class-testconfig#test-config-workers">one worker for every two logical CPUs</a>, and each one <a href="https://playwright.dev/docs/test-parallel#worker-processes">starts its own browser</a>. It does not look at free memory, at your dev server or at a second test run.</p>
+
+<h2 id="what-the-error-tells-you">What the error tells you</h2>
+<p>For the last three, we killed the processes ourselves to see which message belongs to which:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Message</th><th scope="col">What happened</th><th scope="col">Look at</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>expect(locator).toBeVisible() failed</code>, <code>Timeout: 5000ms</code></th><td data-l="What happened">The page was not ready within 5 seconds</td><td data-l="Look at">Processor time, or a real bug. See the next section.</td></tr>
+<tr><th scope="row"><code>Page crashed</code> or <code>Target crashed</code></th><td data-l="What happened">The browser process that draws the page is gone</td><td data-l="Look at">Memory. In Docker, start the container with <a href="https://playwright.dev/docs/docker"><code class="flag">--ipc=host</code></a>, which Playwright recommends for Chromium.</td></tr>
+<tr><th scope="row"><code>Target page, context or browser has been closed</code></th><td data-l="What happened">The whole browser is gone, or your code closed the page</td><td data-l="Look at">A <code>page.close()</code> in the test or a fixture, then memory. <code>Test ended.</code> is something else: a missing <code>await</code>.</td></tr>
+<tr><th scope="row"><code>worker process exited unexpectedly (code=null, signal=SIGKILL)</code></th><td data-l="What happened">Something killed the Node process of the worker</td><td data-l="Look at"><a href="/loadcap/exit-code-137-killed/">Who killed it</a>. Often the system, short of memory.</td></tr>
+</tbody></table></div>
+
+<h2 id="slow">Make the failure happen on purpose</h2>
+<p>You do not need a busy computer to find out whether a test is sensitive to one. Chromium can <a href="https://chromedevtools.github.io/devtools-protocol/tot/Emulation/#method-setCPUThrottlingRate">slow down a single page</a>. Add this to the test file while you look for the cause:</p>
+<div class="code"><pre tabindex="0"><code>test.beforeEach(async ({ page }) => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+});</code></pre></div>
+<p>Our test clicks a button, and the page then computes for about a second, in many short steps. At normal speed the result was visible after 1.4 seconds. At rate 6 it failed in five of five runs:</p>
+<div class="code"><pre tabindex="0"><code>Error: expect(locator).toBeVisible() failed
+
+Locator: getByText('Report ready')
+Expected: visible
+Timeout: 5000ms
+Error: element(s) not found</code></pre></div>
+<p>If your test fails like this too, it depends on processor time, and fewer workers will probably help. If it still passes at rate 6 but fails next to other tests, look for something they share: an account, a database row, <a href="/loadcap/address-already-in-use-parallel-tests/">a port or a server from another checkout</a>. This is a simulation: it slows the page only, not your server or Node, and it does not work in Firefox or WebKit.</p>
+<p>The error can also look different. When our page computed in one long piece, the assertion passed even after 8.7 seconds: Playwright could not look at the page before the piece was done. Such a test runs into the limit for the whole test instead, <code>Test timeout of 30000ms exceeded</code>.</p>
+<p>On a Mac you can slow down the whole run, Node and browser together, by giving it background priority. Our test failed that way too, in two of two runs, on a computer that was busy with other work:</p>
+<div class="code"><pre tabindex="0"><code>taskpolicy -b npx playwright test tests/report.spec.ts --workers=1</code></pre></div>
+
+<h2 id="number">Pick a number of workers</h2>
+<p>For memory, compare one worker with two. The difference is what each further worker costs. This adds up everything with “playwright” in its command line, on macOS and Linux, while the tests run:</p>
+<div class="code"><pre tabindex="0"><code>ps -axo rss=,command= | awk '/[p]laywright/ {n++; kb+=$1}
+  END {printf "%d processes, %.0f MB\n", n, kb/1024}'</code></pre></div>
+<p><code>ps</code> counts memory that processes share once for each of them, so the sum is too high. For our almost empty page, four workers were 1,783 MB that way and 795 MB by the <a href="/loadcap/see-what-is-using-memory-mac/">footprint that macOS itself uses</a>. The footprint was 296 MB with one worker and 464 MB with two: about 170 MB for each further worker, most of it Node and not the browser. A real application needs more, so measure yours.</p>
+<p>For processor time, start with a quarter of the CPUs if a dev server, an editor or a coding agent is working next to the tests. Go up while the run gets faster and stays green.</p>
+<div class="code"><pre tabindex="0"><code>// playwright.config.ts
+import { defineConfig } from '@playwright/test';
+
+export default defineConfig({
+  workers: process.env.CI ? 1 : '25%',
+  retries: 2,
+  retryStrategy: 'isolated',
+});</code></pre></div>
+<p>One worker is what Playwright <a href="https://playwright.dev/docs/ci#workers">recommends for CI</a>. More browsers under <code>projects</code> do not add workers: the number is <a href="https://playwright.dev/docs/api/class-testproject#test-project-workers">the total for the run</a>.</p>
+
+<h2 id="retries">Retry when the others are done</h2>
+<p>A normal retry starts at once, while the same neighbours are still running. With <a href="https://playwright.dev/docs/test-retries#retry-strategy"><code>retryStrategy: 'isolated'</code></a>, new in Playwright 1.62, retries wait for the end and run one by one. We logged six tests with two workers, where <code>a1</code> and <code>b1</code> fail the first time:</p>
+<div class="code"><pre tabindex="0"><code>immediate   a1+b1   a1+b1 again   a2+b2   c1   c2
+isolated    a1+b1   a2+b2   c1   c2   a1 again   b1 again</code></pre></div>
+<p>Do not let that hide a problem. A test that passes on its retry is reported as flaky, and the command still exits with 0. Add <code>--fail-on-flaky-tests</code> where you want to see it.</p>
+
+<h2 id="if-you-raise-a-timeout-raise">If you raise a timeout, raise the right one</h2>
+<p>An assertion has <a href="https://playwright.dev/docs/test-timeouts">its own limit of 5 seconds</a>, apart from the 30 seconds for the whole test. With <code class="flag">--timeout=60000</code> our slowed test still failed after 5 seconds. With this in the configuration it passed after 5.6:</p>
+<div class="code"><pre tabindex="0"><code>expect: { timeout: 15_000 },</code></pre></div>
+<p>A test that really hangs now takes longer to fail, so try the worker count first.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>The worker count holds for one run. Two terminals or two coding agents with four workers each start eight browsers. Run them one after the other, use <a href="/loadcap/mac-slow-parallel-coding-agents/#lock">a shared lock</a>, or let <a href="/loadcap/">loadcap</a> start each run when enough cores and memory are free. The 4 GB here is an example.</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 4 -- npx playwright test --workers=4</code></pre></div>
+<p>It only knows about commands started through it. It cannot repair a test that fails alone, and it does not change Playwright’s number of workers.</p>
+</section>
+<p class="meta">Run on 29 December 2026 with Playwright 1.66.1, its headless Chromium and Node 24.22 on macOS 27.2.1. We did not run the Docker option.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

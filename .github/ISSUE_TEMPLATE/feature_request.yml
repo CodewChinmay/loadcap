@@ -5,7 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please check docs/ROADMAP.md and the open issues first; your idea may already be planned.
+        Please check the [roadmap](https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md) and the
+        [open issues](https://github.com/Ibrahem-al/loadcap/issues) first; your idea may already be planned.
   - type: textarea
     id: problem
     attributes:
@@ -17,9 +18,9 @@ body:
     id: proposal
     attributes:
       label: Proposed solution
-      description: How you would like loadcap to behave. Commands, settings or API shapes are welcome.
+      description: How you would like loadcap to behave, if you know. Commands, settings or API shapes are welcome.
     validations:
-      required: true
+      required: false
   - type: textarea
     id: alternatives
     attributes:

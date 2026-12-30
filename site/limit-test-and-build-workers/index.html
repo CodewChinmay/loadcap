@@ -16,10 +16,9 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#f1f4f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#00463c">
 <link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/loadcap/assets/fonts/archivo-condensed.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/loadcap/assets/site.css">
 <script src="/loadcap/assets/site.js" defer></script>
 <script type="application/ld+json">
@@ -31,7 +30,7 @@
   "url": "https://ibrahem-al.github.io/loadcap/limit-test-and-build-workers/",
   "image": "https://ibrahem-al.github.io/loadcap/og.png",
   "datePublished": "2026-12-25",
-  "dateModified": "2026-12-28",
+  "dateModified": "2026-12-30",
   "inLanguage": "en",
   "author": {
     "@type": "Person",
@@ -44,7 +43,7 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="wrap">
-  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
   <nav aria-label="Main">
     <a href="/loadcap/#install">Install</a>
     <a href="/loadcap/#how">How it works</a>
@@ -52,16 +51,33 @@
     <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
   </nav>
 </div></header>
-<main id="main" class="guide"><article>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
 <h1>Limit workers in test runs and builds</h1>
 <div class="answer">
 <p>Most of these tools start about one worker for each CPU core and do not look at free memory. When a run fills your RAM or ends with <a href="/loadcap/exit-code-137-killed/">“Killed”</a>, lower the number: it costs some speed and saves memory at once.</p>
 </div>
-
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#which-number-to-pick">Which number to pick</a></li>
+<li><a href="#pytest">pytest-xdist</a></li>
+<li><a href="#cargo">Cargo</a></li>
+<li><a href="#go">Go</a></li>
+<li><a href="#next">Next.js</a></li>
+<li><a href="#playwright">Playwright</a></li>
+<li><a href="#vitest">Vitest and Jest</a></li>
+<li><a href="#when-a-coding-agent-runs-the">When a coding agent runs the tests</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
 <div class="tablewrap"><table>
 <thead><tr><th scope="col">Tool</th><th scope="col">Default</th><th scope="col">Lower it</th></tr></thead>
 <tbody>
-<tr><th scope="row"><a href="#pytest">pytest-xdist</a></th><td data-l="Default">With <code>-n auto</code>: one per physical core</td><td data-l="Lower it"><code>pytest -n 4</code></td></tr>
+<tr><th scope="row"><a href="#pytest">pytest-xdist</a></th><td data-l="Default">With <code>-n auto</code>: one per physical core if <code>psutil</code> is installed, otherwise one per logical CPU</td><td data-l="Lower it"><code>pytest -n 4</code></td></tr>
 <tr><th scope="row"><a href="#cargo">Cargo</a></th><td data-l="Default">One job per logical CPU</td><td data-l="Lower it"><code>cargo test -j 4 -- --test-threads=4</code></td></tr>
 <tr><th scope="row"><a href="#go">Go</a></th><td data-l="Default"><code>GOMAXPROCS</code> for each limit</td><td data-l="Lower it"><code>go test -count=1 -p 1 -parallel 1 ./...</code></td></tr>
 <tr><th scope="row"><a href="#next">Next.js</a></th><td data-l="Default">One fewer than the available CPUs</td><td data-l="Lower it"><code>experimental.cpus</code></td></tr>
@@ -72,11 +88,11 @@
 
 <p>For make, CMake, Gradle, Maven, xcodebuild and Bazel, see <a href="/loadcap/build-tools-use-fewer-cores/">make build tools use fewer cores</a>.</p>
 
-<h2>Which number to pick</h2>
+<h2 id="which-number-to-pick">Which number to pick</h2>
 <p>Take the memory you can spare and divide it by what one worker needs. If 8 GB is free and a browser test worker uses about 1.5 GB, five workers is the most that fits, and four leaves some room. To see what a worker uses, start the run and <a href="/loadcap/see-what-is-using-memory-mac/">look at the processes</a>.</p>
 
 <h2 id="pytest">pytest-xdist</h2>
-<p>Plain <code>pytest</code> runs in one process. The <a href="https://pytest-xdist.readthedocs.io/en/stable/distribution.html">pytest-xdist</a> plugin adds workers when you pass <code>-n</code>. If <code>-n auto</code> is already in the project’s configuration, change what “auto” means on your machine without touching the project:</p>
+<p>Plain <code>pytest</code> runs in one process. The <a href="https://pytest-xdist.readthedocs.io/en/stable/distribution.html">pytest-xdist</a> plugin adds workers when you pass <code class="flag">-n</code>. If <code>-n auto</code> is already in the project’s configuration, change what “auto” means on your machine without touching the project:</p>
 <div class="code"><pre tabindex="0"><code>pytest -n 4
 export PYTEST_XDIST_AUTO_NUM_WORKERS=4   # for "-n auto"
 pytest -n 0       # no workers, easiest to debug</code></pre></div>
@@ -84,7 +100,7 @@ pytest -n 0       # no workers, easiest to debug</code></pre></div>
 <p>If a worker disappears, <a href="/loadcap/pytest-xdist-worker-crashed/">compare no workers with one and two</a>. A session fixture can run once in each worker.</p>
 
 <h2 id="cargo">Cargo</h2>
-<p>There are two separate numbers. <code>-j</code> limits how many compiler processes run at once. The number after <code>--</code> limits the threads inside each test program.</p>
+<p>There are two separate numbers. <code class="flag">-j</code> limits how many compiler processes run at once. The number after <code>--</code> limits the threads inside each test program.</p>
 <div class="code"><pre tabindex="0"><code>cargo build -j 4
 cargo test -j 4 -- --test-threads=4</code></pre></div>
 <p>To make it permanent, set <code>CARGO_BUILD_JOBS=4</code>, or put this in <code>~/.cargo/config.toml</code>:</p>
@@ -92,10 +108,10 @@ cargo test -j 4 -- --test-threads=4</code></pre></div>
 jobs = 4</code></pre></div>
 <p>Reference: <a href="https://doc.rust-lang.org/cargo/reference/config.html#buildjobs">build.jobs</a> and <a href="https://doc.rust-lang.org/cargo/commands/cargo-test.html">cargo test</a>.</p>
 
-<p>A lower job count helps if <a href="/loadcap/cargo-build-directory-lock/#linker">several linkers use too much memory</a>. A build directory lock is a separate problem.</p>
+<p>A lower job count helps if <a href="/loadcap/rust-linker-out-of-memory/">several linkers use too much memory</a>. A build directory lock is a separate problem.</p>
 
 <h2 id="go">Go</h2>
-<p><code>-p</code> limits build commands and test programs. <code>-parallel</code> limits parallel tests inside each program. Both default to <code>GOMAXPROCS</code>. Here is <a href="/loadcap/go-test-parallel-packages/">why packages can still overlap with -parallel 1</a>.</p>
+<p><code class="flag">-p</code> limits build commands and test programs. <code class="flag">-parallel</code> limits parallel tests inside each program. Both default to <code>GOMAXPROCS</code>. Here is <a href="/loadcap/go-test-parallel-packages/">why packages can still overlap with -parallel 1</a>.</p>
 
 <h2 id="next">Next.js</h2>
 <p><code>next build</code> uses several processes to collect page data and generate static pages. This setting controls how many:</p>
@@ -103,7 +119,7 @@ jobs = 4</code></pre></div>
 export default {
   experimental: { cpus: 2 },
 }</code></pre></div>
-<p>It is marked experimental, and we found it in the <a href="https://github.com/vercel/next.js/blob/canary/packages/next/src/server/config-shared.ts">Next.js source</a> rather than in the documentation, so it may change. It does not limit the compile step. If that is where memory runs out, see the official guide to <a href="https://nextjs.org/docs/app/guides/memory-usage">memory usage in Next.js</a>, which covers source maps, type checking and caches.</p>
+<p>It is marked experimental, and we found it in the <a href="https://github.com/vercel/next.js/blob/canary/packages/next/src/server/config-shared.ts">Next.js source</a> rather than in the documentation, so it may change. It does not limit the compile step. We measured <a href="/loadcap/next-build-out-of-memory/">what it saves, and what to do when <code>next build</code> is killed</a>. For the compile step, see also the official guide to <a href="https://nextjs.org/docs/app/guides/memory-usage">memory usage in Next.js</a>, which covers source maps, type checking and caches.</p>
 
 <h2 id="playwright">Playwright</h2>
 <p>Each worker <a href="https://playwright.dev/docs/test-parallel">starts its own browser</a>, so this is often the largest saving.</p>
@@ -112,6 +128,7 @@ export default {
 <div class="code"><pre tabindex="0"><code>export default defineConfig({
   workers: '25%',
 });</code></pre></div>
+<p>If tests only fail when many run together, <a href="/loadcap/playwright-workers-flaky-timeouts/">find out whether they are short of processor time</a>.</p>
 
 <h2 id="vitest">Vitest and Jest</h2>
 <p>Both accept a number or a percentage, on the command line or as <code>maxWorkers</code> in the configuration. In watch mode both already use only half. References: <a href="https://vitest.dev/config/maxworkers">Vitest</a>, <a href="https://jestjs.io/docs/configuration#maxworkers-number--string">Jest</a>.</p>
@@ -120,17 +137,20 @@ npx jest --maxWorkers=50%</code></pre></div>
 
 <p>If a test worker gets killed, <a href="/loadcap/jest-vitest-worker-memory/">try one file at a time</a>. The similar-sounding <code>maxConcurrency</code> controls concurrent tests inside a file.</p>
 
-<h2>When a coding agent runs the tests</h2>
+<h2 id="when-a-coding-agent-runs-the">When a coding agent runs the tests</h2>
 <p>An agent tends to run whatever the project’s scripts say. Put the lower number in the configuration file or in an environment variable, and it applies whoever starts the run. A sentence in <code>AGENTS.md</code> or <code>CLAUDE.md</code> also helps, but it can be forgotten.</p>
-<p>These limits count per run. Four workers in each of five sessions is still twenty.</p>
+<p>These limits count per run. Four workers in each of five sessions is still twenty. In a monorepo, <a href="/loadcap/monorepo-concurrency-turbo-nx-pnpm/">Turborepo, Nx and pnpm</a> multiply them once more.</p>
 
 <section class="with">
-<h2>Where loadcap fits</h2>
-<p>Worker limits keep one run small. <a href="/loadcap/">loadcap</a> decides how many runs happen at the same time: each one asks for cores and memory, and waits until they are free. The two work well together. Give <code>--cpu</code> the same number as the workers:</p>
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Worker limits keep one run small. <a href="/loadcap/">loadcap</a> decides how many runs happen at the same time: each one asks for cores and memory, and waits until they are free. The two work well together. Give <code class="flag">--cpu</code> the same number as the workers:</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 4 --label "pytest" -- pytest -n 4</code></pre></div>
+<p>With <code>--cpu 4</code>, loadcap also sets the limit for Cargo’s compiler processes, Go and <code>pytest -n auto</code> to four, unless you set a number yourself. The threads of <code>cargo test</code> still need <code class="flag">--test-threads</code>. For Playwright, Next.js, Vitest and Jest you still need the settings above.</p>
 <p>If you only ever run one suite at a time, the settings above are all you need.</p>
 </section>
-<p class="meta">Defaults checked against project documentation or source on 25 and 26 December 2026.</p>
+<p class="meta">Defaults checked against project documentation or source on 25, 26 and 29 December 2026.</p>
+</div>
+</div>
 </article></main>
 <footer class="foot"><div class="wrap">
   <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>

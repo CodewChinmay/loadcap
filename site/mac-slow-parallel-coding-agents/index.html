@@ -16,10 +16,9 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#f1f4f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#00463c">
 <link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/loadcap/assets/fonts/archivo-condensed.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/loadcap/assets/site.css">
 <script src="/loadcap/assets/site.js" defer></script>
 <script type="application/ld+json">
@@ -31,7 +30,7 @@
   "url": "https://ibrahem-al.github.io/loadcap/mac-slow-parallel-coding-agents/",
   "image": "https://ibrahem-al.github.io/loadcap/og.png",
   "datePublished": "2026-12-25",
-  "dateModified": "2026-12-28",
+  "dateModified": "2026-12-30",
   "inLanguage": "en",
   "author": {
     "@type": "Person",
@@ -44,7 +43,7 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="wrap">
-  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
   <nav aria-label="Main">
     <a href="/loadcap/#install">Install</a>
     <a href="/loadcap/#how">How it works</a>
@@ -52,27 +51,39 @@
     <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
   </nav>
 </div></header>
-<main id="main" class="guide"><article>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
 <h1>Codex or Claude Code slows your Mac to a crawl</h1>
 <div class="answer">
 <p>Two different things cause this. Either the <strong>agent’s own process</strong> has grown, and you restart it. Or the <strong>builds and tests the agents start</strong> are all running at once, and you make them smaller or make them take turns. Check which one it is first.</p>
 </div>
-
-<h2>Find out which one it is</h2>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#find-out-which-one-it-is">Find out which one it is</a></li>
+<li><a href="#if-the-agent-itself-is-large">If the agent itself is large</a></li>
+<li><a href="#if-it-is-the-builds-and">If it is the builds and tests</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="find-out-which-one-it-is">Find out which one it is</h2>
 <p>While the Mac is slow, list the biggest processes with their parents:</p>
 <div class="code"><pre tabindex="0"><code>top -l 1 -o mem -n 15 -stats pid,ppid,mem,cmprs,command</code></pre></div>
 <p>If the top lines are <code>claude</code>, <code>codex</code> or the agent’s desktop app, the agent itself is the problem. If they are <code>node</code>, <code>rustc</code>, <code>python</code>, <code>clang</code> or a browser, look up who started them, using a number from the <code>PPID</code> column:</p>
 <div class="code"><pre tabindex="0"><code>ps -o pid,ppid,command -p 12345</code></pre></div>
 <p>Repeat with each parent until you reach the agent. More ways to look: <a href="/loadcap/see-what-is-using-memory-mac/">see what is using memory on a Mac</a>.</p>
 
-<h2>If the agent itself is large</h2>
+<h2 id="if-the-agent-itself-is-large">If the agent itself is large</h2>
 <ul>
 <li><strong>Restart it and pick up where you were.</strong> For Claude Code, quit and run <code>claude --continue</code>. For Codex, quit and run <code>codex resume</code>. If helpers and subagents pile up, see <a href="/loadcap/codex-subagents-memory-mac/">what fills the memory in Codex</a>.</li>
 <li><strong>In Claude Code, run <code>/compact</code></strong> now and then, and start <code>claude --safe-mode</code> once to see whether a plugin, MCP server or hook is the cause. Anthropic’s <a href="https://code.claude.com/docs/en/troubleshooting">troubleshooting page</a> covers this, including <code>/heapdump</code> for a bug report.</li>
 <li><strong>Close sessions you are not using.</strong> Each one keeps its own process, and often its own MCP servers.</li>
 </ul>
 
-<h2>If it is the builds and tests</h2>
+<h2 id="if-it-is-the-builds-and">If it is the builds and tests</h2>
 <p>Most test runners and compilers size themselves to the whole machine. That is fine once. Three sessions running <code>pytest -n auto</code> on a 10-core Mac start 30 workers, and none of them knows about the others. Separate <a href="/loadcap/git-worktrees-parallel-agents/">git worktrees</a> do not change that.</p>
 
 <h3>Start fewer workers</h3>
@@ -88,7 +99,7 @@ export CARGO_BUILD_JOBS=3</code></pre></div>
 <div class="code"><pre tabindex="0"><code>export CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=3</code></pre></div>
 <div class="code"><pre tabindex="0"><code>[agents]
 max_concurrent_threads_per_session = 3</code></pre></div>
-<p>Both limits count per session, so three sessions can still run three times as many. References: <a href="https://code.claude.com/docs/en/env-vars">Claude Code</a>, <a href="https://learn.chatgpt.com/docs/config-file/config-reference">Codex</a>.</p>
+<p>Both limits count per session, so three sessions can still run three times as many. <a href="/loadcap/claude-code-subagents-memory/">What Claude Code subagents cost, and how to keep builds out of them</a>. References: <a href="https://code.claude.com/docs/en/env-vars">Claude Code</a>, <a href="https://learn.chatgpt.com/docs/config-file/config-reference">Codex</a>.</p>
 
 <h3 id="lock">Run one heavy command at a time</h3>
 <p>macOS 27 includes <code>lockf</code>, which runs a command while holding a lock file. A second command with the same lock waits for the first. Save this as <code>heavy</code> somewhere on your <code>PATH</code> and make it executable:</p>
@@ -104,12 +115,14 @@ browser run with `heavy`, for example `heavy npm run build`.
 Pass this rule to subagents.</code></pre></div>
 
 <section class="with">
-<h2>Where loadcap fits</h2>
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
 <p>A lock allows one job at a time, even when three small ones would fit. <a href="/loadcap/">loadcap</a> does the same thing with numbers: each command says how many cores and how much memory it needs, and it runs as soon as that is free.</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 --label "build" -- npm run build</code></pre></div>
 <p>It also adds the rule to your agents’ instructions for you, and stops the least important job if memory still runs short. It does nothing about an agent process that has grown too large.</p>
 </section>
 <p class="meta">Commands checked on macOS 27.2 with Apple silicon, 25 December 2026. Lock script checked again in Codex’s sandbox on 28 December.</p>
+</div>
+</div>
 </article></main>
 <footer class="foot"><div class="wrap">
   <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>

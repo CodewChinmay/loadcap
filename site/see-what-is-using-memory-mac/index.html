@@ -16,10 +16,9 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#f1f4f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#00463c">
 <link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/loadcap/assets/fonts/archivo-condensed.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/loadcap/assets/site.css">
 <script src="/loadcap/assets/site.js" defer></script>
 <script type="application/ld+json">
@@ -31,7 +30,7 @@
   "url": "https://ibrahem-al.github.io/loadcap/see-what-is-using-memory-mac/",
   "image": "https://ibrahem-al.github.io/loadcap/og.png",
   "datePublished": "2026-12-25",
-  "dateModified": "2026-12-25",
+  "dateModified": "2026-12-30",
   "inLanguage": "en",
   "author": {
     "@type": "Person",
@@ -44,7 +43,7 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="wrap">
-  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
   <nav aria-label="Main">
     <a href="/loadcap/#install">Install</a>
     <a href="/loadcap/#how">How it works</a>
@@ -52,13 +51,28 @@
     <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
   </nav>
 </div></header>
-<main id="main" class="guide"><article>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
 <h1>See what is using memory on a Mac, from the terminal</h1>
 <div class="answer">
 <p>Run <code>top -l 1 -o mem -n 15 -stats pid,ppid,mem,cmprs,command</code>. The <code>MEM</code> column is each process’s memory footprint, and it includes memory that macOS has compressed. <code>ps</code> leaves that part out, so it can miss the real culprit.</p>
 </div>
-
-<h2>The biggest processes right now</h2>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#the-biggest-processes-right-now">The biggest processes right now</a></li>
+<li><a href="#totals-for-each-program">Totals for each program</a></li>
+<li><a href="#why-ps-and-activity-monitor-disagree">Why ps and Activity Monitor disagree</a></li>
+<li><a href="#is-the-mac-really-short-of">Is the Mac really short of memory?</a></li>
+<li><a href="#look-inside-one-process">Look inside one process</a></li>
+<li><a href="#once-you-have-found-it">Once you have found it</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="the-biggest-processes-right-now">The biggest processes right now</h2>
 <div class="code"><pre tabindex="0"><code>top -l 1 -o mem -n 15 -stats pid,ppid,mem,cmprs,command</code></pre></div>
 <ul>
 <li><code>MEM</code>: the physical memory footprint of the process.</li>
@@ -66,7 +80,7 @@
 <li><code>PPID</code>: the process that started it. Follow this to find the terminal or agent behind a stray <code>node</code>.</li>
 </ul>
 
-<h2>Totals for each program</h2>
+<h2 id="totals-for-each-program">Totals for each program</h2>
 <p>Ten workers of 500 MB hide well in a list. This adds up all processes with the same name:</p>
 <div class="code"><pre tabindex="0"><code>ps -axo rss=,comm= | awk '
   {m=$1; $1=""; sub(/.*\//,""); s[$0]+=m; n[$0]++}
@@ -74,27 +88,27 @@
 ' | sort -rn | head</code></pre></div>
 <p>The columns are memory, number of processes, and name. Treat the total as a rough guide: <code>rss</code> counts shared memory once for each process and does not count compressed memory.</p>
 
-<h2>Why ps and Activity Monitor disagree</h2>
+<h2 id="why-ps-and-activity-monitor-disagree">Why ps and Activity Monitor disagree</h2>
 <p><code>ps</code> prints <code>rss</code>, the part of a process that is in RAM at this moment. When memory gets tight, macOS compresses pages that have not been used for a while, and they drop out of <code>rss</code>. On the Mac used to check this page, one idle process had a footprint of 8.8 GB, and 8.7 GB of that was compressed. It was the largest process on the machine, and it was not among the top entries in <code>ps</code>.</p>
 <p>Also, <code>ps aux --sort=-%mem</code>, which many answers suggest, works on Linux only. On macOS, use <code>ps aux -m</code> to sort by memory.</p>
 
-<h2>Is the Mac really short of memory?</h2>
+<h2 id="is-the-mac-really-short-of">Is the Mac really short of memory?</h2>
 <p>Little free memory is normal, because macOS uses spare memory for caching. Look at pressure and swap instead:</p>
 <div class="code"><pre tabindex="0"><code>memory_pressure -Q
 sysctl vm.swapusage
 sysctl kern.memorystatus_vm_pressure_level</code></pre></div>
 <ul>
 <li>The first prints the percentage of memory that is still available.</li>
-<li>The second prints how much swap is in use. A steady number is fine. A number that climbs while you work is the reason the Mac feels slow.</li>
+<li>The second prints how much swap is in use. A steady number is fine. A number that climbs while you work is the reason the Mac feels slow, and can end with <a href="/loadcap/mac-out-of-application-memory/">“Your system has run out of application memory”</a>.</li>
 <li>The third prints 1 for normal, 2 for warning and 4 for critical.</li>
 </ul>
 <p>The same information is in the Memory tab of Activity Monitor, as the memory pressure graph. Apple explains <a href="https://support.apple.com/guide/activity-monitor/view-memory-usage-actmntr1004/mac">what each value means</a>.</p>
 
-<h2>Look inside one process</h2>
+<h2 id="look-inside-one-process">Look inside one process</h2>
 <div class="code"><pre tabindex="0"><code>footprint 12345</code></pre></div>
 <p>This splits the memory of process 12345 into categories. You need <code>sudo</code> for a process that is not yours.</p>
 
-<h2>Once you have found it</h2>
+<h2 id="once-you-have-found-it">Once you have found it</h2>
 <ul>
 <li>A process you do not need: <code>kill 12345</code> asks it to quit. Use <code>kill -9</code> only if it does not react.</li>
 <li>A build or test run that starts too many processes: <a href="/loadcap/limit-test-and-build-workers/">lower its worker count</a>.</li>
@@ -102,10 +116,12 @@ sysctl kern.memorystatus_vm_pressure_level</code></pre></div>
 </ul>
 
 <section class="with">
-<h2>Where loadcap fits</h2>
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
 <p>If the answer turns out to be several builds and test suites from coding agents at the same time, <a href="/loadcap/">loadcap</a> can queue them so that each waits until its memory is free. <code>loadcap status</code> then shows free memory, swap and every job it runs. If the answer is a browser or one large app, you do not need loadcap.</p>
 </section>
 <p class="meta">Commands checked on macOS 27.2 with Apple silicon, 25 December 2026.</p>
+</div>
+</div>
 </article></main>
 <footer class="foot"><div class="wrap">
   <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>

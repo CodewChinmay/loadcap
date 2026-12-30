@@ -6037,10 +6037,11 @@ def test_80_the_fan_monitor_is_started_read_and_restarted_at_most_once_a_minute(
     helper = os.path.join(TMP, "fake-fanwatch")
     starts = os.path.join(TMP, "fake-fanwatch.starts")
     with open(helper, "w") as f:
-        f.write("#!%s\nimport json, sys, time\nopen(%r, 'a').write(sys.argv[1] + '\\n')\n"
+        f.write('#!/bin/sh\n"exec" "%s" "$0" "$@"\n' % PY +       # (behind "#!" its path may have no space)
+                "import json, sys, time\nopen(%r, 'a').write(sys.argv[1] + '\\n')\n"
                 "print('garbage', flush=True)\n"
                 "print(json.dumps({'ts': time.time(), 'fans': [{'rpm': 2222, 'min': 1200, 'max': 5777}], 'thermal': 'nominal'}), flush=True)\n"
-                % (PY, starts))
+                % starts)
     os.chmod(helper, 0o755)
     old = (a.FANWATCH, core_mod.ALLOW_FANWATCH)
     a.core.fans = None

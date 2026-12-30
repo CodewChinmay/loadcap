@@ -2,21 +2,25 @@
 
 **A local queue for builds and tests across coding agents and terminals.**
 
-When several coding agents build at the same time, the machine can slow to a crawl or run out of memory.
-Put `loadcap run --` before a build or test command. Jobs run together when their CPU and RAM
-requests fit, and wait when they don't. Agents can [do this themselves](#how-agents-use-it).
+Several builds at once can slow a computer to a crawl or run it out of memory. Put `loadcap run --` before each one:
+it starts when its CPU and RAM requests fit, and waits when they don't. Agents can [do this themselves](#how-agents-use-it).
 
-In a [public Linux benchmark](docs/benchmark.md), the kernel killed 21 of 88 jobs started all at once, and none of the
-88 run through loadcap. When jobs would have fit anyway, [waiting only costs time](#benchmark).
+```bash
+brew install ibrahem-al/tap/loadcap
+```
+
+On macOS. [Linux and Windows](#install) · [Try the queue](#quickstart) · [When it helps, when it only costs time](#benchmark)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/assets/readme-demo-dark.svg">
-  <img src="site/assets/readme-demo-light.svg" width="830" alt="Three commands start at once in three git worktrees. loadcap has 8 cores to share and each command asks for 4: agents 1 and 2 run, agent 3 prints that it is queued, what it waits for and which job holds the cores. When a job ends, agent 3's build starts by itself.">
+  <img src="site/assets/readme-demo-light.svg" width="640" alt="Three commands start at once in three git worktrees. loadcap has 8 cores to share and each command asks for 4: agents 1 and 2 run, agent 3 prints that it is queued, what it waits for and which job holds the cores. When a job ends, agent 3's build starts by itself.">
 </picture>
-<sub>Real output in real time: `scripts/readme_demo.py` starts three commands of this repository in place of the agents.</sub>
+<br><sub>Real output in real time: <code>scripts/readme_demo.py</code> starts three commands of this repository in place of the agents.</sub>
 
 [![CI](https://github.com/Ibrahem-al/loadcap/actions/workflows/ci.yml/badge.svg)](https://github.com/Ibrahem-al/loadcap/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
+**Status:** first released in December 2026, one maintainer, [experimental on Windows](docs/faq.md#does-it-run-on-windows).
 
 ## Install
 
@@ -101,9 +105,12 @@ leaves every build alone, without a word, until you run `loadcap start`. Only `l
 Find a job ID with `loadcap status`, then use `loadcap pause <job_id>`, `loadcap resume <job_id>`,
 `loadcap stop <job_id>` or `loadcap cancel <job_id>`.
 
-![The loadcap dashboard with demo jobs](docs/assets/dashboard.png)
-<sub>The dashboard, with five clearly labelled demo jobs (each one a real `loadcap run` wrapping `sleep`)
-and a cap of 8 cores, so two run and three wait. Made with `scripts/demo_instance.py`.</sub>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dashboard-dark.png">
+  <img src="docs/assets/dashboard.png" alt="The loadcap dashboard: 2 jobs run and 3 are queued. The first in the queue, pytest, waits for 4 CPU cores because 7 of the cap of 8 are leased, and the page names the two jobs that hold them. Buttons pause or cancel a job.">
+</picture>
+<br><sub>The dashboard, scrolled down to the queue, with five clearly labelled demo jobs (each one a real <code>loadcap run</code> wrapping <code>sleep</code>)
+and a cap of 8 cores, so two run and three wait. Made with <code>scripts/demo_instance.py</code>.</sub>
 
 ## Other installs and upgrades
 
@@ -113,6 +120,9 @@ pipx and [uv](https://docs.astral.sh/uv/getting-started/installation/) work on m
 ```bash
 uv tool install git+https://github.com/Ibrahem-al/loadcap
 ```
+
+The Homebrew command above works on Linux too. With [mise](https://mise.jdx.dev), and uv or pipx: `mise use -g pypi:Ibrahem-al/loadcap`
+(mise offers a new release after 24 hours).
 
 <details>
 <summary>Install from a clone</summary>
@@ -128,7 +138,8 @@ The built dashboard is committed in `loadcap/dashboard`. To change it, run `cd w
 
 </details>
 
-**Upgrade** with `brew update` then `brew upgrade loadcap`, `pipx upgrade loadcap` or `uv tool upgrade loadcap`.
+**Upgrade** with `brew update` then `brew upgrade loadcap`, `pipx upgrade loadcap`, `uv tool upgrade loadcap`
+or `mise upgrade pypi:Ibrahem-al/loadcap`.
 If `pipx upgrade` changes nothing, you installed one fixed version (`...@v0.4.0`): run `pipx install --force git+https://github.com/Ibrahem-al/loadcap` once.
 If the tap still has an older version, check the [latest release](https://github.com/Ibrahem-al/loadcap/releases/latest).
 Run `loadcap init` again if you installed the service. Otherwise restart with `loadcap shutdown` and `loadcap start`.
@@ -140,7 +151,8 @@ Then run `loadcap doctor`: it says whether your agents' rules or hooks need an u
    For Cursor, run `loadcap agents uninstall --cursor .` in each project where you added the rule.
    For the plugin, run `codex plugin remove loadcap@loadcap` or `claude plugin uninstall loadcap@loadcap`.
 2. Run `loadcap uninstall` to remove the service. Add `--purge` to delete local data too.
-3. Use `brew uninstall loadcap`, `pipx uninstall loadcap` or `uv tool uninstall loadcap`.
+3. Use `brew uninstall loadcap`, `pipx uninstall loadcap`, `uv tool uninstall loadcap`
+   or `mise unuse -g pypi:Ibrahem-al/loadcap`.
    For a clone, run `pip uninstall loadcap` in the venv.
 
 ## How agents use it
@@ -161,7 +173,7 @@ The installer respects `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `GEMINI_CLI_HOME`, 
 what changed. The [rules](loadcap/agents/rules.md) cover jobs that use more than 2 cores or 2 GB,
 need a GPU or take over a minute. Agents are asked to pass them on to subagents. [Remove the rules](#uninstall).
 
-You can also [wrap a Make target or npm script](docs/agent-integration.md#shell-scripts-makefiles-and-npm-scripts), or a command in a cmux shortcut.
+You can also wrap a [Make target or npm script](docs/agent-integration.md#shell-scripts-makefiles-and-npm-scripts), a [just, mise or Task target](docs/agent-integration.md#just-mise-task-and-npm-with-a-fallback), or a command in a cmux shortcut.
 
 ### A hook that wraps commands for the agent
 

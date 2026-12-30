@@ -19,3 +19,12 @@ Only results that were actually measured are committed; each file says when and 
 `oversubscribed.py` measures the case loadcap is made for, on a throwaway Linux machine or a GitHub macOS runner only: it
 runs the machine out of memory on purpose. `machine_macos.py` is what it reads on macOS. `oversubscribed_report.py` turns its result files into the tables and the chart. Results, method
 and limits: [docs/benchmark.md](../docs/benchmark.md).
+
+## A short test behind three builds
+
+`short_test.py` measures how long a 2-second command waits when it arrives behind three 10-second ones and one may run at a time:
+all at once, behind a lock file, through loadcap, and through loadcap with `--priority 1`. The jobs only sleep.
+
+In [the result of 29 December 2026](results/short-test-20261229-214520.json) the Mac was overloaded by other work (load average 42 to 160).
+Round 3 of `loadcap-priority` did not queue: `loadcap run` printed "coordinator unavailable [...] running the command directly" for all four
+commands. It is kept in the file; without it the median for the test is 13.4 s instead of 12.5 s.

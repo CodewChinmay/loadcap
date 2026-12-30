@@ -1,6 +1,7 @@
 """`loadcap run --max-wait` and `--strict`: the command is not started, it says so, and a kept place is given back to the
 one who gave it up and to nobody else."""
 # ruff: noqa: F811 (fixtures that are imported)
+import argparse
 import json
 import os
 import signal
@@ -275,6 +276,17 @@ def test_what_is_recorded_when_the_coordinator_stays_away(world, run, monkeypatc
 
 
 # --------------------------------------------------------------------------------------------- the option, the lists
+@pytest.mark.parametrize("text,want", [("90", 90), ("90s", 90), ("5m", 300), ("1.5h", 5400), ("0", 0), ("0m", 0)])
+def test_seconds_with_a_unit(text, want):
+    assert run_max_wait.seconds(text) == want
+
+
+@pytest.mark.parametrize("text", ["-1", "-5m", "m", "5min", "inf", "nan", ""])
+def test_seconds_rejects(text):
+    with pytest.raises(argparse.ArgumentTypeError):
+        run_max_wait.seconds(text)
+
+
 def test_the_value(monkeypatch, capsys):
     def value(*argv):
         return cli.build_parser().parse_args(["run"] + list(argv) + ["--", "x"]).max_wait
@@ -284,6 +296,12 @@ def test_the_value(monkeypatch, capsys):
     assert value() is None
     monkeypatch.setenv("LOADCAP_MAX_WAIT", "90")
     assert value() == 90 and value("--max-wait", "5") == 5
+    assert value("--max-wait", "5m") == 300
+    monkeypatch.setenv("LOADCAP_MAX_WAIT", "5m")
+    assert value() == 300
+    with pytest.raises(SystemExit) as e:
+        value("--max-wait=")
+    assert e.value.code == 2
     assert run_max_wait.Limit(cli.build_parser().parse_args(["run", "--max-wait", "0", "--", "x"]), ["x"]).end is None
     for bad in ("soon", "-1", "nan", "inf"):
         monkeypatch.setenv("LOADCAP_MAX_WAIT", bad)

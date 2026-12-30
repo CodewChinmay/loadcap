@@ -16,10 +16,9 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#f1f4f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#00463c">
 <link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/loadcap/assets/fonts/archivo-condensed.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/loadcap/assets/site.css">
 <script src="/loadcap/assets/site.js" defer></script>
 <script type="application/ld+json">
@@ -31,7 +30,7 @@
   "url": "https://ibrahem-al.github.io/loadcap/codex-worktrees-cargo-target/",
   "image": "https://ibrahem-al.github.io/loadcap/og.png",
   "datePublished": "2026-12-28",
-  "dateModified": "2026-12-28",
+  "dateModified": "2026-12-30",
   "inLanguage": "en",
   "author": {
     "@type": "Person",
@@ -44,7 +43,7 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="wrap">
-  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
   <nav aria-label="Main">
     <a href="/loadcap/#install">Install</a>
     <a href="/loadcap/#how">How it works</a>
@@ -52,24 +51,39 @@
     <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
   </nav>
 </div></header>
-<main id="main" class="guide"><article>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
 <h1>Cargo in Codex worktrees: a full disk, waiting builds and tests that lie</h1>
 <div class="answer">
 <p>Every Codex worktree builds its own <code>target</code> folder, and that fills the disk. Do not point them all at one shared folder: builds then wait for each other, and <strong><code>cargo test</code> can pass without compiling your change</strong>. On a Mac, clone a finished <code>target</code> into each new worktree instead. It takes almost no space.</p>
 </div>
-
-<h2>See what takes the space</h2>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#see-what-takes-the-space">See what takes the space</a></li>
+<li><a href="#free-it-safely">Free it safely</a></li>
+<li><a href="#shared">Why one shared target folder is a trap</a></li>
+<li><a href="#clone-a-finished-target-folder-instead">Clone a finished target folder instead</a></li>
+<li><a href="#make-each-target-folder-smaller">Make each target folder smaller</a></li>
+<li><a href="#if-cargo-cannot-download-in-the">If Cargo cannot download in the sandbox</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="see-what-takes-the-space">See what takes the space</h2>
 <p>The ChatGPT desktop app keeps Codex worktrees in <code>~/.codex/worktrees</code>. This lists their build folders, largest last:</p>
 <div class="code"><pre tabindex="0"><code>find ~/.codex/worktrees -type d -name target -prune \
   -exec du -sm {} + | sort -n
 du -sh ~/.codex/sessions</code></pre></div>
 <p>The second command measures the session logs. They can be the real problem: one person found <a href="https://github.com/openai/codex/issues/34061">755 GiB there</a>. Deleting a log means you cannot resume that session.</p>
 
-<h2>Free it safely</h2>
+<h2 id="free-it-safely">Free it safely</h2>
 <p>In a worktree you want to keep, remove only the build output. The first line shows what would go, the second does it:</p>
 <div class="code"><pre tabindex="0"><code>cargo clean --dry-run
 cargo clean</code></pre></div>
-<p>To remove whole worktrees, archive their chats in the app or lower the limit under Settings, Worktrees. By default the app <a href="https://learn.chatgpt.com/docs/environments/git-worktrees">keeps the 15 most recent ones</a> and saves a snapshot of the work before it deletes one. A folder you delete by hand has no such snapshot.</p>
+<p>To remove whole worktrees, archive their chats in the app or lower the limit under Settings, Worktrees. By default the app <a href="https://learn.chatgpt.com/docs/environments/git-worktrees">keeps the 15 most recent ones</a> and saves a snapshot of the work before it deletes one. A folder you delete by hand has no such snapshot: <a href="/loadcap/git-worktrees-disk-space/#remove">check it for work first</a>.</p>
 
 <h2 id="shared">Why one shared target folder is a trap</h2>
 <p>Setting <code>CARGO_TARGET_DIR</code> to the same folder everywhere is the usual advice. Three things go wrong.</p>
@@ -95,13 +109,13 @@ test result: FAILED. 0 passed; 1 failed</code></pre>
 Caused by:
   Operation not permitted (os error 1)</code></pre>
 
-<h2>Clone a finished target folder instead</h2>
+<h2 id="clone-a-finished-target-folder-instead">Clone a finished target folder instead</h2>
 <p>APFS, the file system of the Mac, can copy a folder without copying its data. Only what changes later takes new space. Run this in a new worktree, after a build in your main checkout:</p>
 <div class="code"><pre tabindex="0"><code>main=$(git worktree list --porcelain |
   sed -n '1s/^worktree //p')
-cp -c -R "$main/target" . &amp;&amp; cargo clean --workspace
-cargo build</code></pre></div>
-<p>Keep the <code>cargo clean --workspace</code>. It removes the output of your own packages and leaves the dependencies. Without it, the clone has the same trap as a shared folder: in our test, the program printed the text of the other worktree.</p>
+cp -c -R "$main/target" . &amp;&amp; cargo clean --workspace &amp;&amp;
+  cargo build</code></pre></div>
+<p>Keep the <code>cargo clean --workspace</code>. It removes the output of your own packages and leaves the dependencies. Without it, the clone has the same trap as a shared folder: in our test, the program printed the text of the other worktree. The option needs Cargo 1.93 or newer. With an older one, run <code>cargo clean -p</code> with the name of each of your packages.</p>
 <p>We measured on an empty disk image, with a small program that uses <code>regex</code>, <code>serde</code> and <code>serde_json</code>:</p>
 <div class="tablewrap"><table>
 <thead><tr><th scope="col">New worktree</th><th scope="col">Extra disk space</th><th scope="col">First build</th></tr></thead>
@@ -112,7 +126,7 @@ cargo build</code></pre></div>
 <p><code>du</code> still shows the full size for each clone, because it does not know that the data is shared. <code>df</code> shows the truth.</p>
 <p>To have it done for every new worktree, put the lines into the <a href="https://learn.chatgpt.com/docs/environments/local-environment">setup script of a local environment</a> in the app. On Linux, <code>cp --reflink=auto -R</code> does the same on Btrfs and on XFS with reflinks. That is from the <a href="https://www.gnu.org/software/coreutils/manual/html_node/cp-invocation.html">manual</a>, we did not test it. On other file systems it makes a normal copy.</p>
 
-<h2>Make each target folder smaller</h2>
+<h2 id="make-each-target-folder-smaller">Make each target folder smaller</h2>
 <p>Much of a debug build is information for the debugger. The same program, built three ways:</p>
 <div class="tablewrap"><table>
 <thead><tr><th scope="col">Setting</th><th scope="col"><code>target</code></th><th scope="col">What you lose</th></tr></thead>
@@ -124,16 +138,18 @@ cargo build</code></pre></div>
 <div class="code"><pre tabindex="0"><code>export CARGO_PROFILE_DEV_DEBUG=line-tables-only</code></pre></div>
 <p>Or set <code>debug = "line-tables-only"</code> under <code>[profile.dev]</code> in <code>Cargo.toml</code>. The <a href="https://doc.rust-lang.org/cargo/reference/profiles.html#debug">Cargo book</a> lists the levels.</p>
 
-<h2>If Cargo cannot download in the sandbox</h2>
-<p>A new dependency fails with <code>Could not resolve host: index.crates.io</code>, because the default sandbox has no network. Run <code>cargo fetch</code> in a normal terminal. After that, builds in the sandbox work, with <code>--offline</code> if needed.</p>
+<h2 id="if-cargo-cannot-download-in-the">If Cargo cannot download in the sandbox</h2>
+<p>A new dependency fails with <code>Could not resolve host: index.crates.io</code>, because the default sandbox has no network. Run <code>cargo fetch</code> in a normal terminal. After that, builds in the sandbox work, with <code class="flag">--offline</code> if needed.</p>
 
 <section class="with">
-<h2>Where loadcap fits</h2>
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
 <p>Separate folders remove Cargo’s lock, and with it the only thing that kept two builds from running at once. If memory becomes the problem, <a href="/loadcap/">loadcap</a>, our open-source tool, lets a build start when the cores and memory it asks for are free:</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 2 --ram 4 -- cargo test -j 2</code></pre></div>
 <p>It does not free disk space and does not manage worktrees or <code>target</code> folders. With one build at a time you do not need it.</p>
 </section>
 <p class="meta">Commands and measurements from 28 December 2026: Cargo 1.101.0, Codex CLI 0.180.0 and its sandbox, macOS 27.2 with APFS. What the desktop app does with worktrees is from OpenAI’s documentation.</p>
+</div>
+</div>
 </article></main>
 <footer class="foot"><div class="wrap">
   <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>

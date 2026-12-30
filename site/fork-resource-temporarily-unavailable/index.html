@@ -16,10 +16,9 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#f1f4f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#00463c">
 <link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/loadcap/assets/fonts/archivo-condensed.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/loadcap/assets/site.css">
 <script src="/loadcap/assets/site.js" defer></script>
 <script type="application/ld+json">
@@ -44,7 +43,7 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="wrap">
-  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
   <nav aria-label="Main">
     <a href="/loadcap/#install">Install</a>
     <a href="/loadcap/#how">How it works</a>
@@ -52,13 +51,28 @@
     <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
   </nav>
 </div></header>
-<main id="main" class="guide"><article>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
 <h1>“fork: Resource temporarily unavailable” and “too many open files” while agents build</h1>
 <div class="answer">
 <p><code>fork: Resource temporarily unavailable</code> (<code>EAGAIN</code>) usually means that your user has too many <strong>processes</strong>. <code>Too many open files</code> (<code>EMFILE</code>) means that <strong>one process</strong> has too many files open. Find what is multiplying and stop that. On a current Mac, the limits in older guides can be lower than the ones you already have.</p>
 </div>
-
-<h2>Which limit is it?</h2>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#which-limit-is-it">Which limit is it?</a></li>
+<li><a href="#no-fork">When you cannot start any command</a></li>
+<li><a href="#processes">Find what multiplies</a></li>
+<li><a href="#files">Too many open files: raise the soft limit, in the right shell</a></li>
+<li><a href="#watch">“EMFILE: too many open files, watch”</a></li>
+<li><a href="#old">Before you copy an old sysctl recipe</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="which-limit-is-it">Which limit is it?</h2>
 <div class="tablewrap"><table>
 <thead><tr><th scope="col">Message</th><th scope="col">What is full</th><th scope="col">Counted for</th></tr></thead>
 <tbody>
@@ -93,7 +107,7 @@ ps -o pid,ppid,etime,command -p 12345   # one of them</code></pre></div>
 ulimit -u
 systemctl show "user-$(id -u).slice" \
   -p TasksCurrent -p TasksMax</code></pre></div>
-<p>In a container, compare <code>pids.current</code> and <code>pids.max</code> in <code>/sys/fs/cgroup</code>. Docker sets the second one with <a href="https://docs.docker.com/reference/cli/docker/container/run/"><code>--pids-limit</code></a>.</p>
+<p>In a container, compare <code>pids.current</code> and <code>pids.max</code> in <code>/sys/fs/cgroup</code>. Docker sets the second one with <a href="https://docs.docker.com/reference/cli/docker/container/run/"><code class="flag">--pids-limit</code></a>.</p>
 
 <h2 id="files">Too many open files: raise the soft limit, in the right shell</h2>
 <p>There are two limits: the <strong>soft</strong> one applies, and a program may raise it up to the <strong>hard</strong> one. macOS starts programs with a soft limit of 256 and no hard limit; <code>launchctl limit maxfiles</code> shows both. Your terminal may have a different one:</p>
@@ -123,12 +137,14 @@ sudo sysctl fs.inotify.max_user_instances=512   # until restart</code></pre></di
 <p>Many answers for macOS set <code>kern.maxprocperuid</code> or install a <code>limit.maxproc.plist</code>. A <a href="https://gist.github.com/tombigel/d503800a282fcadbee14b537735d202c">much-copied one, written for Yosemite</a>, sets 2,048 processes. That is a fifth of what this Mac allows without any change. Look at your own numbers first.</p>
 
 <section class="with">
-<h2>Where loadcap fits</h2>
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
 <p><a href="/loadcap/">loadcap</a>, our open-source tool, does not count processes or open files and cannot stop a loop. It helps if the number comes from several builds and test runs with <a href="/loadcap/limit-test-and-build-workers/">one worker per core each</a>. They then start when their cores and memory are free:</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 -- npm test</code></pre></div>
 <p>If one program is the cause, fix that one.</p>
 </section>
 <p class="meta">Run on 28 December 2026 with macOS 27.2.1 on Apple silicon, bash, zsh, Node 24.22, Python 3.9 and OpenJDK 27. We lowered the limits of a test shell and did not fill the real ones. We ran no Linux command; those come from the linked manual pages. The limit of 4,097 watched paths is from the report.</p>
+</div>
+</div>
 </article></main>
 <footer class="foot"><div class="wrap">
   <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>

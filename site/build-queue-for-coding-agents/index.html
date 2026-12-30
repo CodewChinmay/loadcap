@@ -16,10 +16,9 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#f1f4f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#00463c">
 <link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/loadcap/assets/fonts/archivo-condensed.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/loadcap/assets/site.css">
 <script src="/loadcap/assets/site.js" defer></script>
 <script type="application/ld+json">
@@ -44,7 +43,7 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="wrap">
-  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
   <nav aria-label="Main">
     <a href="/loadcap/#install">Install</a>
     <a href="/loadcap/#how">How it works</a>
@@ -52,14 +51,25 @@
     <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
   </nav>
 </div></header>
-<main id="main" class="guide"><article>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
 <h1>Which build queue should coding agents share?</h1>
 <div class="answer">
 <p><strong>One build at a time?</strong> Use a lock file. For two similar builds from different terminals, use GNU <code>sem</code>. If you want to close the terminal and come back later, use Task Spooler or Pueue.</p>
 <p>If a link step takes ten times the memory of a test, counting jobs can let two linkers start together. Choose Robosled for a memory budget, or loadcap, our own tool, to reserve cores as well.</p>
 </div>
-
-<h2>Three builds, room for two</h2>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#three-builds-room-for-two">Three builds, room for two</a></li>
+<li><a href="#what-to-run-in-each-terminal">What to run in each terminal</a></li>
+<li><a href="#sandbox">What changes inside Codex?</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="three-builds-room-for-two">Three builds, room for two</h2>
 <p>We ran three short commands that logged their start and end around a sleep. With a single lock they ran one by one. With each of the other seven tools, two overlapped and the third waited. Then we ran a command that exited with <code>7</code>, as a failed test might.</p>
 <p>The last column shows whether the queue worked in the <a href="#sandbox">Codex workspace sandbox on a Mac</a>. “Move state” means the queue needed a writable folder inside the workspace.</p>
 <div class="tablewrap"><table>
@@ -77,7 +87,7 @@
 <p><strong>If the terminal goes away.</strong> We simulated a hangup with <code>SIGHUP</code> to the third command’s process group. Only Task Spooler and Pueue still ran the job. In both cases we had submitted it and were waiting for the result. Make had one process group for the whole build, so the hangup also stopped both running recipes.</p>
 <p><strong>If a build dies.</strong> In a separate run we sent <code>SIGKILL</code> to the first running job itself. Every queue let another job start except Make, which treated the kill as a build failure. We left the wrappers and queue servers running.</p>
 
-<h2>What to run in each terminal</h2>
+<h2 id="what-to-run-in-each-terminal">What to run in each terminal</h2>
 <p>Our stand-in was <code>./job a</code>. Use <code>b</code> and <code>c</code> for the other two invocations, or replace the whole command with your build. To repeat the first test, save this as <code>job</code> and run <code>chmod +x job</code>.</p>
 <div class="code"><pre tabindex="0"><code>#!/bin/sh
 echo "$1 $$ start" &gt;&gt;events
@@ -92,7 +102,7 @@ exit "${3:-0}"</code></pre></div>
 
 <h3>Two at a time with GNU sem</h3>
 <div class="code"><pre tabindex="0"><code>sem --fg --id builds -j 2 ./job a</code></pre></div>
-<p>Give every terminal the same <code>--id</code> and count. Keep <code>--fg</code> so the agent waits and gets the result. No queue server is needed. <a href="https://www.gnu.org/software/parallel/">GNU Parallel</a> includes <code>sem</code> (<a href="https://ftp.gnu.org/gnu/parallel/">20261122, November 2026</a>).</p>
+<p>Give every terminal the same <code class="flag">--id</code> and count. Keep <code class="flag">--fg</code> so the agent waits and gets the result. No queue server is needed. <a href="https://www.gnu.org/software/parallel/">GNU Parallel</a> includes <code>sem</code> (<a href="https://ftp.gnu.org/gnu/parallel/">20261122, November 2026</a>).</p>
 
 <h3>One build tree with GNU Make</h3>
 <div class="code"><pre tabindex="0"><code>make -j2</code></pre></div>
@@ -127,9 +137,11 @@ pueue status</code></pre></div>
 <p>We kept the home folder outside the project and ran commands with the normal workspace permissions:</p>
 <div class="code"><pre tabindex="0"><code>codex sandbox -c 'sandbox_mode="workspace-write"' -- make -j2</code></pre></div>
 <p>Both queue servers were running, but Codex denied connections to their sockets. The lock in the working folder worked. So did Make and loadcap.</p>
-<p>Three tools needed a writable place for their files. With state under the home folder, <code>sem</code> had not started the job after ten seconds, agent-slots could not open its lock, and Robosled with <code>--strict</code> returned 75. <strong>Without that flag Robosled ran the job outside the budget</strong> and printed a warning.</p>
+<p>Three tools needed a writable place for their files. With state under the home folder, <code>sem</code> had not started the job after ten seconds, agent-slots could not open its lock, and Robosled with <code class="flag">--strict</code> returned 75. <strong>Without that flag Robosled ran the job outside the budget</strong> and printed a warning.</p>
 <p>We repeated the test with <code>PARALLEL_HOME</code>, <code>SLOTS_HOME</code> or <code>ROBOSLED_STATE_DIR</code> pointing to a separate writable folder in the test workspace. All three then queued the jobs. Put the pool configuration in the new agent-slots folder too. If every worktree uses its own folder, each gets a separate queue.</p>
 <p class="meta">Tested 28 December 2026 on macOS 27.2.1 with Codex CLI 0.180.0. We used the sandbox command alone, without an agent session. AI helped run the tests and write this guide.</p>
+</div>
+</div>
 </article></main>
 <footer class="foot"><div class="wrap">
   <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>

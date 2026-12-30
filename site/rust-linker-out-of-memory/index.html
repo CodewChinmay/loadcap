@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rust: “ld terminated with signal 9” and linker memory in Cargo</title>
+<meta name="description" content="Find out whether the linker or rustc was killed, which linker you use, and what LLD, less debug info, LTO and cargo -j change. Measured on one program.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/rust-linker-out-of-memory/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/rust-linker-out-of-memory/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Rust: “ld terminated with signal 9” and linker memory in Cargo">
+<meta property="og:description" content="Find out whether the linker or rustc was killed, which linker you use, and what LLD, less debug info, LTO and cargo -j change. Measured on one program.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Cargo runs out of memory while linking",
+  "description": "Find out whether the linker or rustc was killed, which linker you use, and what LLD, less debug info, LTO and cargo -j change. Measured on one program.",
+  "url": "https://ibrahem-al.github.io/loadcap/rust-linker-out-of-memory/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Cargo runs out of memory while linking</h1>
+<div class="answer">
+<p><code>ld terminated with signal 9 [Killed]</code> usually means that Linux ran out of memory and ended the linker. Run the command again with <code>-j 1</code>, so that only one program is linked at a time. Then check which linker you use: for our test program, <strong>GNU ld needed 1.2 GB of its own memory and LLD 0.3 GB</strong>.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#was-it-the-linker-or-the">Was it the linker or the compiler?</a></li>
+<li><a href="#which">See which linker you use</a></li>
+<li><a href="#what-each-change-saves">What each change saves</a></li>
+<li><a href="#tests">Link fewer programs at once</a></li>
+<li><a href="#lto">In a release build, look at LTO</a></li>
+<li><a href="#on-a-mac">On a Mac</a></li>
+<li><a href="#several-checkouts-or-agents">Several checkouts or agents</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="was-it-the-linker-or-the">Was it the linker or the compiler?</h2>
+<p>The end of the message tells you. They need different fixes.</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Message</th><th scope="col">What was killed</th><th scope="col">Try first</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>linking with `cc` failed</code> and <code>ld terminated with signal 9</code></th><td data-l="What was killed">The linker</td><td data-l="Try first"><a href="#which">Another linker</a>, fewer links at once</td></tr>
+<tr><th scope="row"><code>could not compile</code> and <code>(signal: 9, SIGKILL: kill)</code></th><td data-l="What was killed"><code>rustc</code></td><td data-l="Try first"><a href="#lto">No fat LTO</a>, a lower <code class="flag">-j</code></td></tr>
+</tbody></table></div>
+<p>To make sure that memory was the reason, <a href="/loadcap/exit-code-137-killed/">ask the kernel</a>. If the linker stops with another message, such as <code>undefined symbol</code>, this page does not apply.</p>
+
+<h2 id="which">See which linker you use</h2>
+<p>Since <a href="https://blog.rust-lang.org/2025/09/18/Rust-1.90.0/">Rust 1.90</a>, LLD is the default for <code>x86_64-unknown-linux-gnu</code>. Older versions, other targets such as ARM, and projects with their own linker settings can still use GNU ld. Look into a program that you have built on Linux:</p>
+<div class="code"><pre tabindex="0"><code>readelf -p .comment target/debug/my-app</code></pre></div>
+<p>LLD writes a line like <code>Linker: LLD 23.1.7</code>, and mold writes <code>mold 3.1.0</code>. GNU ld left no line of its own in our test.</p>
+<p>To change it, install <code>lld</code> or <a href="https://github.com/rui314/mold"><code>mold</code></a> from your distribution and put this in <code>.cargo/config.toml</code>, with your own target:</p>
+<div class="code"><pre tabindex="0"><code>[target.aarch64-unknown-linux-gnu]
+rustflags = ["-Clink-arg=-fuse-ld=lld"]   # or mold</code></pre></div>
+<p>Cargo builds everything again after this change. If the environment variable <code>RUSTFLAGS</code> is set, <a href="https://doc.rust-lang.org/cargo/reference/config.html#buildrustflags">Cargo ignores this entry</a>, so run <code>readelf</code> again to see that it worked.</p>
+
+<h2 id="what-each-change-saves">What each change saves</h2>
+<p>We linked one program for x86-64 Linux: a small web server with <code>axum</code>, <code>reqwest</code> and <code>wasmtime</code>, 303 MB as a debug build. These are the peaks of the linker’s own memory. Mapped files come on top. With them, the first row is 1492 MB for GNU ld, 1348 MB for LLD and 1298 MB for mold. When memory is short, the system can drop mapped files or write them to disk. The linker’s own memory can only go to swap, if there is any.</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Debug build</th><th scope="col">GNU ld</th><th scope="col">LLD</th><th scope="col">mold</th></tr></thead>
+<tbody>
+<tr><th scope="row">Default</th><td data-l="GNU ld">1184 MB</td><td data-l="LLD">307 MB</td><td data-l="mold">261 MB</td></tr>
+<tr><th scope="row"><code>debug = "line-tables-only"</code></th><td data-l="GNU ld">849 MB</td><td data-l="LLD">254 MB</td><td data-l="mold">173 MB</td></tr>
+<tr><th scope="row"><code>split-debuginfo = "unpacked"</code></th><td data-l="GNU ld">846 MB</td><td data-l="LLD">246 MB</td><td data-l="mold">168 MB</td></tr>
+<tr><th scope="row"><code>debug = false</code>, dependencies only</th><td data-l="GNU ld">775 MB</td><td data-l="LLD">247 MB</td><td data-l="mold">166 MB</td></tr>
+<tr><th scope="row"><code>debug = false</code></th><td data-l="GNU ld">757 MB</td><td data-l="LLD">241 MB</td><td data-l="mold">165 MB</td></tr>
+</tbody></table></div>
+<p>Changing the linker saved more of this memory than removing all debug information. Less debug information also makes the mapped files smaller. If you must stay with GNU ld, its option <a href="https://sourceware.org/binutils/docs/ld/Options.html"><code class="flag">--no-keep-memory</code></a> brought the default down to 944 MB: <code>-Clink-arg=-Wl,--no-keep-memory</code>.</p>
+<p>Turning it off for dependencies only is a good compromise. Your own code can still be debugged, and the <code>target</code> folder shrinks too. In <code>Cargo.toml</code>:</p>
+<div class="code"><pre tabindex="0"><code>[profile.dev.package."*"]
+debug = false</code></pre></div>
+<p>The Cargo book explains the <a href="https://doc.rust-lang.org/cargo/reference/profiles.html#debug">levels of debug information</a> and <a href="https://doc.rust-lang.org/cargo/reference/profiles.html#split-debuginfo"><code>split-debuginfo</code></a>.</p>
+
+<h2 id="tests">Link fewer programs at once</h2>
+<p>Cargo makes a separate program from every file directly in <code>tests/</code>, and each one contains your dependencies again. Eight small test files gave us eight programs of 283 MB. With GNU ld each link took 1.1 GB, and with <code>-j 2</code> two ran at the same time.</p>
+<p>Cargo has <a href="https://github.com/rust-lang/cargo/issues/9157">no separate limit for linkers</a>. <code class="flag">-j</code> covers compiling too, so <code>-j 1</code> makes the whole build slow. For a package with a library, do it in two steps:</p>
+<div class="code"><pre tabindex="0"><code>cargo test --no-run --lib     # dependencies, all cores
+cargo test --no-run -j 1      # the rest, one at a time
+cargo test</code></pre></div>
+<p>The first step compiles the dependencies and links one test program. In our test, the second linked the other ten one after another. In a workspace, add <code class="flag">--workspace</code> to each line. The first step then links one program for each library, so give it a <code class="flag">-j</code> too if that is already too much.</p>
+<p>The lasting fix is <a href="https://doc.rust-lang.org/cargo/reference/cargo-targets.html#integration-tests">one integration test with modules</a>: move the files to <code>tests/all/</code> and name them in <code>tests/all/main.rs</code> with <code>mod</code>. Then there is one program to link.</p>
+<p>Examples in documentation are <a href="https://github.com/rust-lang/rust/issues/97551">compiled outside the <code class="flag">-j</code> limit</a>. Use <code>cargo test --doc -- --test-threads=1</code> for them. The 2024 edition <a href="https://doc.rust-lang.org/edition-guide/rust-2024/rustdoc-doctests.html">combines most of them into one program</a>.</p>
+
+<h2 id="lto">In a release build, look at LTO</h2>
+<p>With link-time optimization, <code>rustc</code> does the heavy work before the linker starts. Another linker does not help there. The same program with <code class="flag">--release</code>:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col"><code>lto</code></th><th scope="col">Last <code>rustc</code></th><th scope="col">GNU ld</th></tr></thead>
+<tbody>
+<tr><th scope="row">Not set</th><td data-l="Last rustc">105 MB</td><td data-l="GNU ld">370 MB</td></tr>
+<tr><th scope="row"><code>"thin"</code></th><td data-l="Last rustc">487 MB</td><td data-l="GNU ld">264 MB</td></tr>
+<tr><th scope="row"><code>"fat"</code> or <code>true</code></th><td data-l="Last rustc">1822 MB</td><td data-l="GNU ld">110 MB</td></tr>
+</tbody></table></div>
+<p>To try a build without changing the project: <code>CARGO_PROFILE_RELEASE_LTO=thin cargo build --release</code>.</p>
+
+<h2 id="on-a-mac">On a Mac</h2>
+<p>Apple’s linker leaves the debug information in the object files. For the same program it peaked at 595 MB, mapped files included, and at 527 MB with <code>debug = false</code>. Less debug information saves disk space there, but little memory. Limit how many builds and links run at once instead.</p>
+
+<h2 id="several-checkouts-or-agents">Several checkouts or agents</h2>
+<p><code class="flag">-j</code> counts for one Cargo command. Three terminals with <code>-j 4</code> can start twelve linkers. In one checkout, Cargo’s <a href="/loadcap/cargo-build-directory-lock/">lock on the build directory</a> prevents that. Separate checkouts have separate locks. Do not join them in one <code>target</code> folder for this: <a href="/loadcap/codex-worktrees-cargo-target/#shared">tests can then run the wrong code</a>. Set a lower number for all of them in <code>~/.cargo/config.toml</code>, as <a href="/loadcap/limit-test-and-build-workers/#cargo"><code>jobs</code> under <code>[build]</code></a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>If each build fits alone but not together, <a href="/loadcap/">loadcap</a>, our open-source tool, lets one wait until the cores and memory it asks for are free. Replace 4 GB with what your build needs:</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --cpu 2 --ram 4 -- cargo test -j 2</code></pre></div>
+<p>It does not make a link smaller and does not limit the linkers inside one build. If a single build is killed, use the settings above.</p>
+</section>
+<p class="meta">Measured on 29 December 2026 with Rust 1.101.0, GNU ld 2.46.1, LLD 23.1.8 and mold 3.1.0. The Linux programs were linked on a Mac with a cross compiler, one run for each figure, so expect somewhat different numbers on Linux. How doc tests are compiled is from the linked pages.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

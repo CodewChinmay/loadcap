@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>“Your system has run out of application memory” during a build</title>
+<meta name="description" content="Why macOS shows this window during a build even with green memory pressure, what to close first, how to see swap grow, and why you should not delete swap files.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/mac-out-of-application-memory/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/mac-out-of-application-memory/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="“Your system has run out of application memory” during a build">
+<meta property="og:description" content="Why macOS shows this window during a build even with green memory pressure, what to close first, how to see swap grow, and why you should not delete swap files.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "“Your system has run out of application memory” during a build",
+  "description": "Why macOS shows this window during a build even with green memory pressure, what to close first, how to see swap grow, and why you should not delete swap files.",
+  "url": "https://ibrahem-al.github.io/loadcap/mac-out-of-application-memory/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>“Your system has run out of application memory” during a build</h1>
+<div class="answer">
+<p>macOS ran out of memory, and of room to compress it or swap it to disk. Stop the build in its terminal: the window lists only apps, not <code>node</code> or <code>rustc</code>. If nothing is building, quit the largest app you do not need. Then run <code>df -h /System/Volumes/VM</code>. If only a few GB are available, <a href="#disk">free disk space</a>. If there is plenty, too much ran at once: <a href="#prevent">build with fewer workers</a> or close apps.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#while-the-window-is-open">While the window is open</a></li>
+<li><a href="#is-it-the-disk-or-the">Is it the disk or the memory?</a></li>
+<li><a href="#what-makes-macos-show-it">What makes macOS show it</a></li>
+<li><a href="#see-whether-your-build-is-the">See whether your build is the cause</a></li>
+<li><a href="#prevent">Stop it from coming back</a></li>
+<li><a href="#what-does-not-help">What does not help</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="while-the-window-is-open">While the window is open</h2>
+<ol>
+<li>Press Ctrl-C in the terminal that runs the build, or stop the coding agent’s command.</li>
+<li>Save your work in the apps that still react, then quit the largest one you do not need. An app marked as paused has been stopped by macOS, not closed. Force Quit loses its unsaved work.</li>
+<li>Find what is left. This includes processes the window does not show:</li>
+</ol>
+<div class="code"><pre tabindex="0"><code>top -l 1 -o mem -n 15 -stats pid,ppid,mem,cmprs,command</code></pre></div>
+<p>The biggest process may not be your build. An editor, a browser or Docker that has grown for days can take the room, and the build only adds the last part. Here is <a href="/loadcap/see-what-is-using-memory-mac/">how to read this list</a>.</p>
+
+<h2 id="is-it-the-disk-or-the">Is it the disk or the memory?</h2>
+<div class="code"><pre tabindex="0"><code>df -h /System/Volumes/VM
+sysctl vm.swapusage
+sysctl kern.memorystatus_vm_pressure_level</code></pre></div>
+<p>On a Mac with 64 GB of memory and no shortage:</p>
+<pre tabindex="0"><code>Filesystem      Size    Used   Avail Capacity ...
+/dev/disk3s6   926Gi   1.0Gi   182Gi     1%   ...
+vm.swapusage: total = 1024.00M  used = 166.94M  free = 857.06M  (encrypted)
+kern.memorystatus_vm_pressure_level: 1</code></pre>
+<ul>
+<li><strong><code>Avail</code></strong> is the space swap can still grow into. It is the same free space your files use.</li>
+<li><strong><code>total</code></strong> is the size of the swap files that exist now, not a limit. macOS adds files when it needs them, so a small <code>free</code> here is normal.</li>
+<li><strong>The last line</strong> is 1 for normal, 2 for warning and 4 for critical.</li>
+</ul>
+<p>Run them again while the next build is at its largest. Once a build has stopped, macOS can remove swap files, and the numbers look healthy again.</p>
+<p>Normal (green) memory pressure does not rule the window out. In <a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/osfmk/vm/vm_pageout.c">Apple’s source</a>, the step from normal to warning looks only at how much memory is available, not at whether swap can still grow.</p>
+
+<h2 id="what-makes-macos-show-it">What makes macOS show it</h2>
+<p>macOS first compresses memory, then writes compressed memory to swap files. Apple publishes the kernel’s source. In the version we read, for macOS 26, it acts in these cases:</p>
+<ul>
+<li>It <a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/osfmk/vm/vm_compressor_backing_store.c">could not create another swap file</a>, “likely due to disk space exhaustion”, or it has reached its limit of 100 files of up to 1 GB.</li>
+<li>The table that keeps track of compressed memory is nearly full. This can happen with free disk space left.</li>
+</ul>
+<p>Then <a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/kern/kern_proc.c">it looks for a process to act on</a>. If one process holds more than half of all compressed memory, it is normally killed, and that step does not open the window. Otherwise macOS acts on a large app that allows it, for example by pausing it, and <a href="https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/kern/kern_memorystatus.c">opens the window</a>. So the same shortage can also end as <a href="/loadcap/exit-code-137-killed/">“Killed” or exit code 137</a>.</p>
+
+<h2 id="see-whether-your-build-is-the">See whether your build is the cause</h2>
+<p>This counts what the whole Mac writes to swap while one command runs. Save it as <code>swapcheck.sh</code>:</p>
+<div class="code"><pre tabindex="0"><code>#!/bin/sh
+# sh swapcheck.sh npm run build
+swapouts() { vm_stat | awk '/Swapouts/ {print $2+0}'; }
+before=$(swapouts)
+"$@"
+code=$?
+pages=$(( $(swapouts) - before ))
+echo "$(( pages * $(pagesize) / 1048576 )) MB written to swap"
+exit $code</code></pre></div>
+<p>Run it once with nothing else going on, and once on a normal working day. If the first prints about 0 and the second prints thousands, the build fits alone but not next to everything else. If both are large, the build itself is too big for this Mac.</p>
+
+<h2 id="prevent">Stop it from coming back</h2>
+<ul>
+<li><strong>Start fewer workers.</strong> Ten compilers need about ten times the memory of one. Here is the setting for <a href="/loadcap/build-tools-use-fewer-cores/">build tools</a> and for <a href="/loadcap/limit-test-and-build-workers/">test runners</a>.</li>
+<li><strong>Do not overlap heavy commands.</strong> <a href="/loadcap/mac-slow-parallel-coding-agents/#lock">A two-line script</a> makes the second build wait for the first.</li>
+<li><strong>Restart what keeps growing.</strong> If the same app leads the list every day, quit it before a large build and report it to its makers.</li>
+<li><strong>Lower the memory of Docker’s virtual machine</strong> in Docker Desktop, under Settings, Resources, if you do not need all of it.</li>
+<li id="disk"><strong>Keep disk space free.</strong> Old build output is the easy part: <code>target</code>, <code>.next</code>, and Xcode’s <code>~/Library/Developer/Xcode/DerivedData</code>. Quit the build tool before you delete them. The next build starts from zero. Git worktrees each have their own: here is <a href="/loadcap/git-worktrees-disk-space/">what you can delete there</a>.</li>
+</ul>
+
+<h2 id="what-does-not-help">What does not help</h2>
+<ul>
+<li><strong>Deleting files in <code>/System/Volumes/VM</code>.</strong> They hold memory of running programs. macOS manages them itself.</li>
+<li><strong>Restarting only to empty swap.</strong> A restart does empty it, but macOS also frees swap when the program that filled it quits. The Mac above had written about 60 GB to swap in the day since its last restart, and only 167 MB was in use.</li>
+<li><strong><code>sudo purge</code>.</strong> It empties the disk cache. Its manual page says that it does not affect memory programs have allocated.</li>
+<li><strong>Turning swap off.</strong> The same build then runs out sooner.</li>
+<li><strong>A larger <code>--max-old-space-size</code>.</strong> It lets Node use more memory. It helps with <a href="/loadcap/javascript-heap-out-of-memory/">a different error</a>.</li>
+</ul>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>If the window comes when several builds or coding agents run together, <a href="/loadcap/">loadcap</a> can make them take turns. Each command says how much memory it needs and waits until that much is free:</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --ram 6 -- npm run build</code></pre></div>
+<p>It also watches swap, and when swap grows it can stop a low-priority job. The number is your estimate, so the Mac can still swap. loadcap does not free disk space, shrink an app that has grown, or make one build fit that is too large by itself.</p>
+</section>
+<p class="meta">Commands checked on macOS 27.2.1 with Apple silicon, 29 December 2026. We did not fill a Mac’s memory to bring up the window: what triggers it comes from Apple’s kernel source, version xnu-12377.121.6.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

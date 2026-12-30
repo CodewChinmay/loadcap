@@ -1,4 +1,4 @@
-# Agent integration
+# Use loadcap with Codex, Claude Code, Gemini CLI and Cursor
 
 loadcap only governs work that goes through it. Coding agents use it when their instructions tell them
 to run heavy commands with `loadcap run`. `loadcap agents` adds a short rules block to the instruction
@@ -426,7 +426,7 @@ Any agent that reads an instruction file can use the same text: paste the output
 
 | Agent | File for every project |
 |---|---|
-| [opencode](https://opencode.ai/docs/rules/) | `~/.config/opencode/AGENTS.md` |
+| [opencode](https://opencode.ai/docs/instructions/) | `~/.config/opencode/AGENTS.md` |
 | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-custom-instructions) | `~/.copilot/copilot-instructions.md` |
 | [Zed's own agent](https://zed.dev/docs/ai/instructions) | `~/.config/zed/AGENTS.md` |
 
@@ -500,7 +500,59 @@ npm scripts:
 }
 ```
 
-Estimate busy cores with `--cpu` and peak memory in GB with `--ram`. A command can exceed either
+### just, mise, Task and npm, with a fallback
+
+On macOS and Linux this line works in all four. It uses loadcap where it is installed and runs the command directly elsewhere:
+
+```bash
+$(command -v loadcap >/dev/null && echo loadcap run --cpu 4 --ram 6 --) npm run build
+```
+
+`justfile`:
+
+```just
+heavy := '$(command -v loadcap >/dev/null && echo loadcap run --cpu 4 --ram 6 --)'
+
+build:
+    {{heavy}} npm run build
+```
+
+`mise.toml`:
+
+```toml
+[tasks.build]
+run = "$(command -v loadcap >/dev/null && echo loadcap run --cpu 4 --ram 6 --) npm run build"
+```
+
+`Taskfile.yml`:
+
+```yaml
+version: '3'
+vars:
+  HEAVY: '$(command -v loadcap >/dev/null && echo loadcap run --cpu 4 --ram 6 --)'
+tasks:
+  build: '{{.HEAVY}} npm run build'
+```
+
+In `package.json`, put the `$(...)` part in front of the script's own command (`... next build`, not `npm run build`, which would
+call itself). In a Makefile, use `GOVERN` above.
+
+**Only one heavy target at a time.** loadcap starts what fits, so two targets of 4 cores can run together. Give each heavy target
+more than half of your cores (`--cpu 10` on a Mac with 18) and no two of them run at once, whichever terminal, project or runner
+starts them. The number depends on the machine, and a machine with fewer cores refuses it. Smaller jobs can still run beside it.
+If all your heavy targets are mise tasks, mise's own [`lock`](https://mise.jdx.dev/tasks/resource-locks.html) (since 2026.11.0) is enough: tasks with
+the same lock name wait for each other across terminals and projects.
+
+- **Wrap the heavy target, not the runner.** Targets that the runner starts side by side (`make -j`, just's `[parallel]`, `deps` in Task,
+  `depends` in mise) then queue one by one. With `loadcap run -- just ci` around them, they share the outer lease and run together.
+- **Exit codes.** just, mise and npm pass on the command's exit code, also [75 from `--max-wait`](#giving-up-after-a-while---max-wait).
+  make exits with 2 for every failure and Task with 201 (`task -x` passes the code on).
+
+Checked on macOS with just 1.60.0, mise 2026.12.21, Task 3.55.0, npm, and GNU Make 3.81 and 4.4.1.
+
+### Choosing the numbers
+
+Estimate busy cores with `--cpu` and peak memory in GB with `--ram` (`--ram 512M` works too). A command can exceed either
 estimate. The queue compares the request with free RAM minus headroom (15% of total RAM, bounded
 between 1.5 and 8 GB by default). A request above the machine’s core count, total RAM minus headroom
 or a configured cap is refused. `loadcap run` exits with status 1.
@@ -672,7 +724,7 @@ Left out on purpose:
 | [`CTEST_PARALLEL_LEVEL`](https://cmake.org/cmake/help/latest/envvar/CTEST_PARALLEL_LEVEL.html) | CTest is serial by default. |
 | `GOFLAGS=-p=N` | It replaces the flags stored with `go env -w`; `GOMAXPROCS` does the same job. |
 | [`PYTHON_CPU_COUNT`](https://docs.python.org/3/using/cmdline.html#envvar-PYTHON_CPU_COUNT), `OMP_NUM_THREADS`, `RAYON_NUM_THREADS` | They reach every program or library, not only build tools, and the number of threads can change numeric results. |
-| [`TURBO_CONCURRENCY`](https://turborepo.com/docs/reference/system-environment-variables) | It counts tasks, not cores. |
+| [`TURBO_CONCURRENCY`](https://turborepo.dev/docs/reference/system-environment-variables) | It counts tasks, not cores. |
 
 ## What agents see while they wait
 
@@ -855,7 +907,7 @@ args = ["mcp"]
 
 `codex mcp list` or `/mcp` shows it. If the coordinator uses another port, pass it on:
 `codex mcp add loadcap --env LOADCAP_PORT=7801 -- loadcap mcp`
-([Codex MCP documentation](https://developers.openai.com/codex/mcp)).
+([Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)).
 
 ### Claude Code
 

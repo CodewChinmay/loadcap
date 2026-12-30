@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>loadcap：让多个编程 Agent 的构建和测试排队运行</title>
+<meta name="description" content="同时开着几个 Codex 或 Claude Code，一起构建时电脑卡死、内存耗尽？loadcap 是免费开源的本地队列：CPU 和内存够用才启动，不够就等。安装、第一条命令和局限。">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/zh/">
+<link rel="alternate" hreflang="en" href="https://ibrahem-al.github.io/loadcap/">
+<link rel="alternate" hreflang="zh-Hans" href="https://ibrahem-al.github.io/loadcap/zh/">
+<link rel="alternate" hreflang="ja" href="https://ibrahem-al.github.io/loadcap/ja/">
+<link rel="alternate" hreflang="ko" href="https://ibrahem-al.github.io/loadcap/ko/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/zh/">
+<meta property="og:type" content="article">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="loadcap：让多个编程 Agent 的构建和测试排队运行">
+<meta property="og:description" content="同时开着几个 Codex 或 Claude Code，一起构建时电脑卡死、内存耗尽？loadcap 是免费开源的本地队列：CPU 和内存够用才启动，不够就等。安装、第一条命令和局限。">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="五个构建同时启动会超出内存上限；同样五个构建轮流运行则不会。">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "几个编程 Agent 同时构建，电脑卡死怎么办",
+  "description": "同时开着几个 Codex 或 Claude Code，一起构建时电脑卡死、内存耗尽？loadcap 是免费开源的本地队列：CPU 和内存够用才启动，不够就等。安装、第一条命令和局限。",
+  "url": "https://ibrahem-al.github.io/loadcap/zh/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "zh-Hans",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/zh/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="主导航">
+    <a href="/loadcap/zh/#install">安装</a>
+    <a href="/loadcap/zh/#limits">局限</a>
+    <a href="/loadcap/" lang="en" hreflang="en">English</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>几个编程 Agent 同时构建，电脑卡死怎么办</h1>
+<div class="answer">
+<p>让它们排队。在耗资源的命令前加上 <code>loadcap run --</code>：CPU 和内存够用就马上启动；不够就先等着，并告诉你在等什么，轮到时自动开始。</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">本页内容</h2>
+<ul>
+<li><a href="#part">问题出在哪里</a></li>
+<li><a href="#install">安装</a></li>
+<li><a href="#first">第一条命令</a></li>
+<li><a href="#agents">让 Agent 自己排队</a></li>
+<li><a href="#limits">局限</a></li>
+<li><a href="#measured">实测结果</a></li>
+<li><a href="#uninstall">卸载</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="part">问题出在哪里</h2>
+<p>你在三个 git worktree 里各开一个 Codex 或 Claude Code，它们几乎同时运行 <code>cargo test</code>、<code>next build</code> 和 <code>pytest</code>。单独跑都没问题，但它们互不知情，许多构建工具又默认用满所有核心。内存不够时，系统开始使用交换空间，整台电脑变卡；在 Linux 上，进程还可能直接被内核杀掉（退出码 137）。</p>
+<p><code>make -j4</code> 这类参数只管一个构建。loadcap 在本机运行一个协调进程，让所有终端和 Agent 共用一个队列。</p>
+<p>如果只跑一个构建也会耗尽内存，排队没有用，请先<a href="/loadcap/limit-test-and-build-workers/" hreflang="en">减少它的并行数</a>（英文）。</p>
+
+<h2 id="install">安装</h2>
+<p>macOS，用 Homebrew：</p>
+<div class="code"><pre tabindex="0"><code>brew install ibrahem-al/tap/loadcap</code></pre></div>
+<p>Linux，用 pipx 或 uv，需要 Python 3.9 或更高版本：</p>
+<div class="code"><pre tabindex="0"><code>pipx install git+https://github.com/Ibrahem-al/loadcap
+# 或者
+uv tool install git+https://github.com/Ibrahem-al/loadcap</code></pre></div>
+<p>Windows 也用 pipx 或 uv 安装，但目前只是<a href="#limits">实验性支持</a>。</p>
+<p>安装时要从 GitHub 和 PyPI 下载。如果连接不稳定，可以先在同一个终端里设置代理，把 7890 换成你的代理端口（macOS 和 Linux 的写法）：</p>
+<div class="code"><pre tabindex="0"><code>export https_proxy=http://127.0.0.1:7890</code></pre></div>
+<p>装好以后，排队不需要联网。loadcap 与本机协调进程通信时会绕过代理，不必为它设置 <code>no_proxy</code>。不需要 root 权限和账号，也没有遥测。</p>
+
+<h2 id="first">第一条命令</h2>
+<p>先看一次排队的效果：</p>
+<div class="code"><pre tabindex="0"><code>loadcap start
+loadcap doctor</code></pre></div>
+<p><code>doctor</code> 会启动两个很小的任务。第一个占用全部核心，所以第二个要等它结束。看到 <code>the second job runs</code> 就说明队列正常。</p>
+<p>然后在自己的项目里运行一个真正的构建：</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 --label "前端构建" -- npm run build</code></pre></div>
+<ul>
+<li><code>--cpu</code> 是预计使用的核心数，<code>--ram</code> 是预计的内存峰值，单位 GB。不写也可以：loadcap 会参考以前的运行记录或常见工具的一般用量，都没有时按 2 核、2 GB 计算。</li>
+<li>原命令的退出码会保留。按 Ctrl-C 可以退出排队。</li>
+<li><code>loadcap status</code> 列出正在运行和等待的任务，<code>loadcap pause</code>、<code>resume</code> 和 <code>stop</code> 加上任务 ID 可以暂停、继续和停止任务。</li>
+</ul>
+<p>只想试试的话，用 <code>loadcap shutdown</code> 关掉即可。打算长期使用，就运行 <code>loadcap init</code>，以后登录时会自动启动。</p>
+
+<h2 id="agents">让 Agent 自己排队</h2>
+<p>用哪个就运行哪一行，然后开一个新会话：</p>
+<div class="code"><pre tabindex="0"><code>loadcap agents install --codex
+loadcap agents install --claude
+loadcap agents install --gemini
+loadcap agents install --cursor .</code></pre></div>
+<p>这会在 Agent 的说明文件（如 <code>~/.codex/AGENTS.md</code>、<code>~/.claude/CLAUDE.md</code>）里加一段规则，修改前会先备份。<code>--cursor .</code> 只对当前项目有效。其他 Agent 只要会读取说明文件，就可以把 <code>loadcap agents show</code> 输出的规则粘贴进去。</p>
+<p>规则有时会被忘记。在 macOS 和 Linux 上，Codex 和 Claude Code 还可以装一个 hook，自动给它能识别的高负载命令加上 <code>loadcap run</code>：</p>
+<div class="code"><pre tabindex="0"><code>loadcap agents install --codex --claude --hooks</code></pre></div>
+<p>装完后，Codex 下次启动时会请你确认是否信任这个 hook。使用 hook 时请同时运行 <code>loadcap init</code>：协调进程没有启动时，hook 会直接放行命令，不会提示。</p>
+
+<h2 id="limits">局限</h2>
+<ul>
+<li><strong>它不会让构建变快。</strong>本来就能同时跑完的任务，排队反而更慢。只有内存不够用时，轮流运行才可能更早全部完成。</li>
+<li><strong><code>--cpu</code> 和 <code>--ram</code> 是估计值，不是硬限制。</strong>命令可能用得更多，电脑仍然可能用到交换空间。想在超出时终止命令，请加 <code>--max-ram 8</code>（仅限 macOS 和 Linux）。</li>
+<li><strong>没有经过 loadcap 的命令不会排队。</strong>规则可能被忘记，hook 也会跳过它没有把握的命令，以及你在 Agent 的权限规则里写明的命令。</li>
+<li><strong>内存紧张时，它可能停止正在运行的任务。</strong>先停止内存用量远超估计值的任务，再停止优先级最低的。被停止的构建需要重新运行。</li>
+<li><strong>排队时间算在 Agent 自己的命令超时里。</strong>等得太久，Agent 可能会放弃这条命令。</li>
+<li><strong>Agent 本身占用太多内存时，它帮不上忙。</strong>先<a href="/loadcap/mac-slow-parallel-coding-agents/" hreflang="en">查清是谁在占用</a>（英文）。</li>
+<li><strong>Windows 是实验性支持。</strong>可以排队、暂停和限制 CPU，但还没有 hook 和 <code>--max-ram</code>。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md#does-it-run-on-windows" hreflang="en">详细情况</a>（英文）。</li>
+<li><strong>项目还很新。</strong>2026 年 12 月首次发布，只有一位维护者。命令输出和文档目前都是英文。</li>
+</ul>
+
+<h2 id="measured">实测结果</h2>
+<p>在一台 4 核、16 GB 内存的 Linux 机器上，我们运行了几组总内存需求超过物理内存的任务，两种方式各 88 个。全部同时启动时，有 21 个被系统杀掉；通过 loadcap 运行时，一个也没有。下面是所有任务都成功所用的时间，被杀掉的任务会重新运行：</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">任务</th><th scope="col">同时启动</th><th scope="col">通过 loadcap</th></tr></thead>
+<tbody>
+<tr><th scope="row">4 个 VS Code 类型检查</th><td data-l="同时启动">219 秒</td><td data-l="通过 loadcap">120 秒</td></tr>
+<tr><th scope="row">6 个 Grafana 构建</th><td data-l="同时启动">191 秒</td><td data-l="通过 loadcap">175 秒</td></tr>
+<tr><th scope="row">6 个模拟任务，共需 24 GB</th><td data-l="同时启动">62 秒</td><td data-l="通过 loadcap">71 秒</td></tr>
+<tr><th scope="row">6 个模拟任务，共需 16.5 GB</th><td data-l="同时启动">47 秒</td><td data-l="通过 loadcap">66 秒</td></tr>
+</tbody></table></div>
+<p>时间是四次运行的中位数，用的是 0.2.0 之前的版本，并且事先写明了每个任务的用量。这里的真实构建其实是一个接一个运行的，用普通的循环脚本也应该差不多快。loadcap 的作用是让各自独立的 Agent 不必事先协调。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md" hreflang="en">测试方法和全部数据</a>（英文）。</p>
+
+<h2 id="uninstall">卸载</h2>
+<div class="code"><pre tabindex="0"><code>loadcap agents uninstall --all
+loadcap uninstall
+brew uninstall loadcap</code></pre></div>
+<p>第一行删除写进 Codex、Claude Code 和 Gemini CLI 的规则和 hook，第二行删除登录时自动启动的服务。Cursor 的规则要在每个项目里用 <code>loadcap agents uninstall --cursor .</code> 删除。不是用 Homebrew 安装的，最后一行换成 <code>pipx uninstall loadcap</code> 或 <code>uv tool uninstall loadcap</code>。</p>
+
+<p class="meta">本页对应 loadcap 0.5.0，由 AI 协助撰写。发现错误或不通顺的地方，请<a href="https://github.com/Ibrahem-al/loadcap/issues">告诉我们</a>。更多内容见<a href="/loadcap/" hreflang="en">英文网站</a>。</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap 是开源软件，采用 Apache-2.0 许可证。本站没有跟踪器。</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">源代码</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md" hreflang="en">常见问题（英文）</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">报告问题</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

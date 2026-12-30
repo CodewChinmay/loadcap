@@ -1,3 +1,5 @@
+<!-- Leave out what doesn't apply. -->
+
 ## What and why
 
 <!-- What does this change, and why? Link the issue it addresses, if any (e.g. "Fixes #12"). -->
@@ -12,8 +14,6 @@
 - [ ] Dashboard changes: `cd web && npm run build`, and `npm run build:public && npm run check:public` if the public page could be affected
 
 ## Checklist
-
-<!-- Leave out what doesn't apply. -->
 
 - [ ] Docs updated (`docs/`, `README.md`) where behaviour or settings changed
 - [ ] A line in `CHANGELOG.md` under `Unreleased` if users will notice the change, with your name
