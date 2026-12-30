@@ -276,7 +276,7 @@ class SchedulerMixin(object):
                 self._look_again(mine)
                 free_after = self._free_after(l, mine)
             if free_after < st["ram_headroom_gb"]:
-                return False, _Short("would leave %.1f GB free, under the %g GB headroom" % (free_after, st["ram_headroom_gb"]))
+                return False, _Short("would leave %.1f GB free, under the %g GB headroom" % (max(0.0, free_after), st["ram_headroom_gb"]))
             if l["gpu"] and sum(1 for g in mine if g["gpu"]) >= int(st["mac_gpu_slots"]):
                 return False, "%sGPU is in use by another session" % (LOCAL or "the ")
             return True, "fits with %.1f GB to spare" % free_after

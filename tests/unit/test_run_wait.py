@@ -121,3 +121,12 @@ def test_status_says_it_too(monkeypatch, capsys):
     monkeypatch.setattr(cli, "api", lambda *a, **kw: st)
     cli.cmd_status(None)
     assert reason + ", it starts by itself once enough memory is free]" in capsys.readouterr().out
+
+
+def test_no_line_says_that_less_than_nothing_would_stay_free(tmp_path):
+    c = Core(DB(str(tmp_path / "w.db")))
+    c.mac = dict(c.mac, cores=8, ram_total_gb=64.0, ram_available_gb=40.0)
+    sid = c.register_session({"name": "a"})["session_id"]
+    c.request_lease({"session_id": sid, "cpu_cores": 1, "ram_gb": 30})
+    lease = c.request_lease({"session_id": sid, "cpu_cores": 1, "ram_gb": 30})
+    assert (lease["status"], lease["reason"]) == ("queued", "would leave 0.0 GB free, under the 8 GB headroom")
