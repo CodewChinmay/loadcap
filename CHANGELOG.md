@@ -18,6 +18,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - After an upgrade, `loadcap shutdown` also stops an older loadcap whose pid file names another process. It said "left it alone", and the old version kept running.
 - `loadcap doctor` says when the plugin of Claude Code or Codex is older than loadcap, and names the lines that update it.
 - `loadcap status` no longer shows "CPU 0.0%" now and then on a busy computer. On macOS and Linux the CPU cap uses the same reading.
+- A coordinator started by `loadcap start` or `loadcap run`, not at login, no longer takes over folders of the current project (such as `.venv/bin`), relative folders and temporary folders from `PATH` and `PYTHONPATH`. It keeps running for all your projects. The commands you queue keep their own `PATH`.
 
 ## [0.5.0] - 2026-12-30
 
