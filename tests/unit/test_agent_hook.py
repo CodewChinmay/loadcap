@@ -1027,6 +1027,28 @@ def test_the_plugin_says_once_per_session_that_loadcap_is_missing(env, tmp_path,
     assert say("s5") is None                            # the hook of `loadcap agents install --hooks`
 
 
+@pytest.mark.parametrize("system, here, on_path, line", [
+    ("darwin", ("brew", "pipx", "uv"), False, "brew install ibrahem-al/tap/loadcap && loadcap init"),
+    ("linux", ("brew", "pipx", "uv"), True, "pipx install git+https://github.com/Ibrahem-al/loadcap && loadcap init"),
+    ("linux", ("uv",), False, "uv tool install git+https://github.com/Ibrahem-al/loadcap && ~/.local/bin/loadcap init"),
+    ("darwin", (), False, None)])
+def test_the_hint_has_the_line_to_paste(tmp_path, monkeypatch, system, here, on_path, line):
+    """One line instead of a round with the agent. Every part of it stands in the plugin's README too."""
+    monkeypatch.setattr(hook, "find_loadcap", lambda: None)
+    monkeypatch.setattr(hook, "may_talk", lambda agent: True)
+    monkeypatch.setattr(hook, "_installed_in", lambda: ["/nowhere"])
+    monkeypatch.setattr(sys, "platform", system)
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "data"))
+    for name in here:
+        program(tmp_path / "bin" / name, "#!/bin/sh\n")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path / "bin")] + [os.path.expanduser("~/.local/bin")] * on_path))
+    words = hook.hint("claude", {"session_id": "s1"})["systemMessage"]
+    assert words.endswith("run this in a terminal: `%s`. Or type /loadcap:setup and the agent helps you" % line if line else "To set it up, type /loadcap:setup")
+    if line:
+        with open(os.path.join(os.path.dirname(os.path.dirname(hook.__file__)), "README.md"), encoding="utf-8") as f:
+            assert "\n%s\n" % line.split(" && ")[0] in f.read()
+
+
 def test_a_rewritten_command_runs_through_a_real_coordinator(env, tmp_path, monkeypatch):
     """The whole way on an isolated instance (never port 7777): hook script, `loadcap run`, the command."""
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

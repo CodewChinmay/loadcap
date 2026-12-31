@@ -552,6 +552,19 @@ def not_running(agent, event, why):
     return {"systemMessage": NOT_RUNNING[why]}
 
 
+def install_line():
+    """The line of README.md that installs and starts loadcap with what is here, or None."""
+    at = os.environ.get("PATH", "").split(os.pathsep) + _installed_in()
+    pipx, uv, brew = ("pipx", "pipx install git+https://github.com/Ibrahem-al/loadcap"), \
+        ("uv", "uv tool install git+https://github.com/Ibrahem-al/loadcap"), ("brew", "brew install ibrahem-al/tap/loadcap")
+    for name, line in (brew, pipx, uv) if sys.platform == "darwin" else (pipx, uv, brew):
+        if _which(name, at):
+            # (both put it into ~/.local/bin, which a new computer doesn't have in PATH)
+            there = name == "brew" or os.path.expanduser("~/.local/bin") in at[:-len(_installed_in())]
+            return "%s && %s init" % (line, "loadcap" if there else "~/.local/bin/loadcap")
+    return None
+
+
 def hint(agent, event):
     """One line for the person (systemMessage: the model doesn't get it) when a heavy command runs and loadcap is not
     installed. At most once per session and three times in all: an empty file in the plugin's own data folder stands for
@@ -563,8 +576,9 @@ def hint(agent, event):
     if len([n for n in os.listdir(data) if n.startswith("hint-")]) >= 3:
         return None
     os.close(os.open(os.path.join(data, "hint-" + session), os.O_CREAT | os.O_EXCL))      # (there already: an error, so no output)
-    return {"systemMessage": "loadcap is not installed on this computer, so heavy commands don't wait for their turn. "
-                             "To set it up, type %sloadcap:setup" % ("$" if agent == "codex" else "/")}
+    line, ask = install_line(), "type %sloadcap:setup" % ("$" if agent == "codex" else "/")
+    return {"systemMessage": "loadcap is not installed on this computer, so heavy commands don't wait for their turn. To set it up, " +
+                             ("run this in a terminal: `%s`. Or %s and the agent helps you" % (line, ask) if line else ask)}
 
 
 def answer(agent, event):

@@ -47,7 +47,7 @@ coordinator can't be reached or started, your commands run as usual.
 - **One hook** before shell commands, `hooks/pre_tool_use.py`. It uses only Python's standard library. It looks at the
   command, and at `package.json`, `deno.json` or `composer.json` when the command is a script such as `npm run build`. It puts
   `loadcap run` in front of commands it knows to be heavy, such as `cargo build`, `next build`, `npm test`, `pytest` or `docker build`. Everything else stays as it is.
-- **One hint** from the same hook while loadcap is not installed: when a heavy command runs, one line tells you about the setup.
+- **One hint** from the same hook while loadcap is not installed: when a heavy command runs, it tells you how to install it.
   You see it once per session and three times in all, and it isn't sent to the model. For each hint the hook puts an empty file in the
   plugin's own data folder.
 - **Four more lines**: while the queue is busy, what a command waits for; once per project, that a permission rule of yours keeps a build out of the queue, or that the hook
