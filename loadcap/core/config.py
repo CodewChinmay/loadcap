@@ -106,14 +106,15 @@ def check_instance():
 def default_ram_headroom_gb(total_gb):
     """The RAM headroom when the user has not set one: 15% of the machine's RAM, at least 1.5 GB and at
     most 8 GB (8 GB -> 1.5, 16 GB -> 2.4, 32 GB -> 4.8, 64 GB and up -> 8). A fixed 8 GB would refuse every
-    lease on an 8 GB laptop and keep the guard tripped on a busy 16 GB one."""
+    lease on an 8 GB laptop and keep the guard tripped on a busy 16 GB one. Below 4 GB (a small server, a container
+    with a memory limit) 1.5 GB would do the same, so there it is 40% of the RAM (2 GB -> 0.8, 1 GB -> 0.4)."""
     try:
         total = float(total_gb)
     except (TypeError, ValueError):
         return 8.0
     if not total > 0:
         return 8.0
-    return min(8.0, max(1.5, round(total * 0.15, 1)))
+    return min(8.0, max(min(1.5, round(total * 0.4, 1)), round(total * 0.15, 1)))
 
 
 FAN_PRESETS = {"quiet": 2000, "balanced": 3500, "full": None}

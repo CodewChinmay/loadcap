@@ -2,6 +2,7 @@
 import time
 
 from .. import system
+from . import places
 from .config import LOCAL, MACHINE, THE_MACHINE
 from .procs import now
 from .snapshot import _PUB_J
@@ -68,6 +69,8 @@ class SleepMixin(object):
         gap = (wall - last_wall) - (0 if system.WINDOWS else mono - last_mono)
         if abs(gap) <= CLOCK_GAP_S:
             return
+        if gap < 0:
+            self.times_back(-gap)
         if self.mac_awake:
             self.on_wake("clock gap of %ds" % (wall - last_wall))
         else:
@@ -75,6 +78,34 @@ class SleepMixin(object):
             # some seconds many times a night, and nobody is told: the jobs stay paused then. (If it stays up: check_awake)
             self._timers_again()
             self._asleep_mono = mono
+
+    def times_back(self, by=None):
+        """The clock was set back by so many seconds. What happened before that lies in the future now: whoever asks for a lease would
+        stand in front of all that wait already, and a client that is gone would count as heard of just now, for as long as that takes.
+        So the times of what is not over move with the clock. by None: at a start, when nobody can say (the last sign of life of
+        a session or a job is at most some seconds older than the last look at the old clock)."""
+        t, db = now(), self.db
+        self.last_wake_at = min(self.last_wake_at, t)       # (else nothing is reaped until then: reap)
+        if by is None:
+            by = (db.one("SELECT MAX(at) AS at FROM (SELECT MAX(last_heartbeat) AS at FROM sessions WHERE status='active' UNION ALL "
+                         "SELECT MAX(updated_at) FROM jobs WHERE state!='finished' UNION ALL "
+                         "SELECT MAX(created_at) FROM leases WHERE status='queued')")["at"] or 0) - t
+            if by <= 0:
+                return
+        live = {"leases": ("status IN ('queued','granted')", ("created_at", "granted_at", "passed")),
+                "sessions": ("status!='ended'", ("last_heartbeat",)),
+                "jobs": ("state!='finished'", ("created_at", "updated_at", "last_progress_at", "running_since", "started_at", "paused_at",
+                                               "waiting_since", "linger_since"))}
+
+        def store():
+            for table, (which, times) in live.items():
+                db.x("UPDATE %s SET %s WHERE %s" % (table, ", ".join("%s=%s-?" % (c, c) for c in times), which), [by] * len(times))
+            # (whose turn it is goes by the last start of an agent, also of a job that is over)
+            db.x("UPDATE leases SET granted_at=? WHERE granted_at>?", (t, t))
+            db.kv_set(places.KV, [dict(p, asked_at=p["asked_at"] - by, until=p["until"] - by) for p in db.kv_get(places.KV, None) or []])
+        db.whole(store)
+        self._missed = {jid: min(at, t) for jid, at in self._missed.items()}
+        self.sandbox_jobs = {jid: min(at, t) for jid, at in self.sandbox_jobs.items()}
 
     def on_wake(self, why="wake"):
         self._timers_again()

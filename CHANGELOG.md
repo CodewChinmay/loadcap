@@ -7,6 +7,18 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **`loadcap status` and `loadcap report` stay fast after a busy week.** Both got slower with each job that had run: with 35,000 jobs in seven days, `status` took 1.8 s on a busy Mac. Now it takes
+  0.3 s, and the dashboard's older pages, `loadcap top` and the coordinator with many waiting jobs need less, too.
+- `GET /state` lists the newest 300 ended sessions and those of the jobs, tabs, leases and events in it, not all of the last 24 hours. `GET /sessions` still has them all.
+
+### Fixed
+
+- Jobs start on a server or in a container with less than 4 GB of memory. With 1.5 GB or less every command was refused, and with 2 GB the first run waited half a minute.
+- When the computer's clock is set back, new jobs no longer overtake those that wait, a place kept by `--max-wait` stays, and a client that is gone gives its lease back.
+- A job that asks for its place in the moment the disk fills up waits in the queue instead of running outside it.
+
 ## [0.6.2] - 2026-12-31
 
 Three security repairs, and on Windows the commands that Claude Code runs in Git Bash now queue. If you saved a hook file for Cursor, Antigravity, Copilot, Cline or Qwen Code, delete it

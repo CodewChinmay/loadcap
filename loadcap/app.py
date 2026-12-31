@@ -372,7 +372,7 @@ async def r_sessions(request: Request):
 
 @app.get("/sessions")
 async def r_sessions_list():
-    return await jthread(lambda: core.build_state(all_jobs=True)["sessions"])
+    return await jthread(core.sessions_view)
 
 
 @app.post("/sessions/{sid}/heartbeat")
@@ -1408,6 +1408,7 @@ atexit.register(heat_stop)
 
 
 async def startup():
+    core.times_back()
     db.x("UPDATE sessions SET last_heartbeat=? WHERE status='active'", (now(),))  # restart grace
     core.on_startup()       # relay marks and queued Kaggle pushes only lived in memory
     try:

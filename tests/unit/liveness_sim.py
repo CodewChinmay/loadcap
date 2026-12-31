@@ -350,7 +350,7 @@ def installed(w, relaunch):
              "group_others": w.others, "shared_servers": lambda pgid: [],
              "proc_backgrounded": lambda pid: w.procs[pid].bg if pid in w.procs else None,
              "proc_footprint": lambda pid: int(w.procs[pid].ram * 1073741824) if pid in w.procs else None,
-             "cpu_times": lambda pid: ((w.t - w.procs[pid].started) * (pid % 4), 0.0) if pid in w.procs else None,
+             "cpu_times": lambda pid: (max(0.0, w.t - w.procs[pid].started) * (pid % 4), 0.0) if pid in w.procs else None,
              "sysmon": type("S", (), {"sample": staticmethod(w.sample)}), "ALLOW_RELAUNCH": relaunch,
              "waiter_known": lambda who: (who, 1.0) if who in w.wrappers else (None, None),
              "waiter_gone": lambda pid, _born: pid not in w.wrappers,
@@ -405,7 +405,7 @@ class Client(object):
                                   "guessed": guessed, "slots": list(slots)}, **lease))
         self.lid, self.slots, self.disk_gb = r["lease_id"], set(slots), lease.get("disk_gb") or 0
         self.status = r["status"]
-        self.beat = sim.w.t
+        self.beat = sim.w.mono
         self.paused = False
 
     def running(self):
@@ -433,8 +433,8 @@ class Client(object):
                 w.kill(p.pid)
         if self.gone:
             return
-        if w.t - self.beat >= 20:
-            self.beat = w.t
+        if w.mono - self.beat >= 20:
+            self.beat = w.mono
             hb = c.heartbeat(self.sid, {"keepalive": self.kind == "run"})
             if self.kind == "hand" and self.running():
                 for cmd in hb["commands"]:
@@ -528,7 +528,7 @@ OPS = {"run": 14, "train": 6, "hand": 4, "vanish": 3, "kill": 3, "kill_leader": 
        "pause": 5, "resume": 5, "stop": 3, "cancel": 3, "pause_all": 1, "resume_all": 2, "after_save": 1, "priority": 1,
        "cap_cores": 2, "cap_ram": 2, "cap_jobs": 2, "headroom": 1, "gpu_slots": 1, "cpu_cap": 2, "fan_limit": 2,
        "jobs_cap": 2, "rule": 2, "situation": 2, "limit": 5,
-       "guard_mode": 1, "fans": 4, "ram": 5, "swap": 4, "swap_down": 2, "pressure": 2, "sleep": 1, "restart": 1, "crash": 2,
+       "guard_mode": 1, "fans": 4, "ram": 5, "swap": 4, "swap_down": 2, "pressure": 2, "sleep": 1, "clock_back": 1, "restart": 1, "crash": 2,
        "none": 40}
 
 
@@ -709,9 +709,19 @@ class Sim(object):
             w.mono += 1
             if y < 0.8:
                 c.on_wake("wake")
+        elif name == "clock_back":
+            by = 30 + int(x * 7200)
+            self.say(name, by)
+            c.clock_tick(w.t, w.mono)
+            w.t -= by
+            c.clock_tick(w.t, w.mono)
+            self.clock_moved(by)
         elif name in ("restart", "crash"):
             self.say(name)
             self.down(name == "crash")
+
+    def clock_moved(self, by):
+        pass
 
     # ---- one tick
     def tick(self, op=None):
@@ -1095,7 +1105,7 @@ class QueueSim(Sim):
     """Only the queue, and all that decides who is next: slots, disk space, turns, rules by situation, caps, pauses
     also in the moment when a command starts, older clients, restarts. Memory, fans and the guard stay quiet."""
     ops = {"run": 30, "late": 8, "pause": 6, "resume": 6, "stop": 2, "cancel": 4, "vanish": 2, "kill": 4, "priority": 4, "restart": 2, "crash": 1,
-           "turns": 2, "rule": 5, "situation": 4, "slot": 3, "give_up": 5, "again": 6, "limit": 2, "keep_disk": 2, "disk": 4, "cap_cores": 2,
+           "turns": 2, "rule": 5, "situation": 4, "slot": 3, "give_up": 5, "clock_back": 2, "again": 6, "limit": 2, "keep_disk": 2, "disk": 4, "cap_cores": 2,
            "cap_ram": 2, "cap_jobs": 1, "none": 20}
     settle_ticks, left_alone = 600, 15
     PLACES = {"x": {"values": ["A"]}, "y": {"values": ["B", "C"]}}
@@ -1104,6 +1114,9 @@ class QueueSim(Sim):
     def __init__(self, *a, **k):
         super(QueueSim, self).__init__(*a, **k)
         self.cancelled, self.left, self.first = set(), [], None         # left: gave up waiting (--max-wait)
+
+    def clock_moved(self, by):
+        self.left = [(k, dict(was, until=was["until"] - by, created_at=was["created_at"] - by)) for k, was in self.left]
 
     def boot(self):
         new = self.core is None

@@ -1492,8 +1492,8 @@ def test_18_metric_series_are_incremental():
 def test_18_state_and_snapshot_are_built_off_the_event_loop():
     """While the state is being built, the event loop has to get its turn. No stopwatch: on a busy machine one says nothing."""
     a = app_mod()
-    old = (a.core.build_state, a.core.public_snapshot)
-    real_state = old[0]()
+    old = (a.core.build_state, a.core.public_snapshot, a.core.sessions_view)
+    real_state, real_sessions = old[0](), old[2]()
     begun, turn, had_its_turn = threading.Event(), threading.Event(), []
 
     def building(result):
@@ -1516,6 +1516,7 @@ def test_18_state_and_snapshot_are_built_off_the_event_loop():
         finally:
             others.cancel()
     a.core.build_state, a.core.public_snapshot = lambda all_jobs=False: building(real_state), lambda state=None: building({"ok": True})
+    a.core.sessions_view = lambda: building(real_sessions)
     try:
         for route in (a.state, a.r_preview, a.r_sessions_list, a.r_tabs_list, a.r_jobs_list):
             resp = _run(while_it_is_built(route))
@@ -1523,7 +1524,7 @@ def test_18_state_and_snapshot_are_built_off_the_event_loop():
             if route is a.state:
                 assert json.loads(resp.body)["server"]["version"]
     finally:
-        a.core.build_state, a.core.public_snapshot = old
+        a.core.build_state, a.core.public_snapshot, a.core.sessions_view = old
 
 
 # ============================================================================ item 19: small

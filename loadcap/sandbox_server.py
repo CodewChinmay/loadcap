@@ -328,7 +328,7 @@ class Server(object):
                 poll and c.get("status") == "granted" and not c.get("child") and not c.get("over")
             if (waiting and self._status(c, waits)) or (poll and n in self.unwritten):
                 self._write(n)
-            if c.get("session_id") and not c.get("over") and t - c.get("beat", 0) > HEARTBEAT_S:
+            if c.get("session_id") and not c.get("over") and abs(t - c.get("beat", 0)) > HEARTBEAT_S:     # (abs: the clock was set back)
                 c["beat"] = t
                 self._try(self.core.heartbeat, c["session_id"], {"keepalive": True, "holding": c["label"]})
 

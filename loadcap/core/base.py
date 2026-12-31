@@ -8,7 +8,7 @@ from ..run_endings import DIRECT_ORPHAN, DIRECT_REASON
 from .config import (ALLOW_PEER, EXTERNAL_CAP_PATH, default_ram_headroom_gb, HEAT_LIMIT_OVER_MIN_RPM, ISOLATED, LOG, NO_JOBS_CAP,
     PEER_PIDS_CMD, REMOVED_SETTINGS, API_LOCKED_SETTINGS)
 from . import settings_table
-from .procs import keep_boot, now
+from .procs import jobs_read, keep_boot, now
 from . import limits_lock, when
 from .settings_table import LOCAL_SETTINGS, SETTINGS
 from .validate import (ApiError, fnum, src, text)
@@ -358,7 +358,13 @@ class CoreBase(object):
         return t
 
     def job(self, jid, must=True):
-        j = self.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
+        read = jobs_read()
+        if read is None:
+            j = self.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
+        else:
+            if jid not in read:
+                read[jid] = self.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
+            j = read[jid] and dict(read[jid])       # (a copy: some callers add to it)
         if j is None and must:
             raise ApiError(404, "unknown job %s (`loadcap status` lists the jobs that run or wait)" % jid)
         return j

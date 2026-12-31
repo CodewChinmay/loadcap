@@ -235,8 +235,11 @@ def client_checks(sid, tid):
     port = U.rsplit(":", 1)[1]
     cpid = str(api("GET", "/state")["server"]["pid"])      # (portable: no lsof, whose path differs by OS)
 
+    ALPINE = os.path.exists("/etc/alpine-release")
+
     def zombies():
-        out = subprocess.check_output(["/bin/ps", "-axo", "ppid=,stat="]).decode()
+        # (Alpine's ps knows only -o, and shows everybody's processes then)
+        out = subprocess.check_output(["ps", "-o", "ppid,stat"] if ALPINE else ["/bin/ps", "-axo", "ppid=,stat="]).decode()
         return [l for l in out.splitlines() if l.split()[:1] == [cpid] and "Z" in l.split()[1]]
     try:
         wait(lambda: not zombies(), "relaunch shell reaped")

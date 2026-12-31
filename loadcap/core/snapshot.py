@@ -22,6 +22,11 @@ from .anomalies import (METRIC_RULES, _METRIC_FLAG_RE)
 # How many finished jobs the state lists, the newest ones. The dashboard gets all of it again after every change, and
 # a week of short commands made that several MB each time.
 MOST_FINISHED = 300
+# ...and how many ended sessions, next to those that something in the state belongs to: every `loadcap run` is a session.
+MOST_ENDED = 300
+
+# When a job ended or last changed. (As it is written in the index jobs_finished in db.py: another form of it reads all jobs.)
+LAST_CHANGE = "COALESCE(ended_at, updated_at, created_at)"
 
 # Who may appear in public, as SQL over the stored owners (used for metric rows and, through the same
 # sets, for every other record in Core.public_snapshot). A missing (deleted) owner hides the record.
@@ -153,28 +158,64 @@ class SnapshotMixin(object):
         return {"running": n["running"], "paused": n["paused"], "waiting": waiting,
                 "cores": [cores["asked"], cores["limit"]], "ram_gb": ram}
 
+    @staticmethod
+    def recent_sessions(db, needed=None):
+        """The sessions that are not over, and those that ended in the last day: all of them, or the newest MOST_ENDED and those in
+        `needed` (ids). Oldest first."""
+        since = now() - 86400
+        rows = db.q("SELECT * FROM sessions WHERE status IN ('active','stale') OR rowid IN (SELECT rowid FROM sessions WHERE status='ended' AND ended_at > ? "
+                    "ORDER BY ended_at DESC LIMIT ?) ORDER BY created_at, rowid", (since, -1 if needed is None else MOST_ENDED))
+        more = sorted(set(filter(None, needed or ())) - {r["id"] for r in rows})
+        for i in range(0, len(more), 500):          # (sqlite takes 999 at once at least)
+            some = more[i:i + 500]
+            rows += db.q("SELECT * FROM sessions WHERE ended_at > ? AND id IN (%s)" % ",".join("?" * len(some)), [since] + some)
+        return sorted(rows, key=lambda r: r["created_at"] or 0) if more else rows
+
+    @staticmethod
+    def _note_owned(sessions, leases, jobs, tabs):
+        """Adds to each session the ids of its granted leases, its jobs and its tabs. (Each list is read once: every `loadcap run` is a
+        session with a job, and going through all jobs for each session took a second with a busy week of them.)"""
+        mine = {s["id"]: s for s in sessions}
+        for s in sessions:
+            s["leases"], s["jobs"], s["tab_ids"] = [], [], []
+        for key, rows in (("leases", [l for l in leases if l["status"] == "granted"]), ("jobs", jobs), ("tab_ids", tabs)):
+            for r in rows:
+                if r["session_id"] in mine:
+                    mine[r["session_id"]][key].append(r["id"])
+
+    def sessions_view(self):
+        """GET /sessions: what the state has about them, with all that ended in the last day."""
+        db, week = self.rdb, now() - 7 * 86400
+        with db.read_tx():
+            sessions = self.recent_sessions(db)
+            self._note_owned(sessions, db.q("SELECT id, session_id, status FROM leases WHERE status='granted' ORDER BY created_at, rowid"),
+                             db.q("SELECT id, session_id FROM jobs WHERE state != 'finished' OR updated_at > ? ORDER BY created_at DESC, rowid DESC", (week,)),
+                             db.q("SELECT id, session_id FROM tabs ORDER BY created_at"))
+        return sessions
+
     def build_state(self, all_jobs=False):
         """The full local state. Reads go through the read-only connection, so this can run in a
         worker thread without holding up the event loop. Of the jobs that finished in the last 7 days it has the newest
         MOST_FINISHED, the newest of each tab, and those that still hold or wait for something; jobs_left_out counts the
-        others. all_jobs: all."""
+        others. Of the sessions that ended in the last day it has the newest MOST_ENDED and those of what it lists. all_jobs: all."""
         t = now()
         db = self.rdb
-        sessions = db.q("SELECT * FROM sessions WHERE status != 'ended' OR ended_at > ? ORDER BY created_at, rowid",
-                        (t - 86400,))
         week = t - 7 * 86400
-        jobs = db.q("SELECT * FROM jobs WHERE state != 'finished' OR (updated_at > ? AND (id IN "
-                    "(SELECT job_id FROM leases WHERE status IN ('granted','queued')) OR id IN "
-                    "(SELECT id FROM jobs WHERE state='finished' AND updated_at > ? "
-                    "ORDER BY COALESCE(ended_at, updated_at) DESC, rowid DESC LIMIT ?) OR id IN "
-                    "(SELECT id FROM (SELECT id, MAX(COALESCE(ended_at, updated_at)) FROM jobs WHERE state='finished' AND updated_at > ? "
-                    "AND tab_id IN (SELECT id FROM tabs) GROUP BY tab_id)))) ORDER BY created_at DESC, rowid DESC",
+        # (rows by their number: with an OR around all this, sqlite read each job of the whole history)
+        jobs = db.q("SELECT * FROM jobs WHERE rowid IN (SELECT rowid FROM jobs WHERE state != 'finished' "
+                    "UNION ALL SELECT rowid FROM jobs WHERE updated_at > ? AND id IN (SELECT job_id FROM leases WHERE status IN ('granted','queued')) "
+                    "UNION ALL SELECT rowid FROM (SELECT rowid FROM jobs WHERE state='finished' AND updated_at > ? "
+                    "ORDER BY " + LAST_CHANGE + " DESC, rowid DESC LIMIT ?) "
+                    "UNION ALL SELECT rowid FROM (SELECT rowid, MAX(" + LAST_CHANGE + ") FROM jobs WHERE state='finished' AND updated_at > ? "
+                    "AND tab_id IN (SELECT id FROM tabs) GROUP BY tab_id)) ORDER BY created_at DESC, rowid DESC",
                     (week, week, -1 if all_jobs else MOST_FINISHED, week))
         finished = db.one("SELECT COUNT(*) AS n FROM jobs WHERE state='finished' AND updated_at > ?", (week,))["n"]
         left_out = max(0, finished - sum(j["state"] == "finished" for j in jobs))
         leases = db.q("SELECT * FROM leases WHERE status IN ('granted','queued') OR released_at > ? ORDER BY created_at, rowid",
                       (t - 3600,))
         tabs = db.q("SELECT * FROM tabs ORDER BY created_at")
+        events = db.q("SELECT * FROM events ORDER BY id DESC LIMIT 200")
+        sessions = self.recent_sessions(db, None if all_jobs else {r["session_id"] for rows in (jobs, leases, tabs, events) for r in rows})
         recaps = db.q("SELECT * FROM recaps ORDER BY created_at")
         decisions = db.q("SELECT * FROM decisions ORDER BY created_at")
         baselines = [dict(b["data"] or {}, **{k: b[k] for k in ("id", "tab_id", "session_id", "source", "private", "created_at")})
@@ -195,15 +236,7 @@ class SnapshotMixin(object):
                 # (its `loadcap run` finds out at its next look, unless it has given up on the queue and runs directly)
                 if j["state"] == "running" and not j["pid"] and self.plain_run(j) and not j["runs_directly"]:
                     j.update(state="finished", end_reason="refused", reason=l["reason"], ended_at=l["released_at"])
-        # (sorted by session once: every `loadcap run` is a session with a job, and going through all jobs for each session
-        # took a second with a busy week of them)
-        mine = {s["id"]: s for s in sessions}
-        for s in sessions:
-            s["leases"], s["jobs"], s["tab_ids"] = [], [], []
-        for key, rows in (("leases", [l for l in leases if l["status"] == "granted"]), ("jobs", jobs), ("tab_ids", tabs)):
-            for r in rows:
-                if r["session_id"] in mine:
-                    mine[r["session_id"]][key].append(r["id"])
+        self._note_owned(sessions, leases, jobs, tabs)
         for tb in tabs:
             tb.update({k: tb[k] or [] for k in ("plan", "health", "facts")})
             tb.update({k: [r for r in rows if r["tab_id"] == tb["id"]] for k, rows in (
@@ -235,7 +268,7 @@ class SnapshotMixin(object):
             "settings": st, "sessions": sessions, "tabs": tabs, "jobs": jobs, "jobs_left_out": left_out,
             "leases": leases,
             "queue": self.queue(db), "places": self.places_view(db),
-            "events": db.q("SELECT * FROM events ORDER BY id DESC LIMIT 200"),
+            "events": events,
             "flags": db.q("SELECT * FROM flags WHERE resolved_at IS NULL ORDER BY id DESC"),
             "versions": versions, "baselines": baselines,
             "panels": db.q("SELECT * FROM panels ORDER BY updated_at"),
@@ -305,10 +338,16 @@ class SnapshotMixin(object):
         self.job_limits_view(j)
         j["stop_after_save"] = bool(j.get("stop_after_epoch"))     # "Stop after next save" (local only)
         j["relaunches"] = int(j.get("relaunches") or 0)
-        j["ended_at"] = (j.get("ended_at") or j["updated_at"]) if j["state"] == "finished" else None
+        self.times_view(j)
         j["can_stop_after_save"] = self.can_stop_after_save(j)
         j["runs_directly"] = self.runs_directly(j)                  # (outside the queue: it takes no request, so no buttons)
         j["unwaited"] = self.unwaited.get(j["id"]) if j["state"] != "finished" and not j["exited"] else None      # (unwaited.py)
+        j["waiting_since"] = j.get("waiting_since") if j.get("relaunch_wait") and j["state"] == "resuming" else None
+        return j
+
+    def times_view(self, j):
+        """The times of job_view alone, for a report on thousands of jobs."""
+        j["ended_at"] = (j.get("ended_at") or j["updated_at"]) if j["state"] == "finished" else None
         # A `loadcap run`: when its command started, how long that had waited, how long it ran (null: not known, or never)
         start, ran = self._run_start(j), j.get("run_s")
         if ran is None and start is not None and j["ended_at"] and j["end_reason"] != "unknown":
@@ -317,7 +356,6 @@ class SnapshotMixin(object):
             start = max(j["created_at"], j["ended_at"] - ran)
         j["run_s"], j["started_at"] = ran, start
         j["wait_s"] = max(0.0, start - j["created_at"]) if start is not None else None
-        j["waiting_since"] = j.get("waiting_since") if j.get("relaunch_wait") and j["state"] == "resuming" else None
         return j
 
     def jobs_page(self, state=None, before=None, limit=None, before_id=None):
@@ -330,11 +368,10 @@ class SnapshotMixin(object):
         limit = 50 if limit is None else limit
         if not 1 <= limit <= 200:
             raise ApiError(400, "limit must be from 1 to 200")
-        when = "COALESCE(ended_at, updated_at, created_at)"
+        when = LAST_CHANGE
         sql, args = "SELECT * FROM jobs WHERE 1=1", []
         if state is not None:
-            sql += " AND state=?"
-            args.append(state)
+            sql += " AND state='%s'" % state        # (one of JOB_STATES, and written out: sqlite doesn't use the index jobs_finished for a ?)
         if before_id is not None and before is None:
             raise ApiError(400, "before_id requires before")
         if before is not None:

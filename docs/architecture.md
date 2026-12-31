@@ -205,7 +205,7 @@ Windows nothing is said.
 
 `request_lease` and `schedule` in `core/scheduler.py` decide.
 
-The **headroom** is memory that loadcap keeps free (`ram_headroom_gb`; 15% of the memory by default, from 1.5 to 8 GB).
+The **headroom** is memory that loadcap keeps free (`ram_headroom_gb`; 15% of the memory by default, from 1.5 to 8 GB, and less on a machine with less than 4 GB).
 
 **Refused** is what can never start here: more cores than the machine has or `max_cpu_cores` allows, more memory than the machine has without the headroom or
 than `max_ram_gb` allows, a GPU when `mac_gpu_slots` is 0. The command isn't started, and `loadcap run` ends with exit code 1. This also happens to a job that

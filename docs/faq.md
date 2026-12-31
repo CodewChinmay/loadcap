@@ -221,14 +221,16 @@ back. Without the service, `loadcap run` starts loadcap when it is needed, and `
 ### Does it run on Linux?
 
 Yes: the queue, limits, pause, the memory guard, the dashboard and a systemd user service. Our tests run on GitHub's Ubuntu machines.
-We have not tried containers, WSL or a Linux desktop ourselves. What differs from macOS:
+In December 2026 we also ran them, and installed, used and removed loadcap, on Fedora 45, Arch Linux ARM and Alpine 3.25; on Debian 12 only the second.
+These ran as containers on an ARM computer. In a virtual machine with Fedora, SELinux blocked nothing. Not tried: WSL and a Linux desktop. What differs from macOS:
 
 | | On Linux |
 |---|---|
 | Fan limit | Only where the kernel shows fan speeds under `/sys/class/hwmon`. Many desktop boards need a driver first: `sensors-detect` from lm-sensors finds it. |
 | `--max-cpu`, `--max-ram` | With systemd and cgroup v2 the kernel holds the memory limit, and from systemd 252 on (Ubuntu 24.04, Debian 12) the CPU limit too. Otherwise loadcap does it itself, with [pauses](run.md#a-cpu-limit) and [a watcher](run.md#a-hard-memory-limit), which is less exact. |
 | Slowing jobs (`loadcap cap`, the fan limit) | They are paused for moments. There is [no background priority](architecture.md#background-priority-on-linux). |
-| Pause before sleep | Needs systemd-logind, `gdbus` and `systemd-inhibit`. |
+| Pause before sleep | Needs systemd-logind, polkit, `gdbus` and `systemd-inhibit`. |
+| Without systemd, as on Alpine | `loadcap init` installs no service. `loadcap run` starts loadcap when it is needed. |
 | Memory guard | Notices a shortage earlier if the kernel reports memory pressure (PSI). `loadcap doctor` says when it doesn't. On RHEL and CentOS Stream the kernel option `psi=1` turns it on. |
 | GPU | `--gpu` jobs take turns. The load shown is that of the busiest AMD or NVIDIA card; for NVIDIA, `nvidia-smi` must work. Others, such as Intel's, aren't shown. |
 | A server you reach by SSH | A build ends when the connection does, as without loadcap: start it in tmux. The login service stops once you are logged out and nothing of yours runs, and starts at the next login. For cron jobs or CI runners keep it on with `loginctl enable-linger` (`disable-linger` undoes it). [See the dashboard](#how-do-i-see-the-dashboard-of-a-computer-i-reach-by-ssh) |
