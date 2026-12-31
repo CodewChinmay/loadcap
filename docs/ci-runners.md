@@ -13,6 +13,9 @@ sizes, or from several repositories, should share the machine. On GitHub's hoste
 
 ## Set-up
 
+**With GitHub's runner on macOS or Linux**, [an action](https://github.com/Ibrahem-al/loadcap-action) does this from the workflow: it uses
+the loadcap that is there or installs one, and starts the queue so that it outlives the job. By hand:
+
 Install loadcap [as usual](../README.md#install), then once, as the user that the runners run as:
 
 - **macOS:** `loadcap init`. That user has to be logged in, as for GitHub's own runner service.
