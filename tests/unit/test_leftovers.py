@@ -329,7 +329,7 @@ def test_the_hook_knows_the_same_servers():
     project_file.hook_part("pre_tool_use")
     hook = sys.modules["heavy_commands"]        # (that one loads the files beside it)
     ours = [[n] for n in leftover_kinds.SERVERS] + [[n, w] for n, words in leftover_kinds.SERVER_COMMANDS.items() for w in words]
-    assert {" ".join(argv) for argv in ours if not hook._runs_on(argv)} == {
+    assert {" ".join(argv) for argv in ours if not hook._runs_on(argv, None)} == {
         "hypercorn", "metro", "next-server", "parcel", "puma", "rackup", "react-scripts", "start-storybook",
         "fastapi run", "flask run", "jekyll s", "php -S", "rails s", "rspack s", "webpack s"}
     assert {n for n in hook.SERVERS if leftover_kinds.kind([n]) != leftover_kinds.DEV} - leftover_kinds.RESTARTERS == {
