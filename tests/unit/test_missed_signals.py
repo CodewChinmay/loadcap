@@ -15,10 +15,10 @@ from loadcap.db import DB
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
 
 # It starts a process at the beginning, and one more for every SIGUSR1.
-JOB = """
-import signal, subprocess, sys, time
-def fork(*_):
-    print(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], stdout=subprocess.DEVNULL).pid, flush=True)
+JOB = r"""
+import os, signal, subprocess, sys, time
+def fork(*_):       # (os.write: the signal can come while the first one is still being printed)
+    os.write(1, b"%d\n" % subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], stdout=subprocess.DEVNULL).pid)
 signal.signal(signal.SIGUSR1, fork)
 fork()
 while True:
