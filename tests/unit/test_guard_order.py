@@ -8,7 +8,7 @@ import types
 import pytest
 
 from loadcap import cli, core as core_pkg, job_memory, run_cmd, top
-from loadcap.core import Core, over_use, real_use
+from loadcap.core import Core, over_use, real_use, scheduler
 from loadcap.db import DB
 from test_guard_queued import sample as small_sample
 
@@ -26,6 +26,8 @@ class Jobs(object):
         self.core, self.used = core, {}         # job id -> GB per process, or None: it can't be measured
         self.clock = 1.9e9
         monkeypatch.setattr(core_pkg, "now", lambda: self.clock)
+        # (else a computer that stalls for 0.1 s takes a reading for a slow one, which then counts for longer)
+        monkeypatch.setattr(scheduler, "time", types.SimpleNamespace(perf_counter=lambda: self.clock))
         pids = {}
         monkeypatch.setattr(core, "_alive", lambda j: None if j["id"] not in self.used else True)
         monkeypatch.setattr(core, "_job_procs", lambda j: None if self.used.get(j["id"]) is None else [
