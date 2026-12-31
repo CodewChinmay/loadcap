@@ -34,7 +34,7 @@
   "url": "https://ibrahem-al.github.io/loadcap/zh/how-many-coding-agents-at-once/",
   "image": "https://ibrahem-al.github.io/loadcap/how-many-coding-agents-at-once/og.png",
   "datePublished": "2026-12-30",
-  "dateModified": "2026-12-30",
+  "dateModified": "2026-12-31",
   "inLanguage": "zh-Hans",
   "author": {
     "@type": "Person",
@@ -65,7 +65,7 @@
   <p><label for="cores">处理器核心数</label><input id="cores" type="number" inputmode="numeric" min="1" max="1024" step="1" value="8" required></p>
   <p class="wide"><label for="job">Agent 要构建什么</label><select id="job">
     <option value="vite">Vite 应用（Excalidraw）2.5 GB</option>
-    <option value="large">大型 Web 应用（Grafana）3.8 GB</option>
+    <option value="large">大型 Web 应用（Grafana）3.7 GB</option>
     <option value="swift">Swift 包（swift-format）4.2 GB</option>
     <option value="types">超大型类型检查（VS Code）7.5 GB</option>
     <option value="own">我自己的构建</option>
@@ -121,25 +121,25 @@
 </ul>
 
 <h2 id="beyond-the-limit">超出内存会怎样</h2>
-<p>下面是我们的基准测试里所有放不下的情况。“所需 / 空闲”是这些任务合计所需的内存，与启动前空闲内存之比。时间算到所有任务都成功为止，取四次运行的中位数。“5/24”表示 24 个任务中有 5 个被终止：</p>
+<p>下面是我们的基准测试里所有放不下的情况。“所需 / 空闲”是这些任务合计所需的内存，与启动前空闲内存之比。时间算到所有任务都成功为止，取四次运行的中位数。“4/24”表示 24 个任务中有 4 个被终止：</p>
 <div class="tablewrap"><table>
 <thead><tr><th scope="col">任务</th><th scope="col">所需 / 空闲</th><th scope="col">被终止</th><th scope="col">同时运行</th><th scope="col">轮流运行</th></tr></thead>
 <tbody>
-<tr id="m-l1"><th scope="row">Linux，6 个测试任务</th><td data-l="所需 / 空闲">1.2 倍</td><td data-l="被终止">0/24</td><td data-l="同时运行">47 秒</td><td data-l="轮流运行">66 秒</td></tr>
-<tr id="m-l2"><th scope="row">Linux，6 个 Grafana 构建</th><td data-l="所需 / 空闲">1.6 倍</td><td data-l="被终止">5/24</td><td data-l="同时运行">191 秒</td><td data-l="轮流运行">175 秒</td></tr>
-<tr><th scope="row">Linux，6 个测试任务</th><td data-l="所需 / 空闲">1.7 倍</td><td data-l="被终止">8/24</td><td data-l="同时运行">62 秒</td><td data-l="轮流运行">71 秒</td></tr>
-<tr id="m-l3"><th scope="row">Linux，4 个 VS Code 类型检查</th><td data-l="所需 / 空闲">2.1 倍</td><td data-l="被终止">8/16</td><td data-l="同时运行">219 秒</td><td data-l="轮流运行">120 秒</td></tr>
+<tr id="m-l1"><th scope="row">Linux，6 个测试任务</th><td data-l="所需 / 空闲">1.2 倍</td><td data-l="被终止">0/24</td><td data-l="同时运行">71 秒</td><td data-l="轮流运行">67 秒</td></tr>
+<tr id="m-l2"><th scope="row">Linux，6 个 Grafana 构建</th><td data-l="所需 / 空闲">1.5 倍</td><td data-l="被终止">4/24</td><td data-l="同时运行">226 秒</td><td data-l="轮流运行">220 秒</td></tr>
+<tr><th scope="row">Linux，6 个测试任务</th><td data-l="所需 / 空闲">1.7 倍</td><td data-l="被终止">8/24</td><td data-l="同时运行">73 秒</td><td data-l="轮流运行">69 秒</td></tr>
+<tr id="m-l3"><th scope="row">Linux，4 个 VS Code 类型检查</th><td data-l="所需 / 空闲">2.1 倍</td><td data-l="被终止">8/16</td><td data-l="同时运行">221 秒</td><td data-l="轮流运行">144 秒</td></tr>
 <tr id="m-m2"><th scope="row">Mac，5 个测试任务</th><td data-l="所需 / 空闲">1.5 倍</td><td data-l="被终止">0/20</td><td data-l="同时运行">228 秒、299 秒，另有两次 300 秒内没有完成</td><td data-l="轮流运行">77 秒</td></tr>
 <tr id="m-m3"><th scope="row">Mac，4 个 Excalidraw 构建</th><td data-l="所需 / 空闲">2.1 倍</td><td data-l="被终止">0/16</td><td data-l="同时运行">从未在 300 秒内完成</td><td data-l="轮流运行">163 秒</td></tr>
 </tbody></table></div>
-<p>也就是说，Linux 上会有构建被终止，Mac 上则是整台电脑慢得像在爬。排队并不总是更快：六种情况里有两种，测试任务同时运行反而更早完成。这些任务只写满一次内存，之后不再读取，而真实的构建会反复读取。<a href="/loadcap/four-agents-build-at-once/" hreflang="en">其中一次运行的逐秒记录</a>。</p>
+<p>也就是说，Linux 上会有构建被终止，Mac 上则是整台电脑慢得像在爬。排队并不总是更快：在 Linux 上运行测试任务的八次里，有三次同时运行反而更早完成，其中一次只用了 36 秒，轮流运行则要 67 秒。这些任务只写满一次内存，之后不再读取，而真实的构建会反复读取。<a href="/loadcap/four-agents-build-at-once/" hreflang="en">12 月 26 日一次运行的逐秒记录</a>。</p>
 <p>Linux 机器有 4 个核心、16 GB 内存和 3 GB 交换空间，Mac 有 3 个核心和 7 GB 内存。轮流运行用的是 loadcap，并事先告诉它每个任务需要多少资源。</p>
 <p>如果内存够用，只是核心不够，构建不会因此被终止。每个构建都会变慢，<a href="/loadcap/playwright-workers-flaky-timeouts/" hreflang="en">有时间限制的测试可能因此失败</a>。</p>
 
 <h2 id="typical">常见配置</h2>
 <p>用同样的算法计算几种配置。这里假设构建之前已经占用了一半内存，但最多 8 GB。这只是估计，请在表单里填写你自己的数字。</p>
 <div class="tablewrap"><table>
-<thead><tr><th scope="col">电脑</th><th scope="col">Vite 应用，2.5 GB</th><th scope="col">大型 Web 应用，3.8 GB</th><th scope="col">超大型类型检查，7.5 GB</th></tr></thead>
+<thead><tr><th scope="col">电脑</th><th scope="col">Vite 应用，2.5 GB</th><th scope="col">大型 Web 应用，3.7 GB</th><th scope="col">超大型类型检查，7.5 GB</th></tr></thead>
 <tbody id="sizes">
 <tr><th scope="row">8 GB，8 核</th><td data-l="Vite 应用">1</td><td data-l="大型 Web 应用">1，勉强</td><td data-l="超大型类型检查">放不下</td></tr>
 <tr><th scope="row">16 GB，10 核</th><td data-l="Vite 应用">2</td><td data-l="大型 Web 应用">1</td><td data-l="超大型类型检查">1，勉强</td></tr>
@@ -156,9 +156,9 @@
 <thead><tr><th scope="col">项目</th><th scope="col">数值</th><th scope="col">来源</th></tr></thead>
 <tbody>
 <tr><th scope="row">Vite 应用</th><td data-l="数值">2.5 GB，2.7 核</td><td data-l="来源">实测：在 3 核 Mac 上对 Excalidraw 0.18.1 运行 <code>yarn build</code>，<a href="https://github.com/Ibrahem-al/loadcap/tree/main/bench/results/oversubscribed-macos-20261226" hreflang="en">共四次</a></td></tr>
-<tr><th scope="row">大型 Web 应用</th><td data-l="数值">3.8 GB，2.7 核</td><td data-l="来源">实测：在 4 核 Linux 上对 Grafana 13.4.1 运行 <code>pnpm run build</code>。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md#method" hreflang="en">3.7 到 3.9 GB，2.1 到 3.0 核</a></td></tr>
+<tr><th scope="row">大型 Web 应用</th><td data-l="数值">3.7 GB，2.8 核</td><td data-l="来源">实测：在 4 核 Linux 上对 Grafana 13.4.1 运行 <code>pnpm run build</code>。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md#method" hreflang="en">3.3 到 3.8 GB，2.3 到 3.0 核</a></td></tr>
 <tr><th scope="row">Swift 包</th><td data-l="数值">4.2 GB，3 核</td><td data-l="来源">只实测了一次：在 Mac 上对 swift-format 做调试构建。它用满了仅有的 3 个核心，所以在你的电脑上可能用得更多。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/oversubscribed-macos-20261226/trial/trial-swift-format.json" hreflang="en">原始数据</a></td></tr>
-<tr><th scope="row">超大型类型检查</th><td data-l="数值">7.5 GB，3.5 核</td><td data-l="来源">实测：在 4 核 Linux 上对 VS Code 1.151.1 运行 <code>pnpm run typecheck-client</code>。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md#method" hreflang="en">7.4 到 7.5 GB，3.4 到 3.5 核</a></td></tr>
+<tr><th scope="row">超大型类型检查</th><td data-l="数值">7.5 GB，3.5 核</td><td data-l="来源">实测：在 4 核 Linux 上对 VS Code 1.151.1 运行 <code>pnpm run typecheck-client</code>。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md#method" hreflang="en">7.3 到 7.6 GB，3.3 到 3.6 核</a></td></tr>
 <tr><th scope="row">已占用</th><td data-l="数值">一半，最多 8 GB</td><td data-l="来源"><strong>估计值</strong>，以你填写的数字为准。我们只测过没有打开任何应用的电脑：Linux 约 1 到 2 GB，Mac 约 2 到 3 GB</td></tr>
 <tr><th scope="row">保留</th><td data-l="数值">15%，最少 1.5 GB，最多 8 GB</td><td data-l="来源">经验规则，不是定律：<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md" hreflang="en">loadcap 的默认值</a>。按这个值，Linux 上的 88 个任务没有一个被终止</td></tr>
 <tr><th scope="row">几个构建能用满核心</th><td data-l="数值">核心数除以一个构建用满的核心数，向上取整</td><td data-l="来源">推算。它与我们仅有的一个实例相符：在 4 个核心上，<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md#what-this-shows-and-what-it-does-not" hreflang="en">Grafana 每次两个同时构建</a>，比一次一个更早完成</td></tr>
@@ -181,7 +181,7 @@
 <div class="code"><pre tabindex="0"><code id="cmd">loadcap run --cpu 3 --ram 2.5 -- yarn build</code></pre></div>
 <p>它免费、开源，支持 Mac 和 Linux。代价是多装一个工具，并有一个小进程一直在运行。如果所有构建都放得下，你就不需要它。如果只放得下一个，那个两行的脚本效果相同。</p>
 </section>
-<p class="meta">构建是 2026 年 12 月 26 日在 GitHub 的 <code>ubuntu-26.04</code> 和 <code>macos-26</code> 机器上测量的：<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md" hreflang="en">方法、局限和每一次运行</a>。测量和英文原文都有 AI 协助。本页由 AI 根据<a href="/loadcap/how-many-coding-agents-at-once/" hreflang="en">英文原文</a>翻译并校对，还没有请中文母语者看过。发现错误或不通顺的地方，请<a href="https://github.com/Ibrahem-al/loadcap/issues">告诉我们</a>。</p>
+<p class="meta">构建是在 GitHub 的机器上测量的，<code>ubuntu-26.04</code> 在 2026 年 12 月 31 日，<code>macos-26</code> 在 12 月 26 日：<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md" hreflang="en">方法、局限和每一次运行</a>。测量和英文原文都有 AI 协助。本页由 AI 根据<a href="/loadcap/how-many-coding-agents-at-once/" hreflang="en">英文原文</a>翻译并校对，还没有请中文母语者看过。发现错误或不通顺的地方，请<a href="https://github.com/Ibrahem-al/loadcap/issues">告诉我们</a>。</p>
 </div>
 </div>
 </article></main>
@@ -197,7 +197,7 @@
 // GB and busy cores of one build, measured (see "Where each number comes from"); own builds are typed in.
 const JOBS = {
   vite: { gb: 2.5, busy: 2.7, cmd: 'yarn build' },
-  large: { gb: 3.8, busy: 2.7, cmd: 'pnpm run build' },
+  large: { gb: 3.7, busy: 2.8, cmd: 'pnpm run build' },
   swift: { gb: 4.2, busy: 3, cmd: 'swift build' },
   types: { gb: 7.5, busy: 3.5, cmd: 'pnpm run typecheck-client' },
 };
@@ -221,9 +221,9 @@ function closest(os, times) {
     if (times < 1.8) return ['m-m2', '最接近的实测是在一台 7 GB 内存的 Mac 上：没有任务被终止，但四次运行中有两次，5 分钟后仍未完成。轮流运行用了 50 到 104 秒。'];
     return ['m-m3', '最接近的实测是在一台 7 GB 内存的 Mac 上：没有构建被终止，但 5 分钟后四个构建一个也没有完成。轮流运行时，四个总共用了 163 秒。'];
   }
-  if (times < 1.4) return ['m-l1', '最接近的实测：Linux 用了交换空间，没有终止任何任务。四次运行中有三次，我们的测试任务甚至比排队更早完成，但它们写入内存后不再读取，而真实的构建会。'];
-  if (times < 1.85) return ['m-l2', '最接近的实测：Linux 终止了 24 个构建中的 5 个。算上重新运行，全部完成用了 191 秒，轮流运行用了 175 秒。'];
-  return ['m-l3', '最接近的实测：每次运行，Linux 都终止了四个构建中的两个。算上重新运行，全部完成用了 219 秒，轮流运行用了 120 秒。'];
+  if (times < 1.4) return ['m-l1', '最接近的实测：Linux 用了交换空间，没有终止任何任务。四次运行中有两次，我们的测试任务甚至比排队更早完成，但它们写入内存后不再读取，而真实的构建会。'];
+  if (times < 1.85) return ['m-l2', '最接近的实测：Linux 终止了 24 个构建中的 4 个。算上重新运行，全部完成用了 226 秒，轮流运行用了 220 秒。'];
+  return ['m-l3', '最接近的实测：每次运行，Linux 都终止了四个构建中的两个。算上重新运行，全部完成用了 221 秒，轮流运行用了 144 秒。'];
 }
 
 const $ = (id) => document.getElementById(id);

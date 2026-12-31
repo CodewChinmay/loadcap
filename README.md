@@ -25,7 +25,7 @@ uvx --from git+https://github.com/Ibrahem-al/loadcap \
 </picture>
 <br><sub>Real output in real time. A script types the commands on an 18-core Mac. <a href="docs/worktrees.md#the-build-in-the-demo">Read the commands and queue message</a>.</sub>
 
-On a Linux machine with 16 GB of RAM, the kernel killed 21 of 88 jobs started all at once, and none of 88 through
+On a Linux machine with 16 GB of RAM, the kernel killed 20 of 88 jobs started all at once, and none of 88 through
 loadcap. Jobs that would have fit anyway finish later with it. [All results](docs/benchmark.md)
 
 [![CI](https://github.com/Ibrahem-al/loadcap/actions/workflows/ci.yml/badge.svg)](https://github.com/Ibrahem-al/loadcap/actions/workflows/ci.yml)
@@ -169,14 +169,14 @@ The coordinator, a Python program (about 70 MB in memory), keeps the queue. It l
 
 ## Benchmark
 
-It can help when jobs need more memory than there is. On Linux (4 cores, 16 GB of RAM, 3 GB of swap), the kernel killed 21 of 88 jobs
-started all at once, none of the 88 through loadcap (a version before 0.2.0; four runs each). Two synthetic workloads took longer
-through loadcap; the real ones:
+It can help when jobs need more memory than there is. On Linux (4 cores, 16 GB of RAM, 3 GB of swap), the kernel killed 20 of 88 jobs
+started all at once, none of the 88 through loadcap (0.6.1; four runs each). Two synthetic workloads took about as long either way, and in three of
+their eight runs all at once was done sooner. The real ones:
 
 | Median time until every job had succeeded, restarts included | All at once | Through `loadcap run`, sizes declared |
 |---|---|---|
-| 4 VS Code type-checks | 219 s (8 of 16 jobs killed) | 120 s (0 killed) |
-| 6 Grafana builds | 191 s (5 of 24 killed) | 175 s (0 killed) |
+| 4 VS Code type-checks | 221 s (8 of 16 jobs killed) | 144 s (0 killed) |
+| 6 Grafana builds | 226 s (4 of 24 killed) | 220 s (0 killed) |
 
 Through loadcap these ran one at a time, so a plain loop should take about as long.
 [On a Mac with 7 GB](docs/benchmark.md#on-a-mac), four Excalidraw builds took 141-191 s through loadcap; all at once, over 300 s.

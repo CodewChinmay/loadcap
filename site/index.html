@@ -123,7 +123,7 @@
 <section class="sec" aria-labelledby="bench-h"><div class="wrap">
     <div class="intro">
       <h2 id="bench-h">Measured on Linux</h2>
-      <p>Jobs that together need more memory than the machine has: 4 cores, 16 GB. Started all at once, 21 of 88 were killed. Through loadcap, none were. That is not always faster.</p>
+      <p>Jobs that together need more memory than the machine has: 4 cores, 16 GB. Started all at once, 20 of 88 were killed. Through loadcap, none were. That is not always faster.</p>
     </div>
     <figure class="bench">
       <table>
@@ -131,20 +131,20 @@
         <thead><tr><th scope="col">Jobs</th><th scope="col">All at once</th><th scope="col">Through loadcap</th></tr></thead>
         <tbody>
         <tr><th scope="row">Grafana, 6 production builds</th>
-          <td class="raw lost" style="--s:191"><span class="who">All at once</span><span class="bar"></span><b>191 s</b> <span class="dead">5 of 24 killed</span></td>
-          <td style="--s:175"><span class="who">loadcap</span><span class="bar"></span><b>175 s</b> <span class="ok">none killed</span></td></tr>
+          <td class="raw lost" style="--s:226"><span class="who">All at once</span><span class="bar"></span><b>226 s</b> <span class="dead">4 of 24 killed</span></td>
+          <td style="--s:220"><span class="who">loadcap</span><span class="bar"></span><b>220 s</b> <span class="ok">none killed</span></td></tr>
         <tr><th scope="row">VS Code, 4 type-checks</th>
-          <td class="raw lost" style="--s:219"><span class="who">All at once</span><span class="bar"></span><b>219 s</b> <span class="dead">8 of 16 killed</span></td>
-          <td style="--s:120"><span class="who">loadcap</span><span class="bar"></span><b>120 s</b> <span class="ok">none killed</span></td></tr>
+          <td class="raw lost" style="--s:221"><span class="who">All at once</span><span class="bar"></span><b>221 s</b> <span class="dead">8 of 16 killed</span></td>
+          <td style="--s:144"><span class="who">loadcap</span><span class="bar"></span><b>144 s</b> <span class="ok">none killed</span></td></tr>
         <tr><th scope="row">Test jobs, just over the memory</th>
-          <td class="raw" style="--s:47"><span class="who">All at once</span><span class="bar"></span><b>47 s</b> <span class="ok">none killed</span></td>
-          <td style="--s:66"><span class="who">loadcap</span><span class="bar"></span><b>66 s</b> <span class="ok">none killed</span></td></tr>
+          <td class="raw" style="--s:71"><span class="who">All at once</span><span class="bar"></span><b>71 s</b> <span class="ok">none killed</span></td>
+          <td style="--s:67"><span class="who">loadcap</span><span class="bar"></span><b>67 s</b> <span class="ok">none killed</span></td></tr>
         <tr><th scope="row">Test jobs, far over the memory</th>
-          <td class="raw lost" style="--s:62"><span class="who">All at once</span><span class="bar"></span><b>62 s</b> <span class="dead">8 of 24 killed</span></td>
-          <td style="--s:71"><span class="who">loadcap</span><span class="bar"></span><b>71 s</b> <span class="ok">none killed</span></td></tr>
+          <td class="raw lost" style="--s:73"><span class="who">All at once</span><span class="bar"></span><b>73 s</b> <span class="dead">8 of 24 killed</span></td>
+          <td style="--s:69"><span class="who">loadcap</span><span class="bar"></span><b>69 s</b> <span class="ok">none killed</span></td></tr>
         </tbody>
       </table>
-      <figcaption>Times are medians of four runs. Kills are totals. With sizes declared to a pre-0.2 build of loadcap, the real builds ran one at a time. A plain loop should take about as long. These Linux runs did not measure responsiveness. <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md">Method and results</a> · <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md#on-a-mac">Separate Mac tests</a>.</figcaption>
+      <figcaption>loadcap 0.6.1, 31 December 2026. Times are medians of four runs. Kills are totals. In three of the eight runs with test jobs, all at once was done sooner. The size of each job was declared to loadcap, so the real builds ran one at a time. A plain loop should take about as long. These Linux runs did not measure responsiveness. <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md">Method and results</a> · <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md#on-a-mac">Separate Mac tests</a>.</figcaption>
     </figure>
 </div></section>
 
