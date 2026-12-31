@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用 git worktree 并行运行多个编程 Agent，避免端口冲突</title>
+<meta name="description" content="给每个 Agent 单独的代码目录、端口和依赖。怎样处理缺失的 .env 文件、共用的数据库，以及卡在文件锁上的 Cargo 构建。">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/zh/git-worktrees-parallel-agents/">
+<link rel="alternate" hreflang="en" href="https://ibrahem-al.github.io/loadcap/git-worktrees-parallel-agents/">
+<link rel="alternate" hreflang="zh-Hans" href="https://ibrahem-al.github.io/loadcap/zh/git-worktrees-parallel-agents/">
+<link rel="alternate" hreflang="ja" href="https://ibrahem-al.github.io/loadcap/ja/git-worktrees-parallel-agents/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/zh/git-worktrees-parallel-agents/">
+<meta property="og:type" content="article">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="用 git worktree 并行运行多个编程 Agent，避免端口冲突">
+<meta property="og:description" content="给每个 Agent 单独的代码目录、端口和依赖。怎样处理缺失的 .env 文件、共用的数据库，以及卡在文件锁上的 Cargo 构建。">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/git-worktrees-parallel-agents/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="终端画面：第二个 git worktree 里的开发服务器因 3000 端口被占用而停止。">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "用 git worktree 同时运行多个编程 Agent",
+  "description": "给每个 Agent 单独的代码目录、端口和依赖。怎样处理缺失的 .env 文件、共用的数据库，以及卡在文件锁上的 Cargo 构建。",
+  "url": "https://ibrahem-al.github.io/loadcap/zh/git-worktrees-parallel-agents/",
+  "image": "https://ibrahem-al.github.io/loadcap/git-worktrees-parallel-agents/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "zh-Hans",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/zh/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="主导航">
+    <a href="/loadcap/zh/#install">安装</a>
+    <a href="/loadcap/zh/#limits">局限</a>
+    <a href="/loadcap/zh/#guides">指南</a>
+    <a href="/loadcap/" lang="en" hreflang="en">English</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>用 git worktree 同时运行多个编程 Agent</h1>
+<div class="answer">
+<p>worktree 让每个 Agent 有自己的文件和分支。其余的东西要么仍然共用，要么干脆没有：端口、<code>.env</code> 文件、已安装的依赖、数据库、内存。给每个 worktree 分配自己的端口，单独安装依赖，并且不要让它们全都同时构建。以 Next.js 项目为例：</p>
+<div class="code"><pre tabindex="0"><code>git worktree add ../app-login -b login
+cp .env* ../app-login/
+cd ../app-login
+npm install
+PORT=3001 npm run dev</code></pre></div>
+<p>下一个 worktree 用 3002。<a href="#ports">Vite 要用命令行选项</a>。</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">本页内容</h2>
+<ul>
+<li><a href="#what-is-separate-and-what-is">哪些是分开的，哪些不是</a></li>
+<li><a href="#create-them">创建 worktree</a></li>
+<li><a href="#env">复制 .env 文件</a></li>
+<li><a href="#modules">在每个 worktree 里安装依赖</a></li>
+<li><a href="#ports">给每个 worktree 固定端口</a></li>
+<li><a href="#builds">不要同时构建</a></li>
+<li><a href="#clean-up">清理</a></li>
+<li><a href="#where-loadcap-fits">loadcap 能帮上什么</a></li>
+</ul>
+</nav>
+<div class="text">
+<p>文中的链接大多指向英文页面。</p>
+<h2 id="what-is-separate-and-what-is">哪些是分开的，哪些不是</h2>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">内容</th><th scope="col">在新的 worktree 里</th><th scope="col">怎么做</th></tr></thead>
+<tbody>
+<tr><th scope="row">Git 跟踪的文件、当前分支</th><td data-l="在新的 worktree 里">独立</td><td data-l="怎么做">不用管</td></tr>
+<tr><th scope="row"><a href="#env"><code>.env</code></a> 等被忽略的文件</th><td data-l="在新的 worktree 里">没有</td><td data-l="怎么做">复制过去</td></tr>
+<tr><th scope="row"><a href="#modules"><code>node_modules</code></a>、构建产物</th><td data-l="在新的 worktree 里">没有</td><td data-l="怎么做">每个里面都安装</td></tr>
+<tr><th scope="row">提交、分支列表、<code>git stash</code></th><td data-l="在新的 worktree 里">共用</td><td data-l="怎么做">用提交代替 stash</td></tr>
+<tr><th scope="row"><a href="#ports">端口</a>、容器、数据库</th><td data-l="在新的 worktree 里">共用</td><td data-l="怎么做">各用各的端口号或名称</td></tr>
+<tr><th scope="row"><a href="#builds">CPU 和内存</a></th><td data-l="在新的 worktree 里">共用</td><td data-l="怎么做">减少 worker，或轮流运行</td></tr>
+</tbody></table></div>
+
+<h2 id="create-them">创建 worktree</h2>
+<p>每个任务一个 worktree，放在仓库旁边：</p>
+<div class="code"><pre tabindex="0"><code>git worktree add ../app-login -b login
+git worktree add ../app-search -b search
+git worktree list</code></pre></div>
+<p>Claude Code 可以替你创建。下面的命令会新建目录 <code>.claude/worktrees/login</code> 和一个分支，并在其中开始会话。<a href="https://code.claude.com/docs/zh-CN/worktrees" hreflang="zh-Hans">它的文档</a>要求把 <code>.claude/worktrees/</code> 加进 <code>.gitignore</code>。新分支从远程仓库的默认分支开始，所以还没有推送的提交，或者只在其他分支上的提交，都不在里面。想从当前提交开始，就在 Claude Code 的设置里把 <code>worktree.baseRef</code> 设为 <code>"head"</code>。</p>
+<div class="code"><pre tabindex="0"><code>claude --worktree login</code></pre></div>
+<p>有两点常让人意外。第一，Git 不允许在两个 worktree 里检出同一个分支：<code>fatal: 'main' is already used by worktree</code>。第二，stash 是共用的，所以一个 Agent 运行 <code>git stash pop</code>，可能会取走另一个 Agent 的改动。让 Agent 改用临时提交。</p>
+
+<h2 id="env">复制 .env 文件</h2>
+<p>新的 worktree 里只有 Git 跟踪的文件，被忽略的文件不会出现。Claude Code，以及 <a href="https://learn.chatgpt.com/docs/environments/git-worktrees">ChatGPT 桌面应用</a>（对它管理的 Codex worktree），都会读取仓库里名为 <code>.worktreeinclude</code> 的文件。把要复制的文件列在里面：</p>
+<div class="code"><pre tabindex="0"><code>.env
+.env.local</code></pre></div>
+<p>它对用 <code>git worktree add</code> 创建的 worktree 不起作用。那种情况要手动复制：<code>cp .env* ../app-login/</code>。</p>
+
+<h2 id="modules">在每个 worktree 里安装依赖</h2>
+<p>在 Agent 开始工作之前，先在每个 worktree 里安装依赖。如果忘了，结果取决于 worktree 放在哪里：</p>
+<ul>
+<li><strong>在仓库旁边：</strong>导入失败，提示 <code>Cannot find module</code>。这很容易发现。</li>
+<li><strong>在仓库里面，</strong>例如 <code>.claude/worktrees/</code>：Node 会<a href="https://nodejs.org/api/modules.html#loading-from-node_modules-folders">到上级目录里查找</a>，悄悄用上主检出目录里的依赖。如果 Agent 改了某个依赖，它测试的就是错误的版本。</li>
+</ul>
+<h3>占用多少磁盘空间</h3>
+<p>我们把同一个小型 Next.js 16 项目安装了两次，测量第二份多占的空间：</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">方式</th><th scope="col">第二份</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>npm install</code></th><td data-l="第二份">359 MB</td></tr>
+<tr><th scope="row"><code>pnpm install</code></th><td data-l="第二份">4 MB</td></tr>
+</tbody></table></div>
+<p>pnpm 不复制文件，而是从同一个存储目录建立链接，它还有一篇<a href="https://pnpm.io/zh/git-worktrees" hreflang="zh-Hans">关于 worktree 的指南</a>。如果在 Mac 上继续用 npm，可以克隆整个目录。APFS 会让两份共用数据，直到其中一份被修改，所以几乎不多占空间：</p>
+<div class="code"><pre tabindex="0"><code>cp -c -R node_modules ../app-login/
+cd ../app-login &amp;&amp; npm install</code></pre></div>
+<p>不要用符号链接指向同一个共用的 <code>node_modules</code>。在一个 worktree 里安装，会改动所有其他 worktree 的依赖。</p>
+
+<h2 id="ports">给每个 worktree 固定端口</h2>
+<p>端口被占用时会怎样，取决于工具：</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">命令</th><th scope="col">端口被占用时</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>next dev</code></th><td data-l="端口被占用时">换到下一个空闲端口，3001</td></tr>
+<tr><th scope="row"><code>next dev -p 3000</code>，或设置了 <code>PORT</code></th><td data-l="端口被占用时">报错 <code>EADDRINUSE</code> 并退出</td></tr>
+<tr><th scope="row"><code>vite</code></th><td data-l="端口被占用时">换到下一个空闲端口，5174</td></tr>
+<tr><th scope="row"><code>vite --strictPort</code></th><td data-l="端口被占用时">报错并退出</td></tr>
+<tr><th scope="row">普通的 Node 服务器</th><td data-l="端口被占用时">报错 <code>EADDRINUSE</code> 并退出</td></tr>
+</tbody></table></div>
+<p>自动换端口看起来很方便，其实更危险。Agent 打开 <code>localhost:3000</code>，看到的是<em>另一个</em> worktree 的应用，于是报告自己的修改没有生效。给每个 worktree 固定一个端口就能避免。下面的命令根据目录路径算出端口号：</p>
+<div class="code"><pre tabindex="0"><code>n=$(printf %s "$PWD" | cksum | cut -d' ' -f1)
+export PORT=$((3000 + n % 1000))
+npx next dev</code></pre></div>
+<p>同一个目录总是得到同一个号码，在 3000 到 3999 之间。两个目录也可能碰巧相同，但这时 <code>next dev</code> 会报错退出，而不是换端口。Vite 要用 <code>npx vite --port $PORT --strictPort</code>。Next.js <a href="https://nextjs.org/docs/app/api-reference/cli/next">不会从 <code>.env</code> 读取 <code>PORT</code></a>，所以要在 shell 里设置。</p>
+<p>想知道某个端口属于哪个 worktree，先查出进程，再查它的工作目录：</p>
+<div class="code"><pre tabindex="0"><code>lsof -nP -iTCP:3000 -sTCP:LISTEN
+lsof -a -d cwd -p 12345</code></pre></div>
+<p>把 <code>12345</code> 换成第一条命令显示的 PID。</p>
+
+<h3>Docker Compose 和数据库</h3>
+<p>Compose 用<a href="https://docs.docker.com/compose/how-tos/project-name/">配置文件所在的目录名</a>作为项目名。目录名不同的 worktree 因此有各自的容器，但写死的端口仍然会冲突：<code>port is already allocated</code>。在 <code>compose.yml</code> 里把端口改成变量：</p>
+<div class="code"><pre tabindex="0"><code>ports: ["${WEB_PORT:-8080}:80"]</code></pre></div>
+<div class="code"><pre tabindex="0"><code>WEB_PORT=8081 docker compose up -d</code></pre></div>
+<p>如果这个文件在 <code>docker/</code> 之类的子目录里，或者开头写了 <code>name:</code>，那么所有 worktree 的项目名都一样，操作的也是同一批容器。这时还要设置 <code>COMPOSE_PROJECT_NAME</code>。如果测试会写入本地数据库，给每个 worktree 用不同的数据库名。更多内容见<a href="/loadcap/address-already-in-use-parallel-tests/" hreflang="en">并行测试时的“address already in use”</a>。</p>
+
+<h2 id="builds">不要同时构建</h2>
+<p>如果项目把构建产物写在代码目录里，每个新的 worktree 都要从头开始。几个 Agent 就可能同时重新构建相同的依赖。</p>
+<ul>
+<li>减少<a href="/loadcap/limit-test-and-build-workers/" hreflang="en">每次构建和测试的 worker 数量</a>。</li>
+<li>用锁文件让耗资源的命令轮流运行，<a href="/loadcap/mac-slow-parallel-coding-agents/#lock" hreflang="en">这里有一个两行的脚本</a>。想允许两个构建同时运行，<a href="/loadcap/build-queue-for-coding-agents/" hreflang="en">可以比较几种队列</a>。如果内存足够所有构建同时运行，<a href="/loadcap/four-agents-build-at-once/" hreflang="en">排队多半只是让你多等</a>。</li>
+<li>在 <a href="/loadcap/xcodebuild-parallel-agents/" hreflang="en">worktree 里构建 Xcode 项目</a>时，检查脚本是否为每个构建指定了单独的 DerivedData 目录。测试时使用不同的模拟器，或轮流运行。</li>
+<li>不要让几个 worktree 共用一个 <code>CARGO_TARGET_DIR</code>。除了互相等待，<a href="/loadcap/codex-worktrees-cargo-target/#shared" hreflang="en">测试还可能是在另一个分支的代码上通过的</a>。在 Mac 上可以改为克隆一份已经构建好的 <code>target</code> 目录。如果看到<a href="/loadcap/cargo-build-directory-lock/" hreflang="en">“Blocking waiting for file lock on build directory”</a>，检查两个构建共用了哪些路径。</li>
+</ul>
+
+<h2 id="clean-up">清理</h2>
+<p>worktree 加上依赖和构建产物，会越积越多。用 Git 删除，不要用 <code>rm</code>：</p>
+<div class="code"><pre tabindex="0"><code>git worktree remove ../app-login
+git branch -d login
+git worktree prune</code></pre></div>
+<p>分支会一直保留，直到像第二行那样删除它。第三行让 Git 清除那些已被手动删除的目录的记录。</p>
+<p>如果有修改过或未跟踪的文件，<code>remove</code> 会拒绝删除。先看看是什么文件，因为加上 <code class="flag">--force</code> 就会把它们一起删掉。对<em>被忽略</em>的文件它不会提醒：你在那里改过的 <code>.env</code> 会被直接删除，请先复制出来。<a href="/loadcap/git-worktrees-disk-space/" hreflang="en">磁盘满了，哪些可以放心删除</a>。在 Ubuntu 26.04 等较新的 Linux 系统上，不要把 worktree 放在 <code>/tmp</code>：<a href="/loadcap/tmp-in-ram-ubuntu-coding-agents/" hreflang="en">它在内存里，重启后会清空</a>。</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">loadcap 能帮上什么</h2>
+<p>使用 <a href="/loadcap/zh/">loadcap</a>（我们的开源工具）时，任何 worktree 里的构建都会等到它申请的核心和内存空出来才开始，小任务仍然可以同时运行：</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 --label "login" -- npm run build</code></pre></div>
+<p>如果几个 worktree 必须共用一个端口、模拟器或数据库，<code>loadcap run --slot test-db -- npm test</code> 保证同一时间只有一个命令在用它。它不会创建 worktree，也不会安装依赖。如果只有两个 Agent，构建也不重，减少 worker 数量就够了。</p>
+</section>
+<p class="meta">2026 年 12 月 25 日在 Ubuntu 上检查过命令，版本为 Git 2.56、Next.js 16.5、Vite 8.4、pnpm 12.30 和 Docker 29.4。12 月 30 日又在 macOS 27.2 上检查了 Git、npm、Next.js 和 Vite。关于 Claude Code、Codex 和 Compose 项目名的说明来自它们的文档。本页由 AI 根据<a href="/loadcap/git-worktrees-parallel-agents/" hreflang="en">英文原文</a>翻译并校对，还没有请中文母语者看过。发现错误或不通顺的地方，请<a href="https://github.com/Ibrahem-al/loadcap/issues">告诉我们</a>。</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap 是开源软件，采用 Apache-2.0 许可证。本站没有跟踪器。</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">源代码</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md" hreflang="en">常见问题（英文）</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">报告问题</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

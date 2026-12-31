@@ -120,6 +120,14 @@
 <summary>See what fills /tmp, save your worktrees, then move temporary files to disk, limit the tmpfs or switch it off. And how to read the systemd-oomd log.</summary>
 </entry>
 <entry>
+<title>What 150 projects tell coding agents about tests</title>
+<id>https://ibrahem-al.github.io/loadcap/what-150-projects-tell-coding-agents/</id>
+<link href="https://ibrahem-al.github.io/loadcap/what-150-projects-tell-coding-agents/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>We read the AGENTS.md and CLAUDE.md files of 150 popular repositories: what they say about single tests, full runs, workers and time limits, with links.</summary>
+</entry>
+<entry>
 <title>Tests fail with “address already in use” when two runs overlap</title>
 <id>https://ibrahem-al.github.io/loadcap/address-already-in-use-parallel-tests/</id>
 <link href="https://ibrahem-al.github.io/loadcap/address-already-in-use-parallel-tests/"/>

@@ -46,3 +46,19 @@ def test_table_and_example_say_what_the_script_computes():
     for (_, _, cells), fits in zip(rows, out):
         assert re.findall(r"<td[^>]*>(.*?)</td>", cells) == ["1, just" if f["just"] else str(f["n"] or "none") for f in fits]
     assert '<p class="big" id="big">%d builds at once</p>' % out[-1][0]["n"] in PAGE
+
+
+TRANSLATIONS = sorted(REPO.glob("site/*/how-many-coding-agents-at-once/index.html"))
+
+
+def without_words(page):
+    """The part without the page, its sentences emptied."""
+    return re.sub(r"'[^'\n]{25,}'", "''", page[page.rindex("<script>") + len("<script>"):page.index("const $ =")])
+
+
+@pytest.mark.parametrize("path", TRANSLATIONS, ids=lambda p: p.parts[-3])
+def test_translation_computes_and_shows_the_same(path):
+    page = path.read_text(encoding="utf-8")
+    assert without_words(page) == without_words(PAGE)
+    tables = [re.findall(r'<tr><th scope="row">(\d+) GB.*?</tr>|<td data-l="[^"]*">(\d+)', p[p.index('id="sizes"'):p.index('id="sources"')]) for p in (page, PAGE)]
+    assert tables[0] == tables[1]

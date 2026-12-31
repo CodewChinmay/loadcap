@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warteschlange für Builds von Codex und Claude Code | loadcap</title>
+<meta name="description" content="Mehrere Sitzungen von Codex oder Claude Code bauen gleichzeitig, und der Speicher wird knapp? loadcap lässt schwere Befehle warten, bis genug frei ist.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/de/">
+<link rel="alternate" hreflang="en" href="https://ibrahem-al.github.io/loadcap/">
+<link rel="alternate" hreflang="zh-Hans" href="https://ibrahem-al.github.io/loadcap/zh/">
+<link rel="alternate" hreflang="ja" href="https://ibrahem-al.github.io/loadcap/ja/">
+<link rel="alternate" hreflang="ko" href="https://ibrahem-al.github.io/loadcap/ko/">
+<link rel="alternate" hreflang="es" href="https://ibrahem-al.github.io/loadcap/es/">
+<link rel="alternate" hreflang="pt-BR" href="https://ibrahem-al.github.io/loadcap/pt-br/">
+<link rel="alternate" hreflang="de" href="https://ibrahem-al.github.io/loadcap/de/">
+<link rel="alternate" hreflang="fr" href="https://ibrahem-al.github.io/loadcap/fr/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/de/">
+<meta property="og:type" content="article">
+<meta property="og:locale" content="de_DE">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Warteschlange für Builds von Codex und Claude Code | loadcap">
+<meta property="og:description" content="Mehrere Sitzungen von Codex oder Claude Code bauen gleichzeitig, und der Speicher wird knapp? loadcap lässt schwere Befehle warten, bis genug frei ist.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Fünf gleichzeitig gestartete Builds überschreiten die Speichergrenze; nacheinander bleiben dieselben fünf darunter.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Mehrere Coding-Agenten, ein Rechner: Builds warten, bis Platz ist",
+  "description": "Mehrere Sitzungen von Codex oder Claude Code bauen gleichzeitig, und der Speicher wird knapp? loadcap lässt schwere Befehle warten, bis genug frei ist.",
+  "url": "https://ibrahem-al.github.io/loadcap/de/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "de",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Zum Inhalt springen</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/de/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Hauptnavigation">
+    <a href="/loadcap/de/#install">Installieren</a>
+    <a href="/loadcap/de/#limits">Grenzen</a>
+    <a href="/loadcap/" lang="en" hreflang="en">English</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Mehrere Coding-Agenten, ein Rechner: Builds warten, bis Platz ist</h1>
+<div class="answer">
+<p>Wer mehrere Sitzungen von Codex oder Claude Code auf einem Rechner laufen lässt, kennt das: Jede startet Builds und Tests, ohne von den anderen zu wissen. Laufen sie gleichzeitig, streiten sie sich um die CPU, und manchmal reicht der Arbeitsspeicher nicht.</p>
+<p><strong>loadcap</strong> ist eine kostenlose lokale Warteschlange für solche Befehle. Mit <code>loadcap run --</code> davor startet ein Befehl, sobald genug CPU und Speicher frei sind. Bis dahin wartet er und sagt, worauf.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">Auf dieser Seite</h2>
+<ul>
+<li><a href="#why">Warum der Rechner langsam wird</a></li>
+<li><a href="#try">Ohne Installation ausprobieren</a></li>
+<li><a href="#install">Installieren</a></li>
+<li><a href="#first">Der erste Befehl</a></li>
+<li><a href="#agents">Deine Agenten einrichten</a></li>
+<li><a href="#limits">Was loadcap nicht kann</a></li>
+<li><a href="#more">Mehr dazu</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="why">Warum der Rechner langsam wird</h2>
+<p>Viele Test-Runner und Compiler wählen ihre Parallelität so, als hätten sie den ganzen Rechner für sich. Führen zum Beispiel drei Sitzungen auf einem Mac mit 10 Kernen <code>pytest -n auto</code> aus, sind das zusammen 30 Worker. Git-Worktrees trennen nur die Arbeitsdateien; CPU und Speicher teilen sich weiterhin alle.</p>
+<p>Wenn es dir genügt, dass immer nur ein schwerer Befehl läuft, brauchst du loadcap nicht. Dann reicht <a href="/loadcap/mac-slow-parallel-coding-agents/#lock" hreflang="en">ein kurzes Skript mit einer Lock-Datei (Englisch)</a>. loadcap hilft, wenn verschieden große Befehle aus getrennten Sitzungen kommen und gleichzeitig laufen sollen, was zusammen hineinpasst.</p>
+
+<h2 id="try">Ohne Installation ausprobieren</h2>
+<p>Wenn du unter macOS oder Linux <a href="https://docs.astral.sh/uv/getting-started/installation/" hreflang="en">uv</a> hast, zeigt dir dieser eine Befehl, wie ein Job wartet, bis er an der Reihe ist:</p>
+<div class="code"><pre tabindex="0"><code>uvx --from git+https://github.com/Ibrahem-al/loadcap \
+  sh -c 'loadcap start &amp;&amp; loadcap doctor; loadcap shutdown'</code></pre></div>
+<p>Nach dem Download dauert das nur ein paar Sekunden. loadcap startet zwei kurze Jobs, und der zweite wartet, bis der erste fertig ist. Am Ende wird auch loadcap wieder beendet. Die Dateien deiner Agenten bleiben unverändert. Zurück bleiben nur ein kleiner Ordner, <code>~/.loadcap</code>, und der Download-Cache von uv.</p>
+
+<h2 id="install">Installieren</h2>
+<p>macOS, mit Homebrew:</p>
+<div class="code"><pre tabindex="0"><code>brew install ibrahem-al/tap/loadcap</code></pre></div>
+<p>Linux und Windows, mit pipx und Python 3.9 oder neuer (unter Windows noch experimentell):</p>
+<div class="code"><pre tabindex="0"><code>pipx install git+https://github.com/Ibrahem-al/loadcap</code></pre></div>
+<p>Du brauchst weder Root-Rechte noch ein Konto, und es gibt keine Telemetrie. Prüfe danach in deinem normalen Terminal, ob alles funktioniert:</p>
+<div class="code"><pre tabindex="0"><code>loadcap start
+loadcap doctor</code></pre></div>
+<p><code>loadcap doctor</code> startet zwei kurze Jobs und prüft, ob der zweite auf den ersten wartet. Mit <code>loadcap shutdown</code> beendest du loadcap wieder.</p>
+
+<h2 id="first">Der erste Befehl</h2>
+<p>Setze loadcap einfach vor deinen üblichen Build:</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 --label "next build" -- npm run build</code></pre></div>
+<p><code>--cpu</code> ist die geschätzte Zahl der Kerne, <code>--ram</code> der geschätzte höchste Speicherverbrauch in GB. Lässt du sie weg, nimmt loadcap die Werte früherer Läufe, sonst die übliche Größe eines bekannten Befehls, sonst 2 Kerne und 2 GB.</p>
+<p>Ist nicht genug frei, wartet der Befehl mit einer Meldung wie dieser und startet dann von selbst. Beim Start steht auch da, wie lange er gewartet hat. Dies ist die echte Ausgabe auf einem Mac mit 18 Kernen, auf dem ein anderer Job 16 davon reserviert hat (hier zur besseren Lesbarkeit umbrochen):</p>
+<pre tabindex="0"><code>loadcap run: queued, number 1 in the queue
+  (waiting for CPU cores (16 of 18 asked for));
+  needs 4 cores and 6 GB,
+  free for jobs: 2 cores and 19.4 GB;
+  held by 'api tests' (running 5 s)</code></pre>
+<p><code>loadcap status</code> in einem anderen Terminal zeigt, was läuft und was wartet. Den Exit-Code deines Befehls gibt loadcap unverändert zurück.</p>
+<p>Nach <code>loadcap limits 50%</code> können alle Jobs zusammen höchstens die Hälfte der Kerne und des Speichers reservieren. Nutzen sie mehr als die Hälfte der CPU, werden sie gebremst. Der Befehl zeigt auch, wie du das rückgängig machst.</p>
+
+<h2 id="agents">Deine Agenten einrichten</h2>
+<p>Führe nur die Zeile für deinen Agenten aus und beginne danach eine neue Sitzung:</p>
+<div class="code"><pre tabindex="0"><code>loadcap agents install --codex
+loadcap agents install --claude</code></pre></div>
+<p>Das ergänzt <code>~/.codex/AGENTS.md</code> oder <code>~/.claude/CLAUDE.md</code> um die Regel, schwere Befehle über <code>loadcap run</code> zu starten. Vorhandene Dateien werden vorher gesichert. <code>loadcap agents uninstall --all</code> nimmt alles wieder heraus, was loadcap eingetragen hat; deine eigenen Anweisungen bleiben stehen.</p>
+<p>Für den Fall, dass ein Agent die Regel vergisst, gibt es einen Hook. Er setzt <code>loadcap run</code> automatisch vor Befehle wie <code>cargo test</code> oder <code>next build</code> (unter Windows experimentell). Lass <code>--codex</code> oder <code>--claude</code> weg, wenn du den Agenten nicht nutzt:</p>
+<div class="code"><pre tabindex="0"><code>loadcap agents install --codex --claude --hooks
+loadcap init</code></pre></div>
+<p><code>loadcap init</code> sorgt dafür, dass loadcap bei jeder Anmeldung startet; <code>loadcap uninstall</code> macht das rückgängig. Läuft loadcap nicht, startet der Hook es beim ersten schweren Befehl, aber nicht nach <code>loadcap shutdown</code>. In der Sandbox von Codex kann <code>loadcap run</code> es nicht starten: Läuft loadcap nicht schon, wird der Befehl ohne Warteschlange ausgeführt. Codex fragt beim nächsten Start, ob du dem Hook vertraust: Sieh ihn dir an und stimme zu. Einzelheiten stehen in der <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/agent-integration.md" hreflang="en">Anleitung für Agenten (Englisch)</a>.</p>
+
+<h2 id="limits">Was loadcap nicht kann</h2>
+<ul>
+<li><strong><code>--cpu</code> und <code>--ram</code> sind Schätzungen, keine Obergrenzen.</strong> Ein Befehl kann mehr verbrauchen, und der Rechner kann trotzdem auslagern (swappen). Mit <code>--max-ram 8</code> beendet loadcap den Befehl, sobald es mehr als 8 GB misst.</li>
+<li><strong>Befehle, die nicht über loadcap laufen, warten nicht.</strong> Die Regeln sind nur Anweisungen. Der Hook erkennt nur bestimmte Arten von Befehlen und lässt solche in Ruhe, die du in den Berechtigungen des Agenten einzeln aufgeführt hast.</li>
+<li><strong>Wird der Speicher knapp, kann loadcap einen laufenden Job beenden.</strong> Zuerst trifft es Jobs, die weit mehr verbrauchen als angegeben, dann die mit der niedrigsten Priorität. Einen beendeten Befehl musst du neu starten.</li>
+<li><strong>Ein Build wird dadurch nicht schneller.</strong> Es können weniger Builds an zu wenig Speicher scheitern. Warten aber Jobs, die auch gleichzeitig gepasst hätten, dauert es insgesamt länger. Die <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md" hreflang="en">Messergebnisse (Englisch)</a> zeigen auch solche Fälle.</li>
+<li><strong>Den Speicherverbrauch der Agenten selbst senkt loadcap nicht.</strong> Wenn die Prozesse <code>claude</code> oder <code>codex</code> groß werden, hilft dir diese Seite: <a href="/loadcap/mac-slow-parallel-coding-agents/" hreflang="en">Ursache finden und beheben (Englisch)</a>.</li>
+<li><strong>Die Wartezeit zählt zum Zeitlimit des Agenten.</strong> Wartet ein Befehl lange, kann der Agent ihn abbrechen, bevor er überhaupt begonnen hat. Bei Codex und Claude Code ist das normalerweise kein Problem.</li>
+<li><strong>Unter Windows fehlt noch einiges.</strong> Der Hook versteht nur einfache PowerShell-Befehle, und in einer Sandbox, die Verbindungen zu <code>127.0.0.1</code> verbietet, gibt es keine Warteschlange. <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md#does-it-run-on-windows" hreflang="en">Stand unter Windows (Englisch)</a></li>
+</ul>
+<p>loadcap ist erst im Dezember 2026 erschienen und wird von einer Person betreut.</p>
+
+<section class="with">
+<h2 id="more">Mehr dazu</h2>
+<p>Die Ausgaben des Programms und die Dokumentation sind auf Englisch. Alles zur Bedienung steht in der <a href="https://github.com/Ibrahem-al/loadcap#readme" hreflang="en">README</a>, Hilfe bei Problemen in der <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md" hreflang="en">FAQ</a>, und die <a href="/loadcap/#guides" hreflang="en">Anleitungen</a> helfen auch ohne loadcap.</p>
+</section>
+<p class="meta">Stand: loadcap 0.6.1. Diese Seite hat Claude Code geschrieben. Von jemandem mit Deutsch als Muttersprache wurde sie noch nicht geprüft. Klingt etwas falsch oder holprig? Sag es uns in einem <a href="https://github.com/Ibrahem-al/loadcap/issues" hreflang="en">Issue</a>.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap ist Open Source unter der Lizenz Apache-2.0. Diese Website verwendet keine Tracker.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Quellcode</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md" hreflang="en">FAQ (Englisch)</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Problem melden</a></li>
+    <li><a href="/loadcap/" lang="en" hreflang="en">English</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

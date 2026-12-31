@@ -34,6 +34,12 @@ In [the result of 29 December 2026](results/short-test-20261229-214520.json) the
 Round 3 of `loadcap-priority` did not queue: `loadcap run` printed "coordinator unavailable [...] running the command directly" for all four
 commands. It is kept in the file; without it the median for the test is 13.4 s instead of 12.5 s.
 
+## What 150 projects tell coding agents
+
+`agent_files.py` prints how many of 150 popular repositories mention single tests, full runs, workers, time limits and so on in `AGENTS.md`
+or `CLAUDE.md`: [What 150 projects tell coding agents about tests](https://ibrahem-al.github.io/loadcap/what-150-projects-tell-coding-agents/). `--check` fetches the files again and compares every quote.
+The sorting was done by one reader, an AI model; method and gaps are on the page and in [the data](results/agent-files-20261230.json).
+
 ## Exit codes, lost signals, lost job slots
 
 Three small programs that have nothing to do with loadcap's own speed. They belong to two pages of the website.

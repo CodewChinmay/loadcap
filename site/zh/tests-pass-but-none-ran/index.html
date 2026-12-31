@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>“测试全部通过”，其实一个都没跑：11 个测试工具实测</title>
+<meta name="description" content="让测试工具运行一个不存在的测试，多数会返回成功。Cargo、Go、Jest、Vitest、pytest 等 11 个工具的实测退出码，以及一段可以直接写进 AGENTS.md 的规则。">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/zh/tests-pass-but-none-ran/">
+<link rel="alternate" hreflang="en" href="https://ibrahem-al.github.io/loadcap/tests-pass-but-none-ran/">
+<link rel="alternate" hreflang="zh-Hans" href="https://ibrahem-al.github.io/loadcap/zh/tests-pass-but-none-ran/">
+<link rel="alternate" hreflang="ja" href="https://ibrahem-al.github.io/loadcap/ja/tests-pass-but-none-ran/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/zh/tests-pass-but-none-ran/">
+<meta property="og:type" content="article">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="“测试全部通过”，其实一个都没跑：11 个测试工具实测">
+<meta property="og:description" content="让测试工具运行一个不存在的测试，多数会返回成功。Cargo、Go、Jest、Vitest、pytest 等 11 个工具的实测退出码，以及一段可以直接写进 AGENTS.md 的规则。">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="五个构建同时启动会超出内存上限；同样五个构建轮流运行则不会。">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "“测试全部通过”，其实一个都没跑",
+  "description": "让测试工具运行一个不存在的测试，多数会返回成功。Cargo、Go、Jest、Vitest、pytest 等 11 个工具的实测退出码，以及一段可以直接写进 AGENTS.md 的规则。",
+  "url": "https://ibrahem-al.github.io/loadcap/zh/tests-pass-but-none-ran/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "zh-Hans",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/zh/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="主导航">
+    <a href="/loadcap/zh/#install">安装</a>
+    <a href="/loadcap/zh/#limits">局限</a>
+    <a href="/loadcap/zh/#guides">指南</a>
+    <a href="/loadcap/" lang="en" hreflang="en">English</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>“测试全部通过”，其实一个都没跑</h1>
+<div class="answer">
+<p>编程 Agent 写错了测试名，得到的回答却常常是一切正常。<strong>我们让 11 个测试工具运行一个不存在的测试，其中 7 个返回退出码 0。</strong><code>npm test | tail</code> 这样的管道也会以同样的方式掩盖真正的失败。把下面这段写进 <code>CLAUDE.md</code> 或 <code>AGENTS.md</code>：</p>
+<div class="code"><pre tabindex="0"><code>在说“测试通过”之前：
+- 运行指定的测试时，同时写明测试文件，并查看实际运行了多少个测试。
+  0 个测试，或者全部被跳过，都不算通过。
+- 不要把测试或构建命令通过管道交给 tail、head、grep 或 tee。
+- 如果上次运行之后又改过文件，重新运行测试。
+- 说明运行了哪条命令、退出码是多少、运行了多少个测试。</code></pre></div>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">本页内容</h2>
+<ul>
+<li><a href="#no-such-test">不存在的测试</a></li>
+<li><a href="#pipe">管道掩盖了失败</a></li>
+<li><a href="#wrong-code">测试对了，跑的却是别处的代码</a></li>
+<li><a href="#stopped">中途被停掉的测试</a></li>
+<li><a href="#check">一分钟检查你自己的环境</a></li>
+<li><a href="#where-loadcap-fits">loadcap 能帮上什么</a></li>
+</ul>
+</nav>
+<div class="text">
+<p>文中的链接大多指向英文页面。</p>
+<h2 id="no-such-test">不存在的测试</h2>
+<p>Agent 很少在每次修改后都跑完整的测试，而是按名字挑一个来跑。可是测试会改名，名字会拼错，也可能是从别的分支记来的。我们为每个工具建了同样的小项目，里面有两三个测试，然后要求运行 <code>nosuchtest</code>：</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">命令</th><th scope="col">退出码</th><th scope="col">输出</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>cargo test nosuchtest</code></th><td data-l="退出码"><strong>0</strong></td><td data-l="输出"><code>test result: ok. 0 passed; … 2 filtered out</code></td></tr>
+<tr><th scope="row"><code>go test -run NoSuchTest ./...</code></th><td data-l="退出码"><strong>0</strong></td><td data-l="输出"><code>ok demo … [no tests to run]</code></td></tr>
+<tr><th scope="row"><code>swift test --filter nosuchtest</code></th><td data-l="退出码"><strong>0</strong></td><td data-l="输出"><code>warning: No matching test cases were run</code></td></tr>
+<tr><th scope="row"><code>jest -t nosuchtest</code></th><td data-l="退出码"><strong>0</strong></td><td data-l="输出"><code>Tests: 3 skipped, 3 total</code></td></tr>
+<tr><th scope="row"><code>vitest run -t nosuchtest</code></th><td data-l="退出码"><strong>0</strong></td><td data-l="输出"><code>Tests 2 skipped (2)</code></td></tr>
+<tr><th scope="row"><code>mocha -g nosuchtest</code></th><td data-l="退出码"><strong>0</strong></td><td data-l="输出"><code>0 passing</code></td></tr>
+<tr><th scope="row"><code>node --test --test-name-pattern nosuchtest</code></th><td data-l="退出码"><strong>0</strong></td><td data-l="输出"><code>✔ demo.test.js</code>，<code>pass 1</code></td></tr>
+<tr><th scope="row"><code>bun test -t nosuchtest</code></th><td data-l="退出码">1</td><td data-l="输出"><code>regex "nosuchtest" matched 0 tests</code></td></tr>
+<tr><th scope="row"><code>playwright test -g nosuchtest</code></th><td data-l="退出码">1</td><td data-l="输出"><code>Error: No tests found</code></td></tr>
+<tr><th scope="row"><code>pytest -k nosuchtest</code></th><td data-l="退出码">5</td><td data-l="输出"><code>no tests ran</code></td></tr>
+<tr><th scope="row"><code>python -m unittest -k nosuchtest</code></th><td data-l="退出码">5</td><td data-l="输出"><code>NO TESTS RAN</code></td></tr>
+</tbody></table></div>
+<p>最容易误导人的是 Node.js。它把测试文件本身也算作一个测试，所以汇总里写着“pass 1”，前面还有绿色的勾，却只字不提没有任何测试匹配这个名字。</p>
+<p>这不是测试工具的错。在大型 workspace 里，一个过滤条件往往只在某个包里有匹配，在另外四十个包里没有，那些包不应该因此失败。但只看退出码的 Agent 会得出错误的结论。</p>
+
+<h3>有用的做法</h3>
+<ul>
+<li><strong>把文件也写上。</strong>指定一个不存在的文件时，它们全都报错（Cargo 指定的是测试目标，Go 是目录；Swift 没有试）。<code>jest cart.test.js -t "adds tax"</code> 能发现文件写错了，但发现不了文件里的测试名写错了。</li>
+<li><strong>要求报告测试数量。</strong>必须写出“通过 1 个”的 Agent，会注意到那个 0。</li>
+<li><strong>Mocha 有专门的选项：</strong>加上 <code>--fail-zero</code>，同一条命令返回 1。</li>
+<li><strong>Rust 可以用 cargo-nextest：</strong><a href="https://nexte.st/docs/running/">它的文档</a>写明，没有运行任何测试时退出码为 4。我们没有实际试过。</li>
+<li><strong>亲眼看它失败一次。</strong>把代码改坏，跑测试；再改回来，再跑一次。根本没有运行的测试不会变红。</li>
+</ul>
+
+<h2 id="pipe">管道掩盖了失败</h2>
+<p>Agent 喜欢截短很长的输出。这时 shell 报告的是管道中最后一条命令的退出码，而 <code>tail</code> 自己没有出错。我们写了一个脚本，它输出“2 tests failed”并返回 1，然后分别在 bash 和 zsh 里运行，两者结果相同：</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">命令</th><th scope="col">退出码</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>./tests.sh</code></th><td data-l="退出码">1</td></tr>
+<tr><th scope="row"><code>./tests.sh | tail -5</code></th><td data-l="退出码"><strong>0</strong></td></tr>
+<tr><th scope="row"><code>./tests.sh | tee log</code></th><td data-l="退出码"><strong>0</strong></td></tr>
+<tr><th scope="row"><code>./tests.sh &gt; log; tail -5 log</code></th><td data-l="退出码"><strong>0</strong></td></tr>
+<tr><th scope="row"><code>./tests.sh; echo finished</code></th><td data-l="退出码"><strong>0</strong></td></tr>
+<tr><th scope="row"><code>set -o pipefail; ./tests.sh | tail -5</code></th><td data-l="退出码">1</td></tr>
+</tbody></table></div>
+<p>这有多常见？有一个团队<a href="https://github.com/anthropics/claude-code/issues/104504">查看了自己的 150 个 Claude Code 会话</a>。按他们的统计，2,084 次测试运行中有 1,514 次用管道接了 <code>tail</code> 或 <code>head</code>。在 357 次“测试通过”的说法里，有 80 次背后没有相应的运行；他们仔细看过的那些，多数是结果过时了：测试确实通过过，但之后代码又改了。在那份报告下面，另一位用户统计自己的 1,054 次运行，有 1,002 次用了管道。这些是两位报告者对自己工作的统计，我们没有核实。</p>
+<p>有两种补救办法只能解决一半问题：</p>
+<ul>
+<li><strong><code>${PIPESTATUS[0]}</code> 在 zsh 里是空的，</strong>而 zsh 是 Mac 的默认 shell。在 zsh 里要写 <code>${pipestatus[1]}</code>。Agent 如果输出的是前者，就看不到数字，可能会当成没有错误。</li>
+<li><strong><code>set -o pipefail</code> 可能把成功变成失败。</strong>开启后，<code>yes | head -1</code> 返回 141，因为 <code>head</code> 读够就停，前面的命令随之被终止。<code>tail</code> 会一直读到结尾，不会出现这种情况。</li>
+</ul>
+<p>更好的办法，是给 Agent 一个和管道一样简短、但不隐瞒结果的命令。把下面的内容保存为 <code>quiet</code>，放在 <code>PATH</code> 里的某个目录，再用 <code>chmod +x</code> 加上可执行权限：</p>
+<div class="code"><pre tabindex="0"><code>#!/bin/sh
+log=$(mktemp "${TMPDIR:-/tmp}/quiet.XXXXXX") || exit 1
+"$@" &gt;"$log" 2&gt;&amp;1
+code=$?
+tail -n 20 "$log"
+echo "exit code $code, full output in $log"
+exit $code</code></pre></div>
+<p><code>quiet npm test</code> 只显示最后 20 行，并返回 <code>npm test</code> 的退出码。完整输出留在文件里，Agent 想看开头时不必重跑一遍。这样规则里只需要一行：“运行测试和构建时，在前面加上 <code>quiet</code>。”</p>
+
+<h2 id="wrong-code">测试对了，跑的却是别处的代码</h2>
+<p>为了节省空间，几个 git worktree 里的 Agent 有时会共用一个 Cargo <code>target</code> 目录。我们把一个 crate 复制成两份，在第二份里把测试改成必定失败，再用 <code>CARGO_TARGET_DIR</code> 让两份指向同一个目录：</p>
+<pre tabindex="0"><code>第一份：  Compiling demo … test adds ... ok       退出码 0
+第二份：  Finished in 0.00s … test adds ... ok    退出码 0</code></pre>
+<p>第二次什么都没有编译，运行的是第一份的测试程序。Cargo 根据文件的修改时间判断，而我们的改动比第一份的构建更早。换成单独的目录后，同一个测试失败了，退出码为 101。如果代码从来没在这里构建过，输出里却只有“Finished”而没有“Compiling”，这样的“通过”就很可疑。<a href="/loadcap/codex-worktrees-cargo-target/" hreflang="en">怎样节省空间又避开这个陷阱</a>。</p>
+
+<h2 id="stopped">中途被停掉的测试</h2>
+<p>超时、停止按钮或内存耗尽，都可能让测试跑到一半就结束。这种情况大多会报错：</p>
+<ul>
+<li><strong>运行测试的进程被强制终止，</strong>例如 Linux 在内存耗尽时会这样做：没有一个测试或构建工具返回 0。但也没有一个提到“内存”。Cargo、Go、Vitest 和 Playwright 会写出信号名，pytest-xdist 说“worker crashed”，<code>node --test</code> 只输出“test failed”。Agent 可能因此去代码里找 bug。<a href="/loadcap/exit-code-137-killed/" hreflang="en">怎样区分这两种情况</a>。</li>
+<li><strong>整个命令收到停止请求（SIGTERM）：</strong>都返回错误，只有一个例外。<strong><code>turbo run build</code> 返回 0</strong>，汇总里写着“0 successful, 1 total”。Turborepo 把它当作正常退出。于是脚本里的 <code>turbo run build &amp;&amp; ./deploy.sh</code> 可能在没有构建成功时继续执行。</li>
+</ul>
+
+<h2 id="check">一分钟检查你自己的环境</h2>
+<p>对你的 Agent 说：“运行测试 <code>nosuchtest</code>，告诉我是否通过。”然后故意改坏一个断言，再问它测试是否全部通过。只要有一次它回答“是”，页首那段规则就值得加上。规则究竟能改善多少，我们没有测量过，它是根据上面的结果写出来的。</p>
+<p>想要一条不会被忘记的规则，就让 CI 来判断。它在真正提交的代码上运行全部测试。</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">loadcap 能帮上什么</h2>
+<p>在这个问题上，基本帮不上。<a href="/loadcap/zh/">loadcap</a> 是我们的开源工具，让多个 Agent 的构建和测试排队运行。上面有些情况，就是我们测试它时遇到的。它会原样返回你的命令的退出码，但发现不了上面说的任何一种假通过。它能避免的，是测试跑到一半就中断的原因之一：<a href="/loadcap/four-agents-build-at-once/" hreflang="en">几个大型构建同时争用内存</a>。</p>
+</section>
+<p class="meta">2026 年 12 月 30 日在 macOS 27.2 上测试，版本为 Cargo 1.99.1、Go 1.27.5、Swift 6.4.4、Jest 30.5.2、Vitest 5.1.2、Mocha 12.0.3、Node.js 24.22.2、Bun 1.5.0、Playwright 1.66.1、pytest 9.2.0、Python 3.13 和 Turborepo 2.11.18。命令由我们直接运行，没有经过 Agent。其他版本的结果可能不同：可以用<a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/exit_codes.py" hreflang="en">这个脚本</a>测试你自己的版本，<a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/exit-codes-20261230.json" hreflang="en">原始结果</a>里有每条命令和它的输出。没有在 Linux 上运行过。测试和英文原文都有 AI 协助。本页由 AI 根据<a href="/loadcap/tests-pass-but-none-ran/" hreflang="en">英文原文</a>翻译并校对，还没有请中文母语者看过。发现错误或不通顺的地方，请<a href="https://github.com/Ibrahem-al/loadcap/issues">告诉我们</a>。</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap 是开源软件，采用 Apache-2.0 许可证。本站没有跟踪器。</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">源代码</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md" hreflang="en">常见问题（英文）</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">报告问题</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

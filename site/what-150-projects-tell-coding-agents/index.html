@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What 150 projects tell coding agents about tests</title>
+<meta name="description" content="We read the AGENTS.md and CLAUDE.md files of 150 popular repositories: what they say about single tests, full runs, workers and time limits, with links.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/what-150-projects-tell-coding-agents/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/what-150-projects-tell-coding-agents/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="What 150 projects tell coding agents about tests">
+<meta property="og:description" content="We read the AGENTS.md and CLAUDE.md files of 150 popular repositories: what they say about single tests, full runs, workers and time limits, with links.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "What 150 projects tell coding agents about tests",
+  "description": "We read the AGENTS.md and CLAUDE.md files of 150 popular repositories: what they say about single tests, full runs, workers and time limits, with links.",
+  "url": "https://ibrahem-al.github.io/loadcap/what-150-projects-tell-coding-agents/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>What 150 projects tell coding agents about tests</h1>
+<div class="answer">
+<p>We read the <code>AGENTS.md</code> and <code>CLAUDE.md</code> files of 150 popular repositories. <strong>105 name a test command and 68 show how to run a single test. Only 11 say anything about workers, memory or taking turns.</strong> So most agents know what to run, and few are told what the computer can take. If yours are not told either, these lines are a start:</p>
+<div class="code"><pre tabindex="0"><code>- While you work, run only the tests of what you changed: COMMAND FILE
+- Leave the full suite to CI, unless I ask for it.
+- Other agents use this computer. Use at most 2 workers.
+- Judge a run by its exit code. Do not pipe it into tail or head.
+- End only processes you started, by their number, never by name.</code></pre></div>
+<p>The wording is ours, the ideas are from the files below. Put your own command into the first line.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#counts">What the files say</a></li>
+<li><a href="#sentences">Sentences worth copying</a></li>
+<li><a href="#queue">Three projects built a queue</a></li>
+<li><a href="#disagree">Where they disagree</a></li>
+<li><a href="#method">How we counted, and what is missing</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="counts">What the files say</h2>
+<p>A project can be in several rows. We read only the files in the root folder, so read each number as “at least”.</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">The file …</th><th scope="col">Projects of 150</th></tr></thead>
+<tbody>
+<tr><th scope="row">names a command that runs the tests</th><td data-l="Projects">105</td></tr>
+<tr><th scope="row">shows how to run one file, one test or one package</th><td data-l="Projects">68</td></tr>
+<tr><th scope="row">asks for only the relevant tests while working</th><td data-l="Projects">45</td></tr>
+<tr><th scope="row">forbids a build, test or run command, or demands the project’s own script instead</th><td data-l="Projects">25</td></tr>
+<tr><th scope="row">wants the full suite or full check before a commit, a pull request or the end</th><td data-l="Projects">19</td></tr>
+<tr><th scope="row">wants no full run on this computer unless asked, or leaves it to CI</th><td data-l="Projects">12</td></tr>
+<tr><th scope="row">says that other agents, sessions or jobs may be at work too</th><td data-l="Projects">12</td></tr>
+<tr><th scope="row">says how long a build, test or check takes</th><td data-l="Projects">12</td></tr>
+<tr><th scope="row">calls a run slow, without a time</th><td data-l="Projects">8</td></tr>
+<tr><th scope="row">explains how to read the result: exit code, no pipe, a saved log</th><td data-l="Projects">8</td></tr>
+<tr><th scope="row">says not to start servers or apps unasked, or to stop them afterwards</th><td data-l="Projects">7</td></tr>
+<tr><th scope="row">restricts <code>git stash</code>, <code>reset</code> or <code>clean</code></th><td data-l="Projects">6</td></tr>
+<tr><th scope="row">speaks about time limits for commands</th><td data-l="Projects">6</td></tr>
+<tr><th scope="row">says not to sleep or poll while something runs</th><td data-l="Projects">6</td></tr>
+<tr><th scope="row">lets heavy checks take turns</th><td data-l="Projects">5</td></tr>
+<tr><th scope="row">mentions memory in connection with a build or check</th><td data-l="Projects">5</td></tr>
+<tr><th scope="row">shows a smaller number of workers</th><td data-l="Projects">4</td></tr>
+<tr><th scope="row">says to end only your own processes, never by name</th><td data-l="Projects">2</td></tr>
+<tr><th scope="row">says none of this</th><td data-l="Projects">31</td></tr>
+</tbody></table></div>
+<p>The files themselves are common now: 230 of the 400 most-starred active repositories have at least one.</p>
+
+<h2 id="sentences">Sentences worth copying</h2>
+<p>Each link opens the line in the version we read.</p>
+<h3>Run less while you work</h3>
+<ul>
+<li>“By default, only run the tests that are likely impacted by your change.” <a href="https://github.com/rust-lang/rust/blob/528ecff3ed43d8d150d368469243e80157b8df86/AGENTS.md?plain=1#L274">rust-lang/rust</a></li>
+<li>“The full test suite takes a long time to run, so you should try to only execute the relevant tests locally, and let CI run the full test suite.” <a href="https://github.com/firecrawl/firecrawl/blob/fb17b5f2203761c76769d57e5216b890d60b775a/AGENTS.md?plain=1#L17">firecrawl/firecrawl</a></li>
+<li>“Never default to the full suite or repeat a passing check for commit or push.” <a href="https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/AGENTS.md?plain=1#L61">deepseek-ai/deepseek-harness</a></li>
+<li>“When a test is failing, run only that test file until it passes. Make sure to run all tests at the end to ensure there's no unexpected failure in other places.” <a href="https://github.com/meta/docusaurus/blob/bcf897286ce6c5a834f8735464f89c20532af552/AGENTS.md?plain=1#L90">meta/docusaurus</a></li>
+<li>“Use <code>./check.sh ./somepackage/...</code> when iterating. Use <code>./check.sh</code> when you're done.” <a href="https://github.com/gohugoio/hugo/blob/d08855cd6650a8efb88365317b5657929e6d4952/AGENTS.md?plain=1#L23">gohugoio/hugo</a></li>
+</ul>
+<h3>Share the computer</h3>
+<ul>
+<li>“CI runs everything on every push, and this machine is shared with other agents.” <a href="https://github.com/stablyai/orca/blob/7f167799660e509e5e5a3620f4b5b1a5ebaa6601/AGENTS.md?plain=1#L9">stablyai/orca</a></li>
+<li>“Fuzzers, simulators, benchmarks and before/after comparisons use at most 2 workers and the smallest sample that answers the question. Never one worker per core.” <a href="https://github.com/stablyai/orca/blob/7f167799660e509e5e5a3620f4b5b1a5ebaa6601/AGENTS.md?plain=1#L11">stablyai/orca</a></li>
+<li>“Before running a whole-project heavy job, such as the full Web <code>unit</code> or <code>browser</code> Vitest project, <code>pnpm -C web build</code>, or the full backend test suite, either get the user's approval or cap its resource use, for example <code>--maxWorkers=2</code> for Vitest, <code>NODE_OPTIONS=--max-old-space-size=4096</code> for Node builds, and <code>nice -n 10</code> for the process.” <a href="https://github.com/langgenius/dify/blob/fe362b76eb74023b5cbc5374dd74b17e13fc320f/AGENTS.md?plain=1#L18">langgenius/dify</a></li>
+<li><code>JEST_MAX_WORKERS=2 npm run test -- filename.test.tsx  # Cap workers on a shared machine</code> <a href="https://github.com/apache/superset/blob/71dbc94c79baad1d92f6c6d797decee4832741b9/AGENTS.md?plain=1#L223">apache/superset</a></li>
+<li>“Omitting paths checks the entire workspace (~12 GB RAM).” <a href="https://github.com/pingdotgg/t3code/blob/e3d00e691a70677ab0148aae99671e090f823360/AGENTS.md?plain=1#L93">pingdotgg/t3code</a></li>
+<li>“Never use <code>git stash</code> in a repository shared by parallel sessions.” <a href="https://github.com/cheaper-inference/OmniRoute/blob/26d9ccce81f8e266d867040e1b50c1f1c7324429/AGENTS.md?plain=1#L302">cheaper-inference/OmniRoute</a></li>
+</ul>
+<p>The sentence from dify is the most complete: it says which jobs are heavy, and gives a number for each limit.</p>
+<h3>Read the result properly</h3>
+<ul>
+<li>“Never pipe test output directly to filters (<code>| head</code>, <code>| tail</code>, <code>| grep</code>, etc.).” <a href="https://github.com/penpot/penpot/blob/1c868a6bf3bff543d555206f5776f910f1efaeb1/AGENTS.md?plain=1#L34">penpot/penpot</a></li>
+<li>“When iterating on a failing test, capture the output to a file once and grep it” <a href="https://github.com/traefik/traefik/blob/b66bd2d9997f3e101644213552880acd6442bf78/AGENTS.md?plain=1#L89">traefik/traefik</a></li>
+<li>“If a check fails, fix the cause before re-running. If it fails twice, stop and report.” <a href="https://github.com/stablyai/orca/blob/7f167799660e509e5e5a3620f4b5b1a5ebaa6601/AGENTS.md?plain=1#L20">stablyai/orca</a></li>
+</ul>
+<h3>Waiting and stopping</h3>
+<ul>
+<li>“A fixed sleep either wastes the time or wakes too early.” <a href="https://github.com/earendil-works/pi/blob/58ac65df2476a35430267a9d0c77fb9f9cb9a5a4/AGENTS.md?plain=1#L60">earendil-works/pi</a></li>
+<li>“Never kill by name, path or pattern.” <a href="https://github.com/pingdotgg/t3code/blob/e3d00e691a70677ab0148aae99671e090f823360/AGENTS.md?plain=1#L60">pingdotgg/t3code</a></li>
+<li>“After exit 137, shrink the job before retrying.” <a href="https://github.com/pingdotgg/t3code/blob/e3d00e691a70677ab0148aae99671e090f823360/AGENTS.md?plain=1#L61">pingdotgg/t3code</a></li>
+</ul>
+<p>Exit code 137 mostly means that the process was killed, often because memory ran out. <a href="/loadcap/exit-code-137-killed/">How to tell</a>.</p>
+
+<h2 id="queue">Three projects built a queue</h2>
+<p>We did not expect this one. Three of the 150 tell agents that their checks already wait for each other across the whole computer:</p>
+<ul>
+<li>“It queues behind other agents' runs, so give it time and don't wrap it in your own lock.” <a href="https://github.com/stablyai/orca/blob/7f167799660e509e5e5a3620f4b5b1a5ebaa6601/AGENTS.md?plain=1#L17">stablyai/orca</a></li>
+<li>“Give the command a long timeout and let it wait rather than killing it, retrying it, or assuming it hung.” <a href="https://github.com/BerriAI/litellm/blob/51fe03b23ee2dbf2c78ad85e9d7c1a93d2693d08/AGENTS.md?plain=1#L82">BerriAI/litellm</a></li>
+<li>“The gate runs under a machine-wide lease, so a gate started in another worktree while every slot is held queues instead of contending with them.” <a href="https://github.com/modelcontextprotocol/servers/blob/aeb33c4a7f9761f1428760579209344cbb7cb997/AGENTS.md?plain=1#L176">modelcontextprotocol/servers</a></li>
+</ul>
+<p>The last one explains its reasons in <a href="https://github.com/modelcontextprotocol/servers/blob/aeb33c4a7f9761f1428760579209344cbb7cb997/scripts/gate-lease.mjs">the script itself</a>. Agents work in separate worktrees and each runs the gate before pushing, so two gates slow each other down and tests with a time limit can fail. It calls the queue a precaution: the authors saw such failures in a sister project and have not measured them in this one. We read that explanation, not how the queue behaves. For the other two we have only the sentence in <code>AGENTS.md</code>.</p>
+
+<h2 id="disagree">Where they disagree</h2>
+<ul>
+<li><strong>The full suite.</strong> <a href="https://github.com/sveltejs/svelte/blob/1ead99a38e67055c944c0eef58c4d2a7d51223e3/AGENTS.md?plain=1#L5">sveltejs/svelte</a>: “DO NOT submit a PR without running the full test suite.” There it takes about a minute, says the same file. <a href="https://github.com/lobehub/lobehub/blob/cc81b31db96205f8ba3288a17afbb06906660c10/AGENTS.md?plain=1#L97">lobehub/lobehub</a>: “Never run <code>bun run test</code>, which runs the full suite.” Both can be right. Say how long yours takes, and the agent can judge.</li>
+<li><strong>Time limits.</strong> <a href="https://github.com/microsoft/TypeScript/blob/89f33179f4362995cc4a9d523e49493f52127b31/AGENTS.md?plain=1#L104">microsoft/TypeScript</a>: “Do not use the <code>timeout</code> command when running tests or other commands, unless specifically debugging a hanging issue.” <a href="https://github.com/earendil-works/pi/blob/58ac65df2476a35430267a9d0c77fb9f9cb9a5a4/AGENTS.md?plain=1#L60">earendil-works/pi</a> wants the opposite for commands in the background: “always under a timeout, then read the log”. A limit that is too short ends a healthy build, and none at all lets a stuck one run on.</li>
+<li><strong>Workers.</strong> Four projects show a small number. <a href="https://github.com/ultralytics/ultralytics/blob/4dad692634e38b94237df29852d30dbf7b9fb79b/AGENTS.md?plain=1#L50">ultralytics/ultralytics</a> shows one worker for each core, <code>pytest -n auto --dist=loadfile tests/ --export-env base</code>, and <a href="https://github.com/pathwaycom/pathway/blob/05c849f1b7c01e23656f52b70b46865a793bac98/AGENTS.md?plain=1#L336">pathwaycom/pathway</a> says: “Run slow suites in parallel: <code>pytest integration_tests/&lt;suite&gt;/ -n 24</code>.” That is fine for one run on a large machine. With four agents it is four times as many.</li>
+</ul>
+
+<h2 id="method">How we counted, and what is missing</h2>
+<ul>
+<li><strong>Which projects.</strong> On 30 December 2026 we asked GitHub for active repositories by stars and took the first 400. 230 have an <code>AGENTS.md</code> or <code>CLAUDE.md</code> in the root folder, or a <code>.claude/CLAUDE.md</code>. We took out 41 reading lists, courses, and collections of prompts or skills. That choice was ours, and the list is in the data. Of the rest we took the first 150.</li>
+<li><strong>Who read them.</strong> An AI model, Claude, searched the files for keywords, read the hits and sorted them. It then read 10 files picked at random from top to bottom, with very long lines shortened, and found nothing missed in them. A second search over all files still added two entries. No second person sorted them, and another reader would move some projects by a row.</li>
+<li><strong>What we did not read.</strong> <code>AGENTS.md</code> files in subfolders, skills, <code>CONTRIBUTING.md</code> and other linked pages. Large repositories often keep their test rules there.</li>
+<li><strong>What the numbers cannot say.</strong> Whether agents follow these rules, or whether the rules help. Stars are not users, and many of the most-starred projects are tools for agents, so this is no picture of all software.</li>
+</ul>
+<p><a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/agent-files-20261230.json">The raw data</a> has every project with its commit, and a quote with file and line for each count. <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/agent_files.py">A small script</a> prints the table, lists the projects behind a row, and compares every quote with the original. If we sorted your project wrongly, <a href="https://github.com/Ibrahem-al/loadcap/issues">tell us</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>A sentence in a file is a request, and an agent can forget it. <a href="/loadcap/">loadcap</a>, our open-source tool, is a queue like the three above for any command, but only commands started through it wait, and it does not limit what they use. With one agent and a quick test suite you need neither. More on the rules themselves: <a href="/loadcap/agents-md-builds-and-tests/">what to write in AGENTS.md about builds and tests</a>, and <a href="/loadcap/limit-test-and-build-workers/">the worker options of common tools</a>.</p>
+</section>
+<p class="meta">Read on 30 December 2026; the files change often. We are not connected with any of the projects quoted here. AI helped collect and sort the data and write this page.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

@@ -3,6 +3,10 @@ const [COPY, COPIED, FAILED] = {
   'zh-Hans': ['复制', '已复制', '复制失败'],
   ja: ['コピー', 'コピー済み', '失敗'],
   ko: ['복사', '복사됨', '복사 실패'],
+  es: ['Copiar', 'Copiado', 'Falló'],
+  'pt-BR': ['Copiar', 'Copiado', 'Falhou'],
+  de: ['Kopieren', 'Kopiert', 'Fehler'],
+  fr: ['Copier', 'Copié', 'Échec'],
 }[document.documentElement.lang] || ['Copy', 'Copied', 'Not copied'];
 
 // Copy buttons
