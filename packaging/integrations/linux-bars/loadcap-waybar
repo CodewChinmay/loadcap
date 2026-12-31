@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""loadcap in Waybar: how many jobs run and wait, and which ones when you point at it. Setup: README.md next to this file.
+
+Waybar starts it once, and it prints a line of JSON whenever something changes. It asks the coordinator for its numbers
+(GET /line, about 1 ms) and starts `loadcap status --json` for the names only after a change, or every 30 s while there are jobs.
+It never starts loadcap and changes nothing. Python 3.9+, standard library only."""
+import argparse
+import html
+import http.client
+import json
+import os
+import shutil
+import subprocess
+import time
+from urllib.parse import urlsplit
+
+EVERY_S, NAMES_S, MOST = 5, 30, 12
+
+
+def numbers(address):
+    """-> the answer to GET /line, or a word: "off", "old" (a coordinator from before /line), "unknown" """
+    try:
+        c = http.client.HTTPConnection(address.hostname, address.port or 80, timeout=2)
+        try:
+            c.request("GET", "/line")
+            r = c.getresponse()
+            if r.status in (404, 500):
+                return "old"
+            d = json.loads(r.read())
+        finally:
+            c.close()
+        return {"running": d["running"], "waiting": len(d["waiting"]), "paused": d["paused"], "all": d}
+    except ConnectionRefusedError:
+        return "off"
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+        return "unknown"
+
+
+def names(command):
+    """-> a line for each job, or why there is none"""
+    try:
+        out = subprocess.run([command, "status", "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             stdin=subprocess.DEVNULL, timeout=20).stdout
+        d = json.loads(out)
+        if d.get("snapshot_status") != "fresh":
+            raise ValueError()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ["the names of the jobs are not known: `%s status --json` gives none" % command]
+    lines = []
+    # What runs first, then the queue in its order: `status` has the newest first, and only MOST lines are shown.
+    for j in sorted(d["jobs"], key=lambda j: (j["state"] != "running", j["position"] or 0)):
+        state = "waiting (%s)" % j["position"] if j["position"] else j["state"]
+        asked = j.get("asked") or {}
+        more = " \u00b7 %g core%s, %g GB" % (asked["cpu_cores"], "" if asked["cpu_cores"] == 1 else "s", asked["ram_gb"]) if None not in (
+            asked.get("cpu_cores"), asked.get("ram_gb")) else ""
+        if j["state"] != "running" and j["reason"]:
+            more = " \u00b7 " + short(j["reason"], 80)
+        lines.append("%s: %s%s" % (state, short(j["label"], 60), more))
+    return lines[:MOST] + (["and %d more" % (len(lines) - MOST)] if len(lines) > MOST else [])
+
+
+def short(text, most):
+    return text if len(text) <= most else text[:most - 1] + "\u2026"
+
+
+def module(now, lines, quiet=False):
+    """The object for Waybar. Its text and tooltip are Pango markup."""
+    if isinstance(now, str):
+        kind = "off" if now == "off" else "unknown"
+        text = {"off": "loadcap off", "old": "loadcap needs a restart", "unknown": "loadcap doesn't answer"}[now]
+    else:
+        kinds = [k for k in ("waiting", "running", "paused") if now[k]]
+        kind = kinds[0] if kinds else "idle"
+        text = "loadcap " + (", ".join("%d %s" % (now[k], k) for k in ("running", "waiting", "paused") if now[k]) or "idle")
+    tooltip = "\n".join([text] + lines)
+    if quiet and kind in ("idle", "off"):
+        text = ""
+    return {"text": html.escape(text, quote=False), "tooltip": html.escape(tooltip, quote=False), "class": kind, "alt": kind}
+
+
+def main():
+    ap = argparse.ArgumentParser(description="loadcap as a Waybar module")
+    ap.add_argument("--quiet", action="store_true", help="show nothing while there are no jobs")
+    ap.add_argument("--once", action="store_true", help="print one line and end")
+    args = ap.parse_args()
+    address = urlsplit(os.environ.get("LOADCAP_URL") or "http://127.0.0.1:%s" % (os.environ.get("LOADCAP_PORT") or 7777))
+    command = shutil.which("loadcap") or os.path.expanduser("~/.local/bin/loadcap")     # (a bar often has a short PATH)
+    before, lines, asked_at, printed = None, [], 0.0, None
+    while True:
+        now = numbers(address)
+        jobs = not isinstance(now, str) and any(now[k] for k in ("running", "waiting", "paused"))
+        if not jobs:
+            lines = []
+        elif now != before or time.monotonic() - asked_at >= NAMES_S:
+            lines, asked_at = names(command), time.monotonic()
+        before = now
+        line = json.dumps(module(now, lines, args.quiet))
+        if line != printed:
+            print(line, flush=True)
+            printed = line
+        if args.once:
+            return
+        time.sleep(EVERY_S)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, BrokenPipeError):        # the bar has gone
+        os._exit(0)
