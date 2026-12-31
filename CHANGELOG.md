@@ -7,6 +7,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `loadcap agents show | head -1`, and every other command whose reader stops early, no longer ends with "Exception ignored ... BrokenPipeError".
+- With `limits_locked`, `loadcap limits --turns off` said that it can't be undone. It can, and it now prints how.
+- `loadcap status --line` said "loadcap needs a restart" when another program has loadcap's port. It says "loadcap off".
+- `cargo nextest run -j 4 --build-jobs 4` asks for 4 cores, not for half of the machine's.
+- `loadcap sizes on` says that learning is on.
+
 ## [0.6.1] - 2026-12-31
 
 Heavy commands of Claude Code now take their turn in T3 Code, Paseo, Zed and similar apps as well, without a setting. After upgrading, run `loadcap doctor` and then the lines it

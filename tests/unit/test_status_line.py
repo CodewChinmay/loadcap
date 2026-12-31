@@ -124,6 +124,8 @@ def test_whatever_happens_is_a_word(answers, monkeypatch):
     assert asked[0].startswith(b"GET /line HTTP/1.0\r\nHost: 127.0.0.1:")
     answers(http('{"detail":"Not Found"}', "404 Not Found"))        # an older coordinator
     assert status_line.line() == "loadcap needs a restart"
+    answers(http("<h1>Not Found</h1>", "404 File not found"))       # another program on the port
+    assert status_line.line() == "loadcap off"
     answers(http('{"error":"internal error"}', "500 Internal Server Error"))       # 0.5.0, after `brew upgrade` has removed its folder
     assert status_line.line() == "loadcap needs a restart"
     for bad in (http("[]"), http("{"), b"", b"SSH-2.0\r\n", http({"running": 1}), http("no", "403 Forbidden")):

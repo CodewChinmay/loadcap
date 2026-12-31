@@ -211,6 +211,21 @@ else:
             sys.stdout.reconfigure(errors="backslashreplace")
 
 
+def reader_gone():
+    """Does nobody read our output any more, as after `loadcap agents show | head -1`? Then the rest goes nowhere, also what Python
+    itself writes at its end: it would complain about a broken pipe."""
+    try:
+        sys.stdout.flush()
+    except BrokenPipeError:
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nowhere, sys.stdout.fileno())
+        os.close(nowhere)
+        return True
+    except (AttributeError, OSError, ValueError):       # (no stdout, or a full disk: Python says that itself)
+        pass
+    return False
+
+
 def private_folder(path):
     """Make a folder for this user alone. Not with 0o700 on Windows: there Python 3.12.4 and newer then lets in only the owner and
     administrators, and what a program makes that runs as administrator belongs to the administrators. After that the same user could

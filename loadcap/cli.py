@@ -328,6 +328,8 @@ def cmd_sizes(args):
         return 0
     if args.action in ("on", "off"):
         api("PUT", "/settings", {"learn_sizes": args.action == "on"})
+        if args.action == "on" and not args.json:
+            print("learning is on: `loadcap run` without --cpu/--ram asks for what the command used before")
     from . import top
     st = api("GET", "/sizes")
     folders = top.folders([{"id": i, "cwd": s.get("cwd")} for i, s in enumerate(st["sizes"])])
@@ -1033,6 +1035,9 @@ def main(argv=None):
         print("loadcap %s" % e, file=sys.stderr)
         sys.exit(2)
     except (OSError, http.client.HTTPException, json.JSONDecodeError) as e:     # (OSError: urllib's errors too)
+        if isinstance(e, BrokenPipeError) and args.fn is not cmd_run:       # (one from a request comes as a URLError)
+            system.reader_gone()
+            sys.exit(141)           # (128 + SIGPIPE, as a shell says it of other programs)
         gone = isinstance(e, FileNotFoundError) and e.filename is None     # (from os.getcwd())
         print("loadcap: %s" % ("the current folder has been deleted: cd to another one" if gone else connection_error_text(e)), file=sys.stderr)
         sys.exit(1)

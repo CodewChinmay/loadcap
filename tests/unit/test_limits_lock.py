@@ -188,6 +188,12 @@ def test_limits_says_it(core, say, monkeypatch):
     assert "Locked in config.json (the file is not a valid JSON object): " in say("limits")
 
 
+def test_turns_are_no_limit_and_can_be_undone(core, say):
+    assert "Undo: loadcap limits --turns on" in say("limits", "--turns", "off")
+    assert "Undo: loadcap limits --turns off" in say("limits", "--turns", "on")
+    assert "No undo from here" in say("limits", "--turns", "off", "--cpu", "6")
+
+
 def test_reset_promises_no_undo_that_the_lock_would_refuse(core, say, monkeypatch):
     monkeypatch.setattr(core_mod, "LIMITS_LOCKED", False)
     say("limits", "reset")

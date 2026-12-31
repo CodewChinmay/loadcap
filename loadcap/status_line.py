@@ -100,6 +100,8 @@ def words(d, cwd=None):
 def line(cwd=None):
     try:
         status, body = _ask()
+        if status == 404 and b'"detail"' not in body:       # (another program has the port)
+            return OFF
         return OLD if status in (404, 500) else words(json.loads(body.decode("utf-8")), cwd)
     except ConnectionRefusedError:
         return OFF

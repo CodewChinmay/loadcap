@@ -101,7 +101,12 @@ This stays on your computer: a hash of the command, the program's name and the n
 
 "Half" is at least 4 cores. `cmake --build DIR` takes 2 if DIR is set up for make (CMake's default on macOS and Linux) and there is no `-j`:
 then it compiles one file at a time. `ffmpeg` takes 2 cores and 2 GB if it encodes no video (`-c copy`, only the sound, one picture).
-A number of workers in the command counts instead: `pytest -n 6` and `xargs -P 6` ask for 6 cores. [The whole list](../loadcap/agents/sizes.json)
+A script in `package.json` gets the size of what it starts, if that is in the list: `npm run build` with `next build` in it 6 GB, `npm test` with Vitest half of the cores.
+[The whole list](../loadcap/agents/sizes.json)
+
+A number of workers in the command counts instead: `pytest -n 6` and `xargs -P 6` ask for 6 cores. How many packages or tasks run at once doesn't
+(`turbo --concurrency`, `nx --parallel`, `lerna --concurrency`, `yarn workspaces foreach -j`), as each of them may use several cores. Nor does `--test-threads`
+alone, as Cargo compiles with every core first. Say `--cpu` there.
 
 ## Limits
 
@@ -300,7 +305,7 @@ with a little to spare.
 
 ```console
 $ loadcap run --max-wait 90 -- npm test
-loadcap run: gave up after waiting 90 s (--max-wait); it was number 2 in the queue
+loadcap run: gave up after waiting 90 s (--max-wait); it was number 2 in the queue: waiting for CPU cores (16 of 18 asked for)
 loadcap run: the command was NOT started; this is not a failure of the command
 loadcap run: its place in the queue is kept for 10 min. Do something else meanwhile, then run the same command again from the same folder: loadcap run --max-wait 90 -- npm test
 ```
