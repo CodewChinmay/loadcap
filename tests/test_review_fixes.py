@@ -238,7 +238,8 @@ def test_0_test_instance_never_calls_kaggle():
         ok, msg = c.kaggle_push(jid)
     finally:
         core_mod.subprocess.run = old
-    assert not rec.calls, "the kaggle CLI was called on a test instance: %s" % rec.calls
+    calls = [x for x in rec.calls if "nvidia-smi" not in x]         # (another test's coordinator may ask for the GPU's load just then)
+    assert not calls, "the kaggle CLI was called on a test instance: %s" % calls
     assert ok is False and "LOADCAP_ALLOW_KAGGLE" in msg, (ok, msg)
 
 
