@@ -317,6 +317,10 @@ def plugins(home, claude, codex, **settings):
 @pytest.mark.parametrize("market", ["loadcap", "another-marketplace"])
 def test_the_plugin_is_not_called_missing(home, market):
     plugins(home, {"x@loadcap": False, "loadcap@" + market: True}, {"loadcap@" + market: True})
+    level, words = check.agent("codex")                 # (as with the hook of `loadcap agents install`)
+    assert level == check.TODO and "has the loadcap plugin, but Codex skips its hook until you trust it" in words
+    with open(str(home / ".codex" / "config.toml"), "a") as f:
+        f.write('\n[hooks.state."loadcap@%s:hooks/codex.json:pre_tool_use:0:0"]\ntrusted_hash = "sha256:0"\n' % market)
     assert all(check.agent(n)[0] == check.NOTE and "has the loadcap plugin" in check.agent(n)[1] for n in ("claude", "codex"))
 
 
@@ -335,6 +339,8 @@ def test_a_plugin_that_is_switched_off_is_not_called_ready(home):
 def test_of_two_copies_of_the_plugin_one_that_is_on_counts(home):
     both = {"loadcap@loadcap": False, "loadcap@other": True}
     plugins(home, both, both)
+    with open(str(home / ".codex" / "config.toml"), "a") as f:
+        f.write('\n[hooks.state."loadcap@other:hooks/codex.json:pre_tool_use:0:0"]\ntrusted_hash = "sha256:0"\n')
     assert all("its hook is not tried here" in check.agent(n)[1] for n in ("claude", "codex"))
 
 

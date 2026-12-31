@@ -279,6 +279,12 @@ def plugin(name, config, market=""):
         '"disableAllHooks" in the settings turns its hook off' if doc.get("disableAllHooks") is True else "on"
 
 
+def _plugin_trusted(config):
+    """Has the user trusted the hook of the Codex plugin? (Seen with Codex 0.180: hooks.state."loadcap@loadcap:hooks/codex.json:pre_tool_use:0:0".
+    Whether it is this version's hook isn't looked at: after an update Codex asks again.)"""
+    return any(k.startswith('hooks.state."loadcap@') and ":pre_tool_use:" in k and "trusted_hash" in t for k, t in toml_tables(config).items())
+
+
 def _why_left_alone(name):
     """The hook had no answer. It never says why (the agent would show that at every command): ask its parts."""
     hook = project_file.hook_part("pre_tool_use")
@@ -374,6 +380,9 @@ def agent(name, up=True):
     has = plugin(name, config)
     moved = agent_hooks.moved(name) if has_hooks and hook is None else None
     if not has_rules and hook is None and not moved:
+        if has == "on" and name == "codex" and not _plugin_trusted(config):
+            return TODO, "has the loadcap plugin, but Codex skips its hook until you trust it: start codex and choose to trust the hook (in the " \
+                         "desktop app: Settings > Hooks)"
         if has == "on":
             return NOTE, "has the loadcap plugin; its hook is not tried here (/hooks in %s lists it)" % NAMES[name]
         if has:
