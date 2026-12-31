@@ -30,6 +30,7 @@ A request reserves room in the queue; it is not a limit on what the command uses
 - [Exit code 137 in Codex: who killed the command?](https://ibrahem-al.github.io/loadcap/codex-exit-code-137/): Memory, a timeout or the sandbox, and why Codex cannot tell you.
 - [Run several coding agents in git worktrees](https://ibrahem-al.github.io/loadcap/git-worktrees-parallel-agents/): Ports, `.env` files, `node_modules`, disk space and builds: what a worktree does not separate.
 - [ESLint, Jest and Vitest also check your agents’ worktrees](https://ibrahem-al.github.io/loadcap/eslint-jest-git-worktrees/): Nine tools tried with worktrees in `.claude/worktrees/`, the setting for each, and a trap in Jest’s.
+- [Share a build cache between git worktrees without wrong results](https://ibrahem-al.github.io/loadcap/shared-build-cache-git-worktrees/): Turborepo, Nx, sccache, ccache, Gradle, uv and pnpm: what a second worktree saves, and when a test passes that must fail.
 - [Git worktrees fill the disk: what you can safely delete](https://ibrahem-al.github.io/loadcap/git-worktrees-disk-space/): Which worktrees still hold work, and how to clear `node_modules` and builds without losing `.env`.
 
 ### Killed, crashed or out of memory

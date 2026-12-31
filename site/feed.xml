@@ -104,6 +104,14 @@
 <summary>Find out whether the linker or rustc was killed, which linker you use, and what LLD, less debug info, LTO and cargo -j change. Measured on one program.</summary>
 </entry>
 <entry>
+<title>Share a build cache between git worktrees without wrong results</title>
+<id>https://ibrahem-al.github.io/loadcap/shared-build-cache-git-worktrees/</id>
+<link href="https://ibrahem-al.github.io/loadcap/shared-build-cache-git-worktrees/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Turborepo, Nx, sccache, ccache, Gradle, uv and pnpm in several worktrees, measured: what a second build saves, and when a test passes on another worktree’s files.</summary>
+</entry>
+<entry>
 <title>You stop a build, and one process runs on</title>
 <id>https://ibrahem-al.github.io/loadcap/stop-a-build-lost-signals-macos/</id>
 <link href="https://ibrahem-al.github.io/loadcap/stop-a-build-lost-signals-macos/"/>
