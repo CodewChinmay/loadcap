@@ -335,7 +335,7 @@ They combine: `loadcap run -- make -j4`. The table comes from the tools' own man
 It changes the command that your agent wrote, so look at what it does first: [examples and rules](agent-integration.md#what-the-hook-does).
 
 - It never approves or blocks a command. If it fails, or can't read a line with certainty, the line runs as the agent wrote it.
-- So it also **misses builds**: those in scripts, Makefiles and loops, and any command that
+- So it also **misses builds**: those in scripts and loops, in a Makefile or justfile that it can't read, and any command that
   [one of your permission rules names](agent-integration.md#a-rule-that-keeps-a-command-out). "Yes, and don't ask again" in Claude Code writes such a rule.
   `loadcap status` shows whether yours are in the queue.
 - On Windows it can't see rules that you give only as options, such as `--disallowedTools`. A command forbidden only there

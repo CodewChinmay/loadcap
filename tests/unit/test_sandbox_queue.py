@@ -1526,6 +1526,6 @@ def test_with_a_running_coordinator():
 
 def test_the_message_after_installing_the_codex_hook(monkeypatch, capsys):
     from loadcap import agent_hooks
-    monkeypatch.setattr(agent_hooks, "install", lambda n: None)
+    monkeypatch.setattr(agent_hooks, "install", lambda n, **kw: None)
     assert cli._agent_hooks(["codex"], "install") == 0
     assert "without a lease" not in capsys.readouterr().out

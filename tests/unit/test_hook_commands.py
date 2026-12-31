@@ -912,6 +912,202 @@ def test_composer_scripts(tmp_path, command, want):
     assert label(command, str(tmp_path)) == want
 
 
+MAKEFILE = r"""
+# as Go, Python and Rust projects write them
+GO ?= go
+GOTEST = $(GO) test
+PKGS := $(shell go list ./... | grep -v e2e)
+VERSION := $(shell git describe --tags 2>/dev/null)
+FLAGS := -ldflags "-X main.version=$(VERSION)"
+ifeq ($(OS),Windows_NT)
+EXT := .exe
+endif
+.PHONY: all build test
+.DEFAULT_GOAL := help
+help: ; @echo "make test"
+all: lint build ## everything
+build: gen
+	$(GO) build $(FLAGS) \
+	-o bin/app$(EXT) ./...
+one:
+	go build -o bin/app ./cmd/app
+test: export CGO_ENABLED = 0
+test: | gen
+	@echo ">> testing"
+	-@$(GOTEST) $(TESTFLAGS) $(PKGS)
+ci: build test
+	./scripts/upload.sh
+gen:
+	go generate ./...
+lint:
+	@if ! command -v golangci-lint; then \
+	echo install it; \
+	fi
+	golangci-lint run
+everything: build
+	./scripts/upload.sh
+serve: build
+	./bin/app serve
+test-server: build
+	./bin/app serve &
+	npm run dev
+sub:
+	$(MAKE) -C sub check
+web-build:
+	cd web && npm run build
+cover:
+ifdef RACE
+	go test -race ./...
+else
+	go test ./pkg
+endif
+wait:
+	loadcap run -- go test ./...
+py: export PYTHONPATH=src
+py:
+	uv run pytest $(ARGS)
+loop: loop
+	$(MAKE) loop
+quick:
+	timeout 60 go test ./...
+%.o: %.c
+	$(CC) -c $<
+app: a.o
+	$(CC) -o $@ $^
+"""
+
+
+@pytest.mark.parametrize("command, want", [
+    ("make", None), ("make help", None), ("make build", ("make build", hook.ALL, 4)), ("make one", None), ("make test", ("make test", hook.ALL, 4)),
+    ("make -s -C . test", ("make test", hook.ALL, 4)), ("make --directory=. test V=1", ("make test", hook.ALL, 4)), ("make GO=echo build", None),
+    ("make lint test", ("make lint test", hook.ALL, 4)), ("make ci", ("make ci", hook.ALL, 4)), ("make everything", None), ("make gen", None),
+    ("make all", ("make all", hook.ALL, 4)), ("make serve", None), ("make test-server", None), ("make sub", ("make sub", 4, 4)), ("make -C sub check", ("make check", 4, 4)),
+    ("make web-build", ("make web-build", 4, 6)), ("make cover", None), ("make wait", None), ("make py", ("make py", 4, 4)), ("make py ARGS=tests/test_a.py", None),
+    ("make py ARGS=$X", None), ("make loop", None), ("make quick", ("make quick", hook.ALL, 4)), ("make app", None), ("make a.o", None),
+    ("make -n test", None), ("make -q test", None), ("make -f other.mk test", None), ("make nothing", None), ("make test $T", None),
+    ("make -j8 one", ("make -j", hook.ALL, 4)), ("make -j2 test", ("make test", hook.ALL, 4)), ("gmake test", ("gmake test", hook.ALL, 4))])
+def test_targets_of_a_makefile(tmp_path, monkeypatch, command, want):
+    for name in ("GO", "RACE", "ARGS", "OS", "TESTFLAGS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    (tmp_path / "Makefile").write_text(MAKEFILE)
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "Makefile").write_text("check:\n\tpytest\n\tnode gen.js\n")
+    scripts(tmp_path / "web", build="next build")
+    hit = hook.heavy(command.split(), str(tmp_path))
+    assert (hit[:3] if hit else None) == want
+
+
+def test_what_only_make_can_find_out_keeps_a_target_out(tmp_path):
+    def asks(text, command="make test"):
+        (tmp_path / "Makefile").write_text(text)
+        return label(command, str(tmp_path))
+    assert asks("test:\n\tpytest\n") == "make test"
+    assert asks("test:\n\t$(TOOL)\n\nTOOL = pytest\n") == "make test"            # (a value may stand further down)
+    assert asks("SHELL := /bin/bash -e\ntest:\n\tpytest\n") == "make test"
+    for text in ("SHELL = python3\ntest:\n\tpytest\n", ".ONESHELL:\ntest:\n\tpytest\n", "include a.mk\nTESTS = $(FROM_A)\ntest:\n\t$(TESTS)\n",
+                 "define run\npytest\nendef\ntest:\n\t$(run)\n", "$(eval $(call T,test))\n", "include a.mk\n"):
+        assert asks(text) is None, text
+    assert asks("include a.mk\nit:\n\tpytest\n", "make") is None                   # (the first target may be one of a.mk)
+    assert asks("include a.mk\nit: other\n\tpytest\n", "make it") == "make it"     # (it comes before, so it ends)
+    assert asks("T = pytest\nifdef CI\nT = ./serve\nendif\ntest:\n\t$(T)\n") is None
+
+
+@pytest.mark.parametrize("text", [
+    "\n".join("V%d = %s" % (i, "$(V%d) " % (i + 1) * 60) for i in range(8)) + "\ntest:\n\t$(V0)\n",
+    "".join("t%d: t%d\n" % (i, i + 1) for i in range(3000)) + "test: t0\n\tpytest\n",
+    "a" + " " * 200000 + "b\nx = " + "a\\\n" * 40000 + "\n" + "$(" * 50000 + "\ntest:\n\techo\n",
+    "test:\n" + "\t$(MAKE) -C . test\n" * 300])
+def test_a_hostile_makefile_takes_no_time(tmp_path, text):
+    import time
+    (tmp_path / "Makefile").write_text(text)
+    start = time.process_time()
+    try:
+        assert label("make test", str(tmp_path)) is None
+    except hook.UNREADABLE:
+        pass                                # (the hook leaves the command alone then)
+    assert time.process_time() - start < 3
+
+
+JUSTFILE = r"""
+set shell := ["bash", "-euo", "pipefail", "-c"]
+set dotenv-load
+profile := "dev"
+root := justfile_directory()
+alias t := test
+
+default:
+    just --list
+
+# all tests, or those that are named
+test *args:
+    @go test {{ if args == "" { "./..." } else { args } }}
+
+[group('tests')]
+unit *args='./...':
+    go test {{args}} -short
+[doc("everything"), private]
+ci: lint (unit "./...") && report
+report:
+    node report.js
+lint:
+    cargo clippy --all-targets -- -D warnings
+build target=profile:
+    cd {{root}} && cargo build --profile {{ target }}
+serve port='8080': build
+    ./target/debug/app --port {{port}}
+one name:
+    cargo test {{name}}
+[parallel]
+both: lint build
+[confirm]
+publish: build
+    cargo publish
+script:
+    #!/usr/bin/env python3
+    pytest
+[windows]
+os:
+    ./serve.ps1
+[unix]
+os:
+    pytest
+"""
+
+
+@pytest.mark.parametrize("command, want", [
+    ("just", None), ("just --list", None), ("just unit", "just unit"), ("just unit ./pkg/a", None), ("just -q unit", "just unit"), ("just ci", "just ci"),
+    ("just lint", "just lint"), ("just build", "just build"), ("just build release", "just build"), ("just lint build", "just lint build"),
+    ("just serve", None), ("just one login", "just one"), ("just both", "just both"), ("just report", None), ("just script", None), ("just test", None), ("just t", None),
+    ("just os", "just os"), ("just web::test", None), ("just profile=x build", None), ("just nothing", None), ("just -f a unit", None)])
+def test_recipes_of_a_justfile(tmp_path, command, want):
+    (tmp_path / "justfile").write_text(JUSTFILE)
+    (tmp_path / "src").mkdir()
+    assert label(command, str(tmp_path)) == want and label(command, str(tmp_path / "src")) == want
+
+
+def test_a_justfile_with_another_shell_or_folder(tmp_path):
+    (tmp_path / ".justfile").write_text("set shell := ['python3', '-c']\nunit:\n  pytest\n")
+    assert label("just unit", str(tmp_path)) is None
+    (tmp_path / ".justfile").write_text("set working-directory := 'web'\nunit:\n  npm run build\n")
+    scripts(tmp_path / "web", build="next build")
+    assert label("just unit", str(tmp_path)) == "just unit"
+    (tmp_path / ".justfile").write_text("unit a:\n  pytest\n")
+    with pytest.raises(hook.UNREADABLE):    # (just only says that the argument is missing)
+        label("just unit", str(tmp_path))
+
+
+def test_a_script_that_goes_into_a_folder_first(tmp_path):
+    scripts(tmp_path / "web", build="next build", dev="next dev")
+    cwd = scripts(tmp_path, build="cd web && npm run build", all="cd web && npm run build && npm run dev")
+    assert hook.heavy(["npm", "run", "build"], cwd)[:3] == ("npm run build", 4, 6) and label("npm run all", cwd) is None
+
+
+def test_go_with_the_packages_from_go_list(tmp_path):
+    assert hook.heavy(["go", "test", "$(go list ./... | grep -v e2e)"], str(tmp_path))[0] == "go test"
+    assert hook.heavy(["go", "test", "$(go list ./cmd/app)"], str(tmp_path)) is None
+
+
 def test_a_listed_composer_script(tmp_path):
     """One that isn't known to be heavy (PHPUnit is one process), but the project says so."""
     (tmp_path / ".git").mkdir()

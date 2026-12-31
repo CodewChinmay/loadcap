@@ -70,7 +70,8 @@ To switch it off, for one command or in the agent's environment: `LOADCAP_HOOK=o
 | `next build`, `npm run build`, `turbo run build` | `npm run dev`, `turbo run build dev`, `npm ci` |
 | `cargo build`, `cargo test login`, `go test ./...` | `cargo run`, `go test ./pkg` |
 | `xcodebuild test`, `gradle build`, `docker build .` | `gradlew build bootRun`, `docker compose up` |
-| `make -j8`, `cmake --build out` | `make`, `make test`, `make -j8 run` |
+| `make -j8`, `cmake --build out` | `make` one step at a time, `make -j8 run` |
+| `make test`, `just ci`, when the recipe starts something heavy | the same when it starts a server or can't be read |
 | `pytest`, `npm test`, `vitest`, `playwright test` | `pytest tests/test_a.py`, `npm test -- src/a.test.ts`, `vitest watch` |
 | `tsc`, `phpstan analyse` | `tsc a.ts`, `tsc -w`, `eslint .` |
 | `mix test`, `mix precommit`, `mix dialyzer` | `mix test test/a_test.exs`, `mix phx.server` |
@@ -88,13 +89,16 @@ All programs and their rules are in [`heavy_programs.py`](../loadcap/agents/hook
   next one starts at once. That is also so when you type `loadcap run -- pytest`, but not with `--cpu`, `--ram` or `--gpu`.
 - **It looks through** `npx`, `uv run`, `python -m`, `poetry run`, `bash -c "..."` and the like, and into `package.json` (also behind `run-p`, `run-s` and
   `npm-run-all`), `deno.json` and `composer.json`.
+- **It reads `Makefile` and `justfile`** in the same way, with the targets that a target depends on and simple variables such as `GO ?= go`. It runs and includes nothing.
+  So a target stays out when what matters stands in an included file, in an `if` or in `$(eval ...)`, or when an unknown program comes after the build and the
+  target isn't called `build`, `test`, `check`, `ci`, `lint` or `verify`.
 
 **Is a command of yours missing,** such as `tox` or `./build.sh`? List it in the project's [`.loadcap.json`](run.md#the-project-file-loadcapjson), or write
 `loadcap run -- tox`.
 
 ### What it leaves alone
 
-- What a `Makefile`, `justfile`, script or git hook starts: `just test`, `./build.sh`, `git commit`. [Put `loadcap run` in front of the heavy
+- What a script, a Taskfile, a mise task or a git hook starts: `./build.sh`, `task test`, `git commit`. [Put `loadcap run` in front of the heavy
   line](run.md#shell-scripts-makefiles-and-npm-scripts) in the recipe, or [in the hook](run.md#git-hooks).
 - Lines that it can't read with certainty: loops, `if`, heredocs, subshells, background jobs (`&`), two heavy commands in one pipe.
 - `timeout 60 npm test`, because the waiting would use up the time. `loadcap run -- timeout 60 npm test` waits first.

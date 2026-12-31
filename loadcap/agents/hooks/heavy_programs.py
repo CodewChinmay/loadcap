@@ -235,7 +235,9 @@ def _go(prog, args):
     if any(re.match(r"--?fuzz(=|$)", a) for a in args) and not any(re.match(r"--?fuzztime(=|$)", a) for a in args):
         return None                         # (it goes on for ever)
     options = args[:args.index("-args")] if name == "test" and "-args" in args else args
-    return name and any(a.endswith("...") for a in args) and _hit("go " + name, _count(prog, options), MAY_BE_SHORT if name == "vet" else ())
+    # (`$(go list ./... | grep -v e2e)`, as many Makefiles say it)
+    many = any(a.endswith("...") or re.match(r"\$\(go list [^)]*\.\.\.", a) for a in args)
+    return name and many and _hit("go " + name, _count(prog, options), MAY_BE_SHORT if name == "vet" else ())
 
 
 def _gotestsum(prog, args):

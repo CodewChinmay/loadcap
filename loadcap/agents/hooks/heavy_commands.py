@@ -4,6 +4,7 @@ import json
 import os
 import re
 import stat
+import sys
 
 from heavy_programs import (ALL, COMPOSE_VALUED, ENDLESS, FILES_BEHIND, HEAVY, MAY_BE_SHORT, TURBO_VALUED, TYPE_CHECKERS, _after, _bun_test, _endless,
                             _half, _program, _spelled, _sub, _vitest_watches, _watches, _words, never, usual)
@@ -261,6 +262,9 @@ def _steps(script, cwd, depth, extra=(), trusted=False):
     """(what heavy() says about each command of a package script that is heavy, does the script surely end?) trusted: its name says so."""
     hits, ends = [], True
     for words in _script_commands(script, extra):
+        if words[:1] == ["cd"] and len(words) == 2 and cwd is not None and os.path.isdir(os.path.join(cwd, words[1])):
+            cwd = os.path.normpath(os.path.join(cwd, words[1]))         # (`cd web && npm run build`)
+            continue
         if _runs_on(words):
             raise RunsOn()
         hit = heavy(words, cwd, depth + 1, trusted)
@@ -293,6 +297,8 @@ def _ends(words, cwd, depth):
     if prog == "composer" and depth <= 3:
         name, commands = _composer_script(args, cwd) or ("", "")
         return bool(name) and (_trusted(name) or all(_ends(w, cwd, depth + 1) for w in _script_commands(commands)))
+    if prog in RECIPES and depth <= 3:
+        return _recipe(prog, args, cwd, depth + 1)[1]
     if prog not in PM_EXEC or depth > 3:
         return prog in ENDS or prog in ("jest", "vitest", "pytest", "svelte-check") + TYPE_CHECKERS       # (also `jest src/a`, which isn't heavy)
     args = _behind_run(args)
@@ -689,6 +695,40 @@ def _composer(args, cwd, depth):
     return _largest("composer " + found[0], hits) if ends or _trusted(found[0]) else None
 
 
+RECIPES = ("make", "gmake", "just")
+CHECKS = {"check", "ci", "lint", "verify"}      # names of targets that end too, as `make test` does (see _trusted)
+
+
+def _recipe(prog, args, cwd, depth):
+    """(what heavy() says about `make test` or `just build`, does it surely end?), from the lines of the target and of all that it
+    depends on. As with a package script, something after the heavy part that may run for ever keeps all of it out."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import recipes                          # (only now: most commands need none of it)
+    if not depth:
+        recipes.reads = 0
+        recipes.files.clear()
+    found = recipes.read(prog, args, cwd) if cwd is not None and depth <= 3 else None
+    if not found:
+        return None, False
+    label, names, lines, at_once = found
+    if any("loadcap" in (line or "") for _, line in lines):
+        return None, False                  # (it takes its places in the queue itself)
+    hits, ends = [], True
+    for folder, line in lines:
+        try:
+            more, end = _steps(line, folder, depth) if line is not None else ([], False)
+        except RunsOn:
+            raise
+        except UNREADABLE:
+            more, end = [], False
+        hits += more
+        ends = end if more else ends and end
+    ends = ends or bool(names) and all(_trusted(n) or CHECKS & set(re.split(r"[:_.-]+", n)) and not _endless(n) for n in names)
+    return _largest(label, hits, ALL if at_once is None else at_once) if ends else None, ends
+
+
 def _around(scripts, name, cwd, depth):
     """(what is heavy in the script that npm runs before this one, does the one after it end?) As in _steps(): the one before
     has to end, unless it is a server."""
@@ -735,4 +775,11 @@ def heavy(argv, cwd, depth=0, trusted=False):
                 raise
             return None
     rule = HEAVY.get(prog)
-    return (rule(prog, mine) or None) if rule else None
+    hit = rule(prog, mine) or None if rule else None
+    if not hit and prog in RECIPES:         # (`make -j8 test` is heavy whatever is in the Makefile)
+        try:
+            hit = _recipe(prog, args, cwd, depth)[0]
+        except RunsOn:
+            if depth:
+                raise
+    return hit
