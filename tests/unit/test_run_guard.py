@@ -83,14 +83,14 @@ run_memory.Limit.popen = lambda *a, **k: (popen(*a, **k), os.kill(os.getpid(), s
 cli.main()""" % ROOT, "run"]
 
 
-@pytest.mark.parametrize("limit", [(), ("--max-ram", "1")])
-def test_killed_before_it_could_say_which_process_the_command_is(coordinator, start, orphans, limit):         # noqa: F811
+@pytest.mark.parametrize("limit, first", [((), ""), (("--max-ram", "1"), "trap '' TERM; ")])
+def test_killed_before_it_could_say_which_process_the_command_is(coordinator, start, orphans, limit, first):         # noqa: F811
     """On a busy CI runner the clean-up at the end of a job came just then, and the build went on without anybody. The job beside it
-    isn't touched."""
+    isn't touched. (The one that ignores SIGTERM ends after TERM_S. By then the coordinator has taken it for one that never started.)"""
     beside = start(*SMALL + ("--cpu", "1", "-q", "--", sys.executable, "-c", WORK))
     other = int(beside.stdout.readline())
     orphans.append(other)
-    p = start(*SMALL + limit + ("--cpu", "1", "-q", "--label", "at once", "--", "sh", "-c", "echo $$; exec sleep 300"), run=AT_ONCE)
+    p = start(*SMALL + limit + ("--cpu", "1", "-q", "--label", "at once", "--", "sh", "-c", first + "echo $$; exec sleep 300"), run=AT_ONCE)
     pid = int(p.stdout.readline())
     orphans.append(pid)
     assert p.wait(45) == -signal.SIGKILL
