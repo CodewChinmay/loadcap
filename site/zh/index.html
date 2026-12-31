@@ -68,6 +68,7 @@
 <h2 id="toc-h">本页内容</h2>
 <ul>
 <li><a href="#part">问题出在哪里</a></li>
+<li><a href="#try">不安装，先看效果</a></li>
 <li><a href="#install">安装</a></li>
 <li><a href="#first">第一条命令</a></li>
 <li><a href="#agents">让 Agent 自己排队</a></li>
@@ -82,6 +83,12 @@
 <p><code>make -j4</code> 这类参数只管一个构建。loadcap 在本机运行一个协调进程，让所有终端和 Agent 共用一个队列。</p>
 <p>如果只跑一个构建也会耗尽内存，排队没有用，请先<a href="/loadcap/limit-test-and-build-workers/" hreflang="en">减少它的并行数</a>（英文）。</p>
 
+<h2 id="try">不安装，先看效果</h2>
+<p>在 macOS 或 Linux 上，如果已经有 <a href="https://docs.astral.sh/uv/getting-started/installation/" hreflang="en">uv</a>，运行这一条命令，就能看到一个任务排队等待：</p>
+<div class="code"><pre tabindex="0"><code>uvx --from git+https://github.com/Ibrahem-al/loadcap \
+  sh -c 'loadcap start &amp;&amp; loadcap doctor; loadcap shutdown'</code></pre></div>
+<p>下载完成后只需几秒。它启动两个很小的任务，第二个等第一个结束才开始，最后再停掉 loadcap。它不会改动任何 Agent 的文件，只留下一个小文件夹 <code>~/.loadcap</code>，以及 uv 自己的下载缓存。</p>
+
 <h2 id="install">安装</h2>
 <p>macOS，用 Homebrew：</p>
 <div class="code"><pre tabindex="0"><code>brew install ibrahem-al/tap/loadcap</code></pre></div>
@@ -90,12 +97,12 @@
 # 或者
 uv tool install git+https://github.com/Ibrahem-al/loadcap</code></pre></div>
 <p>Windows 也用 pipx 或 uv 安装，但目前只是<a href="#limits">实验性支持</a>。</p>
-<p>安装时要从 GitHub 和 PyPI 下载。如果连接不稳定，可以先在同一个终端里设置代理，把 7890 换成你的代理端口（macOS 和 Linux 的写法）：</p>
+<p>安装和上面的试用都要从 GitHub 和 PyPI 下载。如果连接不稳定，可以先在同一个终端里设置代理，把 7890 换成你的代理端口（macOS 和 Linux 的写法）：</p>
 <div class="code"><pre tabindex="0"><code>export https_proxy=http://127.0.0.1:7890</code></pre></div>
 <p>装好以后，排队不需要联网。loadcap 与本机协调进程通信时会绕过代理，不必为它设置 <code>no_proxy</code>。不需要 root 权限和账号，也没有遥测。</p>
 
 <h2 id="first">第一条命令</h2>
-<p>先看一次排队的效果：</p>
+<p>启动 loadcap，确认排队正常：</p>
 <div class="code"><pre tabindex="0"><code>loadcap start
 loadcap doctor</code></pre></div>
 <p><code>doctor</code> 会启动两个很小的任务。第一个占用全部核心，所以第二个要等它结束。看到 <code>the second job runs</code> 就说明队列正常。</p>
@@ -149,7 +156,7 @@ loadcap uninstall
 brew uninstall loadcap</code></pre></div>
 <p>第一行删除写进 Codex、Claude Code 和 Gemini CLI 的规则和 hook，第二行删除登录时自动启动的服务。Cursor 的规则要在每个项目里用 <code>loadcap agents uninstall --cursor .</code> 删除。不是用 Homebrew 安装的，最后一行换成 <code>pipx uninstall loadcap</code> 或 <code>uv tool uninstall loadcap</code>。</p>
 
-<p class="meta">本页对应 loadcap 0.5.0，由 AI 协助撰写。发现错误或不通顺的地方，请<a href="https://github.com/Ibrahem-al/loadcap/issues">告诉我们</a>。更多内容见<a href="/loadcap/" hreflang="en">英文网站</a>。</p>
+<p class="meta">本页对应 loadcap 0.5.1，由 AI 协助撰写。发现错误或不通顺的地方，请<a href="https://github.com/Ibrahem-al/loadcap/issues">告诉我们</a>。更多内容见<a href="/loadcap/" hreflang="en">英文网站</a>。</p>
 </div>
 </div>
 </article></main>

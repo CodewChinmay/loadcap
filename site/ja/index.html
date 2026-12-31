@@ -69,6 +69,7 @@
 <h2 id="toc-h">このページの内容</h2>
 <ul>
 <li><a href="#part">なぜ重くなるのか</a></li>
+<li><a href="#try">インストールせずに試す</a></li>
 <li><a href="#install">インストール</a></li>
 <li><a href="#part-2">最初のコマンド</a></li>
 <li><a href="#part-3">エージェントに使わせる</a></li>
@@ -80,6 +81,12 @@
 <h2 id="part">なぜ重くなるのか</h2>
 <p>テストランナーやコンパイラの多くは、マシン全体を使える前提で並列数を決めます。たとえば10コアのMacで3つのセッションが<code>pytest -n auto</code>を実行すると、ワーカーは合計30個になります。git worktreeで分かれるのは作業ファイルだけで、CPUとメモリは共有したままです。</p>
 <p>重いコマンドを常に1つずつ実行すれば十分なら、loadcapは要りません。<a href="/loadcap/mac-slow-parallel-coding-agents/#lock" hreflang="en">ロックファイルを使う短いスクリプト（英語）</a>で足ります。loadcapが役立つのは、大きさの違うコマンドが別々のセッションから始まり、収まる分は同時に動かしたいときです。</p>
+
+<h2 id="try">インストールせずに試す</h2>
+<p>macOSかLinuxで<a href="https://docs.astral.sh/uv/getting-started/installation/" hreflang="en">uv</a>を使っているなら、次のコマンドだけで、ジョブが順番を待つ様子を確かめられます。</p>
+<div class="code"><pre tabindex="0"><code>uvx --from git+https://github.com/Ibrahem-al/loadcap \
+  sh -c 'loadcap start &amp;&amp; loadcap doctor; loadcap shutdown'</code></pre></div>
+<p>ダウンロードが済めば数秒で終わります。短いジョブを2つ起動し、2つ目は1つ目の終了を待ってから始まります。最後にloadcapも停止します。エージェントのファイルは変更しません。残るのは小さなフォルダー<code>~/.loadcap</code>と、uvのダウンロードキャッシュだけです。</p>
 
 <h2 id="install">インストール</h2>
 <p>macOS（Homebrew）</p>
@@ -95,7 +102,7 @@ loadcap doctor</code></pre></div>
 <p>いつものビルドの前に付けるだけです。</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 --label "next build" -- npm run build</code></pre></div>
 <p><code>--cpu</code>は使うコア数、<code>--ram</code>は最大メモリ使用量（GB）の見積もりです。省略すると、過去の実行の記録、よく使われるコマンドの目安、2コア・2 GBの順で決まります。</p>
-<p>空きが足りなければ、次のように表示して待ち、空きしだい自動で始まります。18コアのMacで、別のジョブが17コアを確保しているときの実際の出力です（読みやすいように改行しています）。</p>
+<p>空きが足りなければ、次のように表示して待ち、空きしだい自動で始まります。始まるときには、待った時間も表示します。18コアのMacで、別のジョブが17コアを確保しているときの実際の出力です（読みやすいように改行しています）。</p>
 <pre tabindex="0"><code>loadcap run: queued, number 1 in the queue
   (waiting for CPU cores (17 of 18 in use));
   needs 4 cores and 6 GB,
@@ -129,7 +136,7 @@ loadcap init</code></pre></div>
 <h2 id="part-4">さらに詳しく</h2>
 <p>コマンドの出力とドキュメントは英語です。使い方の全体は<a href="https://github.com/Ibrahem-al/loadcap#readme" hreflang="en">README</a>、困ったときは<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md" hreflang="en">FAQ</a>、loadcapなしでもできる対処は<a href="/loadcap/#guides" hreflang="en">ガイド一覧</a>にあります。</p>
 </section>
-<p class="meta">loadcap 0.5.0の内容です。このページはClaude Codeで書いたもので、日本語を母語とする人の確認はまだ受けていません。不自然な表現や誤りは<a href="https://github.com/Ibrahem-al/loadcap/issues" hreflang="en">Issue</a>で教えてください。</p>
+<p class="meta">loadcap 0.5.1の内容です。このページはClaude Codeで書いたもので、日本語を母語とする人の確認はまだ受けていません。不自然な表現や誤りは<a href="https://github.com/Ibrahem-al/loadcap/issues" hreflang="en">Issue</a>で教えてください。</p>
 </div>
 </div>
 </article></main>

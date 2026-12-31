@@ -2,6 +2,8 @@
 
 **Your coding agents all build at once. loadcap makes them take turns.**
 
+<sub>In short: [简体中文](https://ibrahem-al.github.io/loadcap/zh/) · [日本語](https://ibrahem-al.github.io/loadcap/ja/) · [한국어](https://ibrahem-al.github.io/loadcap/ko/)</sub>
+
 Several builds at once can slow a computer to a crawl or run it out of memory. Put `loadcap run --` before each one:
 it starts when its CPU and RAM requests fit, and waits when they don't. For Claude Code and Codex, a
 [hook](#a-hook-that-wraps-commands-for-the-agent) can do that.
@@ -344,6 +346,7 @@ run `loadcap start`. [Check jobs that finished during the outage](docs/faq.md#wh
 
 ### Guides, also for people who don’t use loadcap
 
+- [How many coding agents can my computer run at once?](https://ibrahem-al.github.io/loadcap/how-many-coding-agents-at-once/)
 - [My Mac gets slow when several coding agents work](https://ibrahem-al.github.io/loadcap/mac-slow-parallel-coding-agents/) ·
   [What happens when four agents build at once, measured](https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/)
 - [Claude Code subagents and memory](https://ibrahem-al.github.io/loadcap/claude-code-subagents-memory/) ·

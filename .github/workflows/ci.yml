@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
-    # The only test that reads one of these is tests/unit/test_indexnow.py (site/), and pages.yml runs it for them.
+    # The only tests that read one of these are tests/unit/test_indexnow.py and test_calculator.py (site/), and pages.yml runs them.
     # README.md isn't here because it is part of the package.
     paths-ignore: ["site/**", "docs/**", CHANGELOG.md, CODE_OF_CONDUCT.md, CONTRIBUTING.md, SECURITY.md]
   pull_request:
