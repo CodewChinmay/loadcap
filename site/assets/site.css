@@ -222,6 +222,7 @@ button.btn { background: none; color: inherit; font-family: inherit; cursor: poi
 .memory figcaption { margin-top: 0.75rem; color: var(--field-muted); font-size: 1rem; }
 tr.near > * { background: var(--pale); }
 tr.near th::after { content: " (closest to yours)"; font-weight: 400; color: var(--muted); }
+tr.near:lang(zh) th::after { content: "（与你的情况最接近）"; }
 
 /* code */
 pre { background: var(--pale); color: var(--ink); border-radius: 6px; padding: 1.05rem 1.15rem 0.9rem; font-size: 0.9125rem; line-height: 1.6; overflow-x: auto; }
@@ -299,6 +300,7 @@ th code { white-space: nowrap; }
 .page:is(:lang(zh), :lang(ja), :lang(ko)) { line-height: 1.75; }
 :is(h1, h2, h3):lang(ja) { word-break: auto-phrase; }
 .page:lang(ko) { word-break: keep-all; overflow-wrap: break-word; }
+thead th:lang(zh) { word-break: keep-all; }
 
 /* Narrow guide columns need room for the copy button and long options. */
 @media (max-width: 47rem) {

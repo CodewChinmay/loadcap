@@ -56,6 +56,7 @@
   <nav aria-label="主导航">
     <a href="/loadcap/zh/#install">安装</a>
     <a href="/loadcap/zh/#limits">局限</a>
+    <a href="/loadcap/zh/#guides">指南</a>
     <a href="/loadcap/" lang="en" hreflang="en">English</a>
     <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
   </nav>
@@ -79,6 +80,7 @@
 <li><a href="#limits">局限</a></li>
 <li><a href="#measured">实测结果</a></li>
 <li><a href="#uninstall">卸载</a></li>
+<li><a href="#guides">中文指南</a></li>
 </ul>
 </nav>
 <div class="text">
@@ -160,6 +162,16 @@ loadcap agents install --cursor .</code></pre></div>
 loadcap uninstall
 brew uninstall loadcap</code></pre></div>
 <p>第一行删除写进 Codex、Claude Code 和 Gemini CLI 的规则和 hook，第二行删除登录时自动启动的服务。Cursor 的规则要在每个项目里用 <code>loadcap agents uninstall --cursor .</code> 删除。不是用 Homebrew 安装的，最后一行换成 <code>pipx uninstall loadcap</code> 或 <code>uv tool uninstall loadcap</code>。</p>
+
+<h2 id="guides">中文指南</h2>
+<p>不用 loadcap 也用得上：</p>
+<ul>
+<li><a href="/loadcap/zh/how-many-coding-agents-at-once/">我的电脑能同时跑几个编程 Agent？</a>填写内存、核心数和要构建的项目，每个数字都注明来源。</li>
+<li><a href="/loadcap/zh/tests-pass-but-none-ran/">“测试全部通过”，其实一个都没跑</a>：11 个测试工具遇到不存在的测试时返回什么，以及一段写给 Agent 的规则。</li>
+<li><a href="/loadcap/zh/git-worktrees-parallel-agents/">用 git worktree 同时运行多个编程 Agent</a>：端口、<code>.env</code> 文件、依赖和构建，哪些没有分开。</li>
+<li><a href="/loadcap/zh/agents-md-builds-and-tests/">AGENTS.md 里，构建和测试该怎么写</a>：可以直接复制的规则，和一行让构建排队的 Makefile。</li>
+</ul>
+<p>其他指南目前<a href="/loadcap/#guides" hreflang="en">只有英文版</a>。</p>
 
 <p class="meta">本页对应 loadcap 0.6.1，由 AI 协助撰写。发现错误或不通顺的地方，请<a href="https://github.com/Ibrahem-al/loadcap/issues">告诉我们</a>。更多内容见<a href="/loadcap/" hreflang="en">英文网站</a>。</p>
 </div>

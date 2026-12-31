@@ -6,6 +6,8 @@
 <title>AGENTS.md: rules for builds and tests on a shared computer</title>
 <meta name="description" content="Text to copy into AGENTS.md, so that several coding agents don't fill one computer with full test runs. And one Makefile line that lets builds take turns.">
 <link rel="canonical" href="https://ibrahem-al.github.io/loadcap/agents-md-builds-and-tests/">
+<link rel="alternate" hreflang="en" href="https://ibrahem-al.github.io/loadcap/agents-md-builds-and-tests/">
+<link rel="alternate" hreflang="zh-Hans" href="https://ibrahem-al.github.io/loadcap/zh/agents-md-builds-and-tests/">
 <meta property="og:url" content="https://ibrahem-al.github.io/loadcap/agents-md-builds-and-tests/">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="loadcap">
@@ -123,7 +125,7 @@ test:
 <li><strong>Waiting takes time.</strong> If two test runs fit into memory side by side, <a href="/loadcap/four-agents-build-at-once/">taking turns can be slower</a>.</li>
 <li><strong>The agents themselves need memory too.</strong> No rule for builds changes that. <a href="/loadcap/mac-slow-parallel-coding-agents/">See which of the two fills your computer</a>.</li>
 </ul>
-<p class="meta">Tried on 30 December 2026 on macOS with loadcap 0.5.1 and stand-ins for the tests: the Makefile line without loadcap, with it, with it but unreachable, behind another job, and inside another <code>loadcap run</code>; the shell line in <code>sh</code>, bash and zsh. The command ran once each time. A failing command made <code>make</code> fail with loadcap and without. What Codex and Claude Code read is from their documentation of that day. We didn’t measure how often agents follow such rules.</p>
+<p class="meta">Tried on 30 December 2026 on macOS with loadcap 0.5.1 and stand-ins for the tests: the Makefile line without loadcap, with it, with it but unreachable, behind another job, and inside another <code>loadcap run</code>; the shell line in <code>sh</code>, bash and zsh. The command ran once each time. A failing command made <code>make</code> fail with loadcap and without. What Codex and Claude Code read is from their documentation of that day. We didn’t measure how often agents follow such rules. Also in <a href="/loadcap/zh/agents-md-builds-and-tests/" lang="zh-Hans" hreflang="zh-Hans">简体中文</a>.</p>
 </div>
 </div>
 </article></main>

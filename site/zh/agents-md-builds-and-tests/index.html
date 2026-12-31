@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AGENTS.md 里怎么写构建和测试：可以直接复制的规则</title>
+<meta name="description" content="几个编程 Agent 共用一台电脑时，写进 AGENTS.md 的构建和测试规则，可直接复制，避免它们同时跑全量测试。另附一行 Makefile，让各个构建轮流运行。">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/zh/agents-md-builds-and-tests/">
+<link rel="alternate" hreflang="en" href="https://ibrahem-al.github.io/loadcap/agents-md-builds-and-tests/">
+<link rel="alternate" hreflang="zh-Hans" href="https://ibrahem-al.github.io/loadcap/zh/agents-md-builds-and-tests/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/zh/agents-md-builds-and-tests/">
+<meta property="og:type" content="article">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="AGENTS.md 里怎么写构建和测试：可以直接复制的规则">
+<meta property="og:description" content="几个编程 Agent 共用一台电脑时，写进 AGENTS.md 的构建和测试规则，可直接复制，避免它们同时跑全量测试。另附一行 Makefile，让各个构建轮流运行。">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="五个构建同时启动会超出内存上限；同样五个构建轮流运行则不会。">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "AGENTS.md 里，构建和测试该怎么写",
+  "description": "几个编程 Agent 共用一台电脑时，写进 AGENTS.md 的构建和测试规则，可直接复制，避免它们同时跑全量测试。另附一行 Makefile，让各个构建轮流运行。",
+  "url": "https://ibrahem-al.github.io/loadcap/zh/agents-md-builds-and-tests/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "zh-Hans",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/zh/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="主导航">
+    <a href="/loadcap/zh/#install">安装</a>
+    <a href="/loadcap/zh/#limits">局限</a>
+    <a href="/loadcap/zh/#guides">指南</a>
+    <a href="/loadcap/" lang="en" hreflang="en">English</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>AGENTS.md 里，构建和测试该怎么写</h1>
+<div class="answer">
+<p>Agent 不会知道，同一台电脑上还有另外三个 Agent 也在跑测试。所以要告诉它：只测改过的部分，少开 worker，一次只跑一个耗资源的命令。更可靠的做法是把限制直接写进命令，因为规则可能被忽略。两种写法下面都有，可以直接复制，不需要额外的工具。</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">本页内容</h2>
+<ul>
+<li><a href="#rules">可以直接复制的规则</a></li>
+<li><a href="#which-file">哪个 Agent 读哪个文件</a></li>
+<li><a href="#in-the-command">把限制写进命令里</a></li>
+<li><a href="#take-turns">让多份代码的构建轮流运行</a></li>
+<li><a href="#badge">放在 README 里的徽章</a></li>
+<li><a href="#limits">这些做法解决不了什么</a></li>
+</ul>
+</nav>
+<div class="text">
+<p>文中的链接大多指向英文页面。</p>
+<h2 id="rules">可以直接复制的规则</h2>
+<p>把命令换成你项目里的。规则要短，并写出完整命令，Agent 就不用猜：</p>
+<div class="code"><pre tabindex="0"><code>- 这台电脑上可能还有其他 Agent 或人正在构建。
+- 工作过程中只测试改过的部分：`npx vitest run src/cart.test.ts`。
+- 全部测试只在最后运行一次：`npm test`。
+- 一次只运行一个构建或测试命令，并等它结束。如果很慢，不要再启动一遍。
+- 不要增加 worker 数量。如果内存不够，就减少：`npx vitest run --maxWorkers=2`。
+- 结束之前，停掉你自己启动的服务器和监听进程，不要动其他的。</code></pre></div>
+<p>如果全部测试要跑很多分钟，而 CI 反正会跑，就改成这样写：“全部测试由 CI 运行，不要在这里运行。”</p>
+
+<h2 id="which-file">哪个 Agent 读哪个文件</h2>
+<ul>
+<li><strong>Codex</strong> 从项目的顶层目录开始，一直到它工作的目录，逐层读取 <code>AGENTS.md</code>。总量<a href="https://learn.chatgpt.com/docs/agent-configuration/agents-md">达到 32 KiB 后就不再添加文件</a>，所以规则要短，并尽量靠前。</li>
+<li><strong>Claude Code</strong> 从 2.1.277 版开始读取 <code>AGENTS.md</code>，但默认<a href="https://code.claude.com/docs/zh-CN/memory#agents-md" hreflang="zh-Hans">只在该目录及其上级目录都没有 <code>CLAUDE.md</code> 时</a>才读。如果已经有 <code>CLAUDE.md</code>，在里面加一行 <code>@AGENTS.md</code>。</li>
+<li><strong>许多其他 Agent</strong> 也会读取它，<a href="https://agents.md/">agents.md</a> 上有列表。</li>
+</ul>
+
+<h2 id="in-the-command">把限制写进命令里</h2>
+<p>这样，无论是人还是 Agent 输入 <code>npm test</code>，都会用较小的并行数，不必知道有这条规则。以 <code>playwright.config.ts</code> 为例，在 CI 上使用默认值，在其他地方只用两个 worker：</p>
+<div class="code"><pre tabindex="0"><code>export default defineConfig({
+  workers: process.env.CI ? undefined : 2,
+});</code></pre></div>
+<p>其他工具的选项见另外两篇指南：<a href="/loadcap/limit-test-and-build-workers/" hreflang="en">pytest、Cargo、Go、Next.js、Vitest 和 Jest</a>，以及 <a href="/loadcap/build-tools-use-fewer-cores/" hreflang="en">make、Gradle、xcodebuild 等</a>。</p>
+
+<h2 id="take-turns">让多份代码的构建轮流运行</h2>
+<p>worker 数量只限制单次运行。三个 Agent 在三个 <a href="/loadcap/zh/git-worktrees-parallel-agents/">worktree</a> 里，仍然会同时启动三次。要解决这个问题，它们需要共用一样东西，例如锁或队列。<a href="/loadcap/build-queue-for-coding-agents/" hreflang="en">我们比较了八种</a>。其中 <a href="/loadcap/zh/">loadcap</a> 是我们自己做的，免费，支持 macOS 和 Linux：命令会一直等到有足够的核心和内存才开始。</p>
+<p>项目可以支持它，而不要求任何人安装。在 <code>Makefile</code> 里：</p>
+<div class="code"><pre tabindex="0"><code>QUEUE := $(shell command -v loadcap &gt;/dev/null 2&gt;&amp;1 &amp;&amp; echo loadcap run --)
+
+test:
+	$(QUEUE) npm test</code></pre></div>
+<p>装了 loadcap 的电脑上，<code>make test</code> 会排队。在其他地方，包括 CI，这个变量为空，测试会马上开始。缩进的那一行必须以制表符（Tab）开头。在 macOS 和 Linux 的 shell 脚本、justfile 或 Taskfile 里，这一行效果相同：</p>
+<div class="code"><pre tabindex="0"><code>$(command -v loadcap &gt;/dev/null &amp;&amp; echo loadcap run --) npm test</code></pre></div>
+<p>再把下面几行加进 <code>AGENTS.md</code>，免得 Agent 对等待感到意外：</p>
+<div class="code"><pre tabindex="0"><code>- 用 `make test` 运行测试。如果装了 loadcap，可能要先等本机的其他构建结束。
+- 看到 "queued" 表示测试还没有开始。让命令继续等，不要再启动一遍。
+- 没有 loadcap 时，`make test` 会直接运行。不要为此安装 loadcap。</code></pre></div>
+
+<h2 id="badge">放在 README 里的徽章</h2>
+<p>如果你的项目里有这样一行，可以用这个徽章告诉同时使用多个 Agent 的贡献者：这里的构建可以排队。</p>
+<p><a href="/loadcap/zh/agents-md-builds-and-tests/#take-turns"><img src="/loadcap/badge.svg" width="188" height="20" alt="builds can queue with loadcap（构建可以用 loadcap 排队）"></a></p>
+<div class="code"><pre tabindex="0"><code>[![builds can queue with loadcap](https://ibrahem-al.github.io/loadcap/badge.svg)](https://ibrahem-al.github.io/loadcap/zh/agents-md-builds-and-tests/#take-turns)</code></pre></div>
+<p>它只是 GitHub Pages 上的一张普通图片：不统计任何人，也不显示当前是否有任务在排队。</p>
+
+<h2 id="limits">这些做法解决不了什么</h2>
+<ul>
+<li><strong>规则只是请求。</strong>在 Claude Code 里，<a href="/loadcap/claude-code-subagents-memory/#enforce" hreflang="en">可以用 hook 拒绝第二个构建</a>。</li>
+<li><strong>队列只管经过它的命令。</strong>如果 Agent 不用 <code>make test</code>，而是直接运行 <code>npx vitest</code>，就不会排队。</li>
+<li><strong>排队要花时间。</strong>如果内存足够两个测试同时跑，<a href="/loadcap/four-agents-build-at-once/" hreflang="en">轮流运行反而可能更慢</a>。</li>
+<li><strong>Agent 自己也占内存。</strong>任何构建规则都改变不了这一点。<a href="/loadcap/mac-slow-parallel-coding-agents/" hreflang="en">看看占满电脑的是哪一个</a>。</li>
+</ul>
+<p class="meta">2026 年 12 月 30 日在 macOS 上用 loadcap 0.5.1 测试，测试命令用的是替身程序。Makefile 那一行试过五种情况：没有 loadcap、有 loadcap、有但连接不上、排在另一个任务后面、在另一个 <code>loadcap run</code> 里面；shell 那一行在 <code>sh</code>、bash 和 zsh 里试过。每次命令都只运行了一遍。无论有没有 loadcap，命令失败时 <code>make</code> 也会失败。Codex 和 Claude Code 读取哪些文件，依据的是它们当天的文档。Agent 有多大比例会遵守这类规则，我们没有测量过；这里的中文规则译自英文版，也没有单独测试。本页由 AI 根据<a href="/loadcap/agents-md-builds-and-tests/" hreflang="en">英文原文</a>翻译并校对，还没有请中文母语者看过。发现错误或不通顺的地方，请<a href="https://github.com/Ibrahem-al/loadcap/issues">告诉我们</a>。</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap 是开源软件，采用 Apache-2.0 许可证。本站没有跟踪器。</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">源代码</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md" hreflang="en">常见问题（英文）</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">报告问题</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>
