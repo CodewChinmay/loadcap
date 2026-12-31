@@ -7,8 +7,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `loadcap slots --json`, for scripts. Thanks to @Ankitkumar1141.
+
 ### Changed
 
+- `loadcap priority` and `loadcap stop-after-save` without a job say which jobs there are. Thanks to @infokabir0616.
 - **`loadcap status` and `loadcap report` stay fast after a busy week.** Both got slower with each job that had run: with 35,000 jobs in seven days, `status` took 1.8 s on a busy Mac. Now it takes
   0.3 s, and the dashboard's older pages, `loadcap top` and the coordinator with many waiting jobs need less, too.
 - `GET /state` lists the newest 300 ended sessions and those of the jobs, tabs, leases and events in it, not all of the last 24 hours. `GET /sessions` still has them all.
@@ -17,6 +22,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Jobs start on a server or in a container with less than 4 GB of memory. With 1.5 GB or less every command was refused, and with 2 GB the first run waited half a minute.
 - When the computer's clock is set back, new jobs no longer overtake those that wait, a place kept by `--max-wait` stays, and a client that is gone gives its lease back.
+- When loadcap was killed and two waiting commands started it again at the same moment, its pid file could name the one that had ended.
 - A job that asks for its place in the moment the disk fills up waits in the queue instead of running outside it.
 
 ## [0.6.2] - 2026-12-31

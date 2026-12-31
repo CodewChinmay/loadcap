@@ -49,6 +49,10 @@ def main():
     taken = service.home_taken(keep=True)
     if taken:
         raise SystemExit(taken)
+    try:
+        service.name_myself()
+    except OSError:             # (a full disk: it works without, see service._unnamed)
+        pass
     if os.path.exists(service.stopped_mark()):
         os.remove(service.stopped_mark())
     logging.getLogger("loadcap").setLevel(logging.INFO)
