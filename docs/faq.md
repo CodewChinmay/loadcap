@@ -338,7 +338,7 @@ It changes the command that your agent wrote, so look at what it does first: [ex
 - So it also **misses builds**: those in scripts, Makefiles and loops, and any command that
   [one of your permission rules names](agent-integration.md#a-rule-that-keeps-a-command-out). "Yes, and don't ask again" in Claude Code writes such a rule.
   `loadcap status` shows whether yours are in the queue.
-- It can't see rules that you give only as options, such as `--disallowedTools`. A command forbidden only there
+- On Windows it can't see rules that you give only as options, such as `--disallowedTools`. A command forbidden only there
   [can run in its changed form](agent-integration.md#permission-prompts-timeouts). Put such a rule into the agent's settings.
 
 You can do without it: `loadcap agents install --codex --claude` adds only the rules that ask the agent to write

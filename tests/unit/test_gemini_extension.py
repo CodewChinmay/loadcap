@@ -237,7 +237,7 @@ def test_rules_given_as_flags(proj, monkeypatch):
 def test_rules_given_as_flags_where_there_is_no_ps(proj, monkeypatch):
     monkeypatch.undo()
     monkeypatch.setattr("subprocess.run", lambda argv, **_: open("/nonexistent" + argv[0]))
-    monkeypatch.setattr(gemini.agent_rules, "PROC", str(proj / "proc"))
+    monkeypatch.setattr(gemini.agent_rules.started_by, "PROC", str(proj / "proc"))
     monkeypatch.setattr("os.getppid", lambda: 70)
     put(proj / "proc" / "70" / "stat", "70 (node) S 1 70")
     for flag, want in (("--yolo", False), ("--policy", True)):

@@ -275,7 +275,7 @@ Read. The shims were tried in zsh without Warp.
 [Rules](#add-the-rules) for Zed's own agent: `~/.config/zed/AGENTS.md`. Tried without the app: the macOS sandbox rules of 1.33.0, and its adapters for Claude Code and Codex.
 
 - **Its sandbox:** on macOS a `loadcap run` is queued when loadcap already runs. On Linux it runs without the queue (read).
-- **Claude Code in Zed** uses your hook. If it asks for permission, add this to Zed's settings:
+- **Claude Code in Zed** uses your hook. With loadcap 0.6.0 or older, or in [auto mode](#apps-that-run-several-agents), add this to Zed's settings:
 
   ```json
   { "agent_servers": { "claude-acp": { "type": "registry", "env": { "LOADCAP_HOOK": "on" } } } }
@@ -325,28 +325,32 @@ They start *your* Claude Code or Codex, so those keep their hook. Once for all o
 loadcap agents install --claude --codex --hooks
 ```
 
-Then [trust the hook in Codex](#codex). **If the app asks you for permission in its own window,** Claude Code's hook takes that for a run without anybody present and leaves
-commands alone. Set `LOADCAP_HOOK=on` in the environment that the app gives Claude Code, at the place named below. Don't set it for scripts that run `claude -p`
-with `--allowedTools`.
+Then [trust the hook in Codex](#codex). **If the app asks you for permission in its own window,** Claude Code's hook must know that you are there, or it
+leaves commands alone. In the apps with a ✓ it knows (loadcap newer than 0.6.0, on macOS and Linux). For the others, set `LOADCAP_HOOK=on` in the environment that the app gives
+Claude Code, at the place named below. There the hook says once per project that it left a command alone; not every app shows that. Don't set it for scripts that run `claude -p`.
+
+**In Claude Code's auto mode** you need `LOADCAP_HOOK=on` in the apps with a ✓ too. Claude Code
+[can refuse a command that a hook has changed](https://code.claude.com/docs/en/hooks#pretooluse-updatedinput-in-auto-mode) there; whether it does in these apps was not tried.
 
 None of these apps was tried as a whole. *Tried* means here: Claude Code or Codex, started with the options that the app uses.
 
 | App | `LOADCAP_HOOK=on` goes into | Checked |
 |---|---|---|
-| <a id="agent-of-empires"></a>Agent of Empires | for its structured view: `environment = ["LOADCAP_HOOK=on"]` at the top of its `config.toml` | 1.31.0 read |
+| <a id="agent-of-empires"></a>Agent of Empires ✓ | for its structured view: `environment = ["LOADCAP_HOOK=on"]` at the top of its `config.toml` | 1.31.0 read |
 | <a id="claude-squad"></a>Claude Squad | not needed | version of November 2026 tried |
 | <a id="cli-agent-orchestrator"></a>CLI Agent Orchestrator (`cao`) | not needed. Its `handoff` ends after 10 minutes unless the agent asks for more | 2.8.0 read |
 | <a id="cmux"></a>cmux | not needed; its agent chat panes that ask aren't queued (read) | 0.65.2.2 tried |
 | <a id="conductor"></a>Conductor | Settings > Environment, then restart the chat | 0.107 read; whether its own Codex uses your trust is not known |
-| <a id="emdash"></a>Emdash | Environment variables | 1.2.30 tried |
+| <a id="emdash"></a>Emdash ✓ | Environment variables | 1.2.30 tried |
 | [Happy, HAPI, Omnara](#happy-hapi-and-omnara) | HAPI: `LOADCAP_HOOK=on hapi runner start` | Happy 1.2.10, HAPI 0.37.5 tried; Omnara read |
 | <a id="herdr"></a>herdr | not needed. [A popup with the queue](look.md#one-line-for-a-status-bar-or-prompt-loadcap-status---line) | 0.9.5: its server and a pane tried, no agent |
-| [Orca](#orca) | Settings → Agents | version of 28 December 2026 tried |
-| [Paradev (Superset)](#paradev) | in front of the command: Settings → Terminal → Agent settings → Claude | 2.2.0 tried |
-| [paseo](#paseo) | `~/.paseo/config.json`, see below | 0.23.0 tried |
+| [Orca](#orca) ✓ | Settings → Agents | version of 28 December 2026 tried |
+| [Paradev (Superset)](#paradev) ✓ | in front of the command: Settings → Terminal → Agent settings → Claude | 2.2.0 tried |
+| [paseo](#paseo) ✓ | `~/.paseo/config.json`, see below | 0.23.0 tried |
 | <a id="sculptor"></a>Sculptor | not needed; Pi in it has only the [rules](#agents-with-rules-only) | read |
-| [T3 Code](#t3-code) | Settings → Providers → Claude → Environment variables; not for Full access, the default | 0.1.18 tried |
-| <a id="vibe-kanban"></a>Vibe Kanban | for "Ask" and "Plan": Settings > Agents > Environment Variables | 0.1.48 tried |
+| [T3 Code](#t3-code) ✓ | Settings → Providers → Claude → Environment variables; not for Full access, the default | 0.1.18 tried |
+| <a id="vibe-kanban"></a>Vibe Kanban ✓ | for "Ask" and "Plan": Settings > Agents > Environment Variables | 0.1.48 tried |
+| Visual Studio Code, Claude's desktop app | not needed | their settings tried, not the apps |
 | <a id="workmux-and-worktrunk"></a>workmux, Worktrunk | not needed; workmux's sandbox is a container: `container.cpus` and `container.memory` limit it | 0.1.290 and 0.85.1, partly tried |
 
 - **Codex wants your trust once more** in three of them, which move or add hooks. Agent of Empires: start Codex in it and trust the hook there. Emdash: `loadcap doctor`
@@ -378,7 +382,7 @@ None of these apps was tried as a whole. *Tried* means here: Claude Code or Code
 
 ### paseo
 
-- **Modes that ask for permission:** in `~/.paseo/config.json`, then `paseo reload`:
+- **`LOADCAP_HOOK=on`** ([when you need it](#apps-that-run-several-agents)): in `~/.paseo/config.json`, then `paseo reload`:
 
   ```json
   { "agents": { "providers": { "claude": { "env": { "LOADCAP_HOOK": "on" } } } } }

@@ -45,6 +45,7 @@ def _repository(cwd):
 
 
 _session = []       # the folders of the agent's session: its rules count wherever the command does its `cd`
+_more = []          # functions that give [(where, settings), ...] besides Claude Code's files: started_by.settings
 
 
 def session_in(cwd, env=os.environ):
@@ -163,12 +164,12 @@ def _claude_rules(cwd, queued=False, tool="Bash"):
     # (in a Git worktree Claude Code has the second in the main checkout, "Yes, and don't ask again" too)
     files += [os.path.join(d, ".claude", "settings.local.json") for d in dict.fromkeys(map(_repository, _session or [cwd]))
               if os.path.realpath(d) != home]
-    sandboxed, outside = False, []
+    sandboxed, outside, found = False, [], []
     for path in dict.fromkeys(files):
-        if not os.path.isfile(path):
-            continue
-        with open(path, encoding="utf-8") as f:
-            settings = json.load(f)
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                found.append((path, json.load(f)))
+    for path, settings in found + [s for more in _more for s in more()]:
         perms, sandbox = settings.get("permissions") or {}, settings.get("sandbox") or {}
         sandboxed = sandboxed or sandbox.get("enabled") is True
         outside += [(r, path) for r in sandbox.get("excludedCommands") or []]

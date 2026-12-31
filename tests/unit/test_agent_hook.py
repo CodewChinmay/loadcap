@@ -38,7 +38,7 @@ def tools(tmp_path_factory):
 def env(tmp_path, home, monkeypatch, tools):
     """A PATH with fake tools and a fake loadcap, no permission rules, and a coordinator that answers."""
     for k in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME", "LOADCAP_JOB_ID", "LOADCAP_HOOK", "CLAUDE_CODE_SESSION_ATTENDED",
-              "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR"):
+              "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR", "PASEO_AGENT_ID", "VK_WORKSPACE_ID"):
         monkeypatch.delenv(k, raising=False)
     (tmp_path / "bin").mkdir()
     monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + tools)
@@ -863,6 +863,118 @@ def test_claude_runs_that_cannot_prompt_are_left_alone():
     assert not f("bypassPermissions", {"CLAUDE_CODE_SESSION_ATTENDED": "0"})
     # an app that shows Claude Code's prompts itself says so; in dontAsk mode there is still no prompt
     assert not f("default", {"CLAUDE_CODE_SESSION_ATTENDED": "0", "LOADCAP_HOOK": "on"}) and f("dontAsk", {"LOADCAP_HOOK": "on"})
+
+
+APP = ["claude", "--output-format", "stream-json", "--permission-prompt-tool=stdio", "--permission-mode=default"]
+T3 = ["/Applications/T3 Code.app/Contents/MacOS/T3 Code", "bin.mjs"]
+HOOK_SHELL = ["/bin/sh", "-c", "python3 -S -E /home/me/.claude/pre_tool_use.py claude"]
+
+
+@pytest.fixture
+def started(env, home, monkeypatch):
+    """started([Claude Code's words], [the program above], ..., VARIABLE=value): as if Claude Code had been started so, without a terminal."""
+    (home / ".loadcap" / "run").mkdir(parents=True)
+    for k in ("LOADCAP_HOME", "CLAUDE_CODE_REMOTE"):
+        monkeypatch.delenv(k, raising=False)
+
+    def start(*lines, **variables):
+        for k, v in dict({"CLAUDE_CODE_SESSION_ATTENDED": "0"}, **variables).items():
+            monkeypatch.setenv(k, v)
+        monkeypatch.setattr(hook.started_by, "processes", lambda: [HOOK_SHELL] + list(lines))
+        hook.started_by._known.clear()
+    return start
+
+
+def ask(cwd, command="cargo build", mode="default"):
+    """(is it queued, what the person is told)"""
+    out = hook.answer("claude", json.loads(event(command, cwd, permission_mode=mode))) or {}
+    change = out.get("hookSpecificOutput", {})
+    assert "permissionDecision" not in change           # (never an approval)
+    return "updatedInput" in change, out.get("systemMessage")
+
+
+@pytest.mark.parametrize("above, variables", [
+    ([T3], {"CLAUDE_CODE_ENTRYPOINT": "t3-code"}), ([["Orca"]], {"CLAUDE_CODE_ENTRYPOINT": "orca"}),
+    ([["node", "daemon.js"]], {"PASEO_AGENT_ID": "a1"}), ([["sh", "-c", "npx"], ["npx"], ["vibe-kanban"]], {"VK_WORKSPACE_ID": "w1"}),
+    ([["node", "/x/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"], ["zed"]], {"CLAUDE_CODE_ENTRYPOINT": "sdk-ts"}),
+    ([["/bin/sh", "/x/start"], ["node", "/x/.bin/claude-agent-acp"]], {}), ([["Emdash", "/x/dist/adapters/claude-acp.js"]], {})])
+def test_an_app_in_which_a_person_answers_queues(env, started, above, variables):
+    started(APP, *above, **variables)
+    assert ask(env) == ask(env, mode="acceptEdits") == ask(env, mode="plan") == (True, None)
+    assert ask(env, mode="dontAsk") == (False, None)                    # (there nobody is asked)
+    started(APP + ["--permission-prompts", "none"], *above, **variables)
+    assert ask(env) == (False, None)
+
+
+def test_a_claude_p_inside_an_app_stays_as_it_is(env, started):
+    """It has the variables of the app, but nobody to ask."""
+    chat = [["/bin/zsh", "-c", "claude -p"], APP, T3]
+    for words in (["claude", "-p", "build", "--allowedTools", "Bash(cargo build)"], ["/x/claude/versions/2.1.358", "-p", "--permission-prompt-tool", "mcp__a__b"],
+                  ["node", "/x/@anthropic-ai/claude-code/cli.js", "-p", "how does --permission-prompt-tool=stdio work?"]):
+        started(words, *chat, CLAUDE_CODE_ENTRYPOINT="t3-code", PASEO_AGENT_ID="a1")
+        assert ask(env) == (False, None), words
+    # (a program of the agent's own that answers by itself, perhaps by the text of the command)
+    started(APP, ["node", "script.mjs"], *chat, CLAUDE_CODE_ENTRYPOINT="t3-code")
+    assert not ask(env)[0]
+
+
+def test_an_app_that_does_not_say_who_answers_is_told_about_once(env, home, started, tmp_path, monkeypatch):
+    monkeypatch.setattr(hook, "settings_started", lambda: pytest.fail("started for a command that stays as it is"))
+    started(APP, ["node", "bot.mjs"], CLAUDE_CODE_ENTRYPOINT="sdk-ts")
+    assert ask(env, "ls") == (False, None)
+    queued, words = ask(env)
+    assert not queued and "set LOADCAP_HOOK=on in the environment" in words and "works-with.md" in words
+    assert ask(env) == (False, None)
+    (tmp_path / "two").mkdir()
+    monkeypatch.setenv("LOADCAP_HOOK", "quiet")
+    assert ask(tmp_path / "two") == (False, None)
+    monkeypatch.delenv("LOADCAP_HOOK")
+    assert ask(tmp_path / "two")[1] == words
+    # the processes can't be read (Windows): only what the app gives Claude Code is known
+    started(CLAUDE_CODE_ENTRYPOINT="sdk-cli")
+    (tmp_path / "three").mkdir()
+    assert ask(tmp_path / "three") == (False, None)
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "t3-code")
+    assert ask(tmp_path / "three") == (False, words)
+    # Claude Code can refuse a changed command in auto mode
+    started(APP, T3, CLAUDE_CODE_ENTRYPOINT="t3-code")
+    queued, words = ask(env, mode="auto")
+    assert not queued and "In auto mode" in words and ask(env, mode="auto") == (False, None)
+
+
+def test_rules_in_claude_codes_options_count(env, started, tmp_path):
+    def queued(*options, **kw):
+        started(APP + list(options), T3, CLAUDE_CODE_ENTRYPOINT="t3-code", **kw)
+        return [c for c in ("cargo build", "cargo test", "next build") if ask(env, c, "bypassPermissions" if kw else "default")[0]]
+    everything = ["cargo build", "cargo test", "next build"]
+    assert queued("--allowedTools=mcp__t3-code__*,Bash,Read", "--disallowedTools", "AskUserQuestion", "Bash(git push:*)") == everything
+    for options in (["--disallowedTools", "Edit", "Bash(cargo build:*)"], ["--disallowed-tools=Edit,Bash(cargo build)"], ["--allowed-tools", "Read Bash(cargo build:*)"],
+                    ["--settings", '{"permissions": {"deny": ["Bash(cargo build *)"]}}']):
+        assert queued(*options) == queued(*options, CLAUDE_CODE_SESSION_ATTENDED="1") == everything[1:], options
+    (tmp_path / "more.json").write_text('{"permissions": {"deny": ["Bash(cargo:*)"]}}')
+    assert queued("--settings", str(tmp_path / "more.json")) == ["next build"]
+    started(APP + ["--allowedTools=Bash(cargo build)"], T3, CLAUDE_CODE_ENTRYPOINT="t3-code")
+    (tmp_path / "other").mkdir()
+    assert "because of Bash(cargo build) in Claude Code's option --allowedTools." in ask(tmp_path / "other")[1]
+
+
+@pytest.mark.skipif(sys.platform not in ("darwin", "linux"), reason="read on macOS and Linux only")
+def test_the_options_come_from_the_process_that_started_the_hook(env, tmp_path):
+    """A stand-in for Claude Code, started by an app, runs the hook in a shell as Claude Code does."""
+    fake = tmp_path / "claude"
+    # (it leaves the program that started it: an agent may run this test, and one below another is no app)
+    fake.write_text("import os, subprocess, sys, time\nme = os.getpid()\nif os.fork():\n    os._exit(0)\n"
+                    "while os.getppid() == me:\n    time.sleep(0.01)\n"
+                    "subprocess.run(sys.argv[-1] + '; true', shell=True)\n")
+    line = '"%s" -S -E "%s" claude' % (sys.executable, agent_hooks.SCRIPT)
+
+    def queued(*options):
+        p = subprocess.run([sys.executable, str(fake)] + list(options) + ["-e", line], input=event("next build", env).encode(), stdout=subprocess.PIPE, timeout=20,
+                           env=dict(os.environ, CLAUDE_CODE_SESSION_ATTENDED="0", PASEO_AGENT_ID="a 1", LOADCAP_PORT=str(serve_once(json.dumps(SETTINGS)))))
+        return b"updatedInput" in p.stdout
+    assert queued("--permission-prompt-tool", "stdio")
+    assert not queued("-p", "say --permission-prompt-tool=stdio")
+    assert not queued("--permission-prompt-tool", "stdio", "--disallowedTools", "Bash(next build)")
 
 
 def test_the_script_fails_open(env):
