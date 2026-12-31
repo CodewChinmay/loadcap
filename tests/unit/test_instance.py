@@ -2,7 +2,10 @@
 import os
 import socket
 import sys
-
+import signal
+import subprocess
+import time
+import urllib.request
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "tests"))
@@ -55,3 +58,59 @@ def test_the_coordinator_itself_finds_it_taken(other, monkeypatch):
         with open(os.path.join(inst.home, "coordinator.log")) as f:
             said = f.read()
         assert "port %d is taken" % taken in said
+
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="SIGHUP is unavailable on Windows")
+def test_a_test_instance_that_receives_sighup_cleans_up_its_coordinator(tmp_path):
+    script = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "instance.py",
+    )
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    env = dict(os.environ, TMPDIR=str(tmp_path), LOADCAP_PORT=str(port))
+
+    proc = subprocess.Popen(
+        [sys.executable, script, "--port", str(port)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        start_new_session=True,
+    )
+
+    try:
+        line = proc.stdout.readline()
+        assert "test instance up:" in line, "Unexpected output: %r" % line
+
+        home = line.rsplit("(home ", 1)[1].strip().rstrip(")")
+
+        proc.send_signal(signal.SIGHUP)
+
+        assert proc.wait(timeout=20) == 129
+
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            try:
+                urllib.request.urlopen(
+                    "http://127.0.0.1:%d/health" % port,
+                    timeout=0.5,
+                )
+            except OSError:
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail("Coordinator is still listening on port %d" % port)
+
+        assert not os.path.exists(home), "Temporary coordinator home was not removed: %s" % home
+
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait(timeout=5)
