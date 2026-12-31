@@ -1,0 +1,282 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en">
+<title>loadcap guides</title>
+<subtitle>Slow computers, killed builds and several coding agents at once</subtitle>
+<id>https://ibrahem-al.github.io/loadcap/</id>
+<link href="https://ibrahem-al.github.io/loadcap/"/>
+<link rel="self" type="application/atom+xml" href="https://ibrahem-al.github.io/loadcap/feed.xml"/>
+<updated>2026-12-30T00:00:00Z</updated>
+<author><name>Ibrahem-al</name><uri>https://github.com/Ibrahem-al</uri></author>
+<entry>
+<title>What to write in AGENTS.md about builds and tests</title>
+<id>https://ibrahem-al.github.io/loadcap/agents-md-builds-and-tests/</id>
+<link href="https://ibrahem-al.github.io/loadcap/agents-md-builds-and-tests/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Text to copy into AGENTS.md, so that several coding agents don&#x27;t fill one computer with full test runs. And one Makefile line that lets builds take turns.</summary>
+</entry>
+<entry>
+<title>Many Claude Code subagents make the computer slow</title>
+<id>https://ibrahem-al.github.io/loadcap/claude-code-subagents-memory/</id>
+<link href="https://ibrahem-al.github.io/loadcap/claude-code-subagents-memory/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>What 16 subagents cost in memory, measured, and what to set: how many run at once, fewer build workers, and no builds or tests inside subagents.</summary>
+</entry>
+<entry>
+<title>Four agents build at once: what really happens</title>
+<id>https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/</id>
+<link href="https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Four builds at once, second by second: when the kernel kills two of them, when taking turns is faster, when it is slower, and what to do.</summary>
+</entry>
+<entry>
+<title>Git worktrees fill the disk: what you can safely delete</title>
+<id>https://ibrahem-al.github.io/loadcap/git-worktrees-disk-space/</id>
+<link href="https://ibrahem-al.github.io/loadcap/git-worktrees-disk-space/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>See which worktrees are big and which hold unsaved work, clear node_modules and build folders but keep .env, and find Xcode builds of deleted worktrees.</summary>
+</entry>
+<entry>
+<title>“Your system has run out of application memory” during a build</title>
+<id>https://ibrahem-al.github.io/loadcap/mac-out-of-application-memory/</id>
+<link href="https://ibrahem-al.github.io/loadcap/mac-out-of-application-memory/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Why macOS shows this window during a build even with green memory pressure, what to close first, how to see swap grow, and why you should not delete swap files.</summary>
+</entry>
+<entry>
+<title>make -j or Ninja runs out of memory: how many jobs fit</title>
+<id>https://ibrahem-al.github.io/loadcap/make-ninja-out-of-memory/</id>
+<link href="https://ibrahem-al.github.io/loadcap/make-ninja-out-of-memory/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Out of memory in a parallel C++ build: finish it with fewer jobs, measure what one job needs, limit link jobs alone. Why -j4 can start 12 jobs.</summary>
+</entry>
+<entry>
+<title>Turborepo, Nx and pnpm: limit tasks across all terminals</title>
+<id>https://ibrahem-al.github.io/loadcap/monorepo-concurrency-turbo-nx-pnpm/</id>
+<link href="https://ibrahem-al.github.io/loadcap/monorepo-concurrency-turbo-nx-pnpm/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Defaults and settings for turbo --concurrency, nx --parallel and pnpm --workspace-concurrency, why two terminals double them, and a limit that two runs share.</summary>
+</entry>
+<entry>
+<title>next build is killed or runs out of memory: which step, which setting?</title>
+<id>https://ibrahem-al.github.io/loadcap/next-build-out-of-memory/</id>
+<link href="https://ibrahem-al.github.io/loadcap/next-build-out-of-memory/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>“Next.js build worker exited with code: null and signal: SIGKILL” or a full heap: see which step ran out of memory, and which setting helps there.</summary>
+</entry>
+<entry>
+<title>Playwright tests time out or crash when many run at once</title>
+<id>https://ibrahem-al.github.io/loadcap/playwright-workers-flaky-timeouts/</id>
+<link href="https://ibrahem-al.github.io/loadcap/playwright-workers-flaky-timeouts/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Playwright tests time out or crash only when many run at once? Slow a page down to find out why, pick a worker count and retry failures alone.</summary>
+</entry>
+<entry>
+<title>Cargo runs out of memory while linking</title>
+<id>https://ibrahem-al.github.io/loadcap/rust-linker-out-of-memory/</id>
+<link href="https://ibrahem-al.github.io/loadcap/rust-linker-out-of-memory/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Find out whether the linker or rustc was killed, which linker you use, and what LLD, less debug info, LTO and cargo -j change. Measured on one program.</summary>
+</entry>
+<entry>
+<title>/tmp is in RAM on Ubuntu 26.04, and coding agents fill it</title>
+<id>https://ibrahem-al.github.io/loadcap/tmp-in-ram-ubuntu-coding-agents/</id>
+<link href="https://ibrahem-al.github.io/loadcap/tmp-in-ram-ubuntu-coding-agents/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>See what fills /tmp, save your worktrees, then move temporary files to disk, limit the tmpfs or switch it off. And how to read the systemd-oomd log.</summary>
+</entry>
+<entry>
+<title>Tests fail with “address already in use” when two runs overlap</title>
+<id>https://ibrahem-al.github.io/loadcap/address-already-in-use-parallel-tests/</id>
+<link href="https://ibrahem-al.github.io/loadcap/address-already-in-use-parallel-tests/"/>
+<published>2026-12-28T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Tests in two worktrees fight over one port or database. Let the system pick the port, give each checkout its own database, and avoid testing the wrong code.</summary>
+</entry>
+<entry>
+<title>Which build queue should coding agents share?</title>
+<id>https://ibrahem-al.github.io/loadcap/build-queue-for-coding-agents/</id>
+<link href="https://ibrahem-al.github.io/loadcap/build-queue-for-coding-agents/"/>
+<published>2026-12-28T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Compare eight ways to queue builds across terminals. See which return a failed test’s exit code, survive a hangup or work inside the Codex sandbox on a Mac.</summary>
+</entry>
+<entry>
+<title>Make cargo, Gradle, xcodebuild or make use fewer cores</title>
+<id>https://ibrahem-al.github.io/loadcap/build-tools-use-fewer-cores/</id>
+<link href="https://ibrahem-al.github.io/loadcap/build-tools-use-fewer-cores/"/>
+<published>2026-12-28T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>The exact option to limit parallel jobs in make, CMake, Ninja, Cargo, Go, xcodebuild, Gradle, Maven, Bazel, dotnet build and Jest, and the traps.</summary>
+</entry>
+<entry>
+<title>Exit code 137 in Codex: who killed the command?</title>
+<id>https://ibrahem-al.github.io/loadcap/codex-exit-code-137/</id>
+<link href="https://ibrahem-al.github.io/loadcap/codex-exit-code-137/"/>
+<published>2026-12-28T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Codex shows exit code 137 but not the reason. Check on a Mac or Linux whether memory ran out, tell it from a timeout or the sandbox, and fix it.</summary>
+</entry>
+<entry>
+<title>Codex subagents fill your Mac’s memory</title>
+<id>https://ibrahem-al.github.io/loadcap/codex-subagents-memory-mac/</id>
+<link href="https://ibrahem-al.github.io/loadcap/codex-subagents-memory-mac/"/>
+<published>2026-12-28T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>See whether builds, duplicate MCP servers or leftovers of old Codex sessions fill your Mac’s memory. Then limit subagents and make builds take turns.</summary>
+</entry>
+<entry>
+<title>Cargo in Codex worktrees: a full disk, waiting builds and tests that lie</title>
+<id>https://ibrahem-al.github.io/loadcap/codex-worktrees-cargo-target/</id>
+<link href="https://ibrahem-al.github.io/loadcap/codex-worktrees-cargo-target/"/>
+<published>2026-12-28T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Cargo target folders in Codex worktrees fill the disk. Sharing one can make tests pass on the wrong code. Clone it instead: 8 MB in place of 102 MB.</summary>
+</entry>
+<entry>
+<title>Codex or Claude Code left a process running</title>
+<id>https://ibrahem-al.github.io/loadcap/coding-agent-left-processes-running/</id>
+<link href="https://ibrahem-al.github.io/loadcap/coding-agent-left-processes-running/"/>
+<published>2026-12-28T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Find what holds port 3000, trace a test watcher or headless browser to its project, and stop only the job you started on macOS or Linux.</summary>
+</entry>
+<entry>
+<title>“fork: Resource temporarily unavailable” and “too many open files” while agents build</title>
+<id>https://ibrahem-al.github.io/loadcap/fork-resource-temporarily-unavailable/</id>
+<link href="https://ibrahem-al.github.io/loadcap/fork-resource-temporarily-unavailable/"/>
+<published>2026-12-28T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>bash: fork: Resource temporarily unavailable, zsh: fork failed, or EMFILE: how to see which limit is full on macOS or Linux, and what to do about it.</summary>
+</entry>
+<entry>
+<title>“Gradle build daemon disappeared unexpectedly”: who ended it?</title>
+<id>https://ibrahem-al.github.io/loadcap/gradle-daemon-disappeared/</id>
+<link href="https://ibrahem-al.github.io/loadcap/gradle-daemon-disappeared/"/>
+<published>2026-12-28T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>The Gradle daemon was killed from outside or crashed. Find out by what, limit how much memory several builds use, and do not run gradlew --stop beside another build.</summary>
+</entry>
+<entry>
+<title>Limit the memory and CPU of a command on Linux, without Docker</title>
+<id>https://ibrahem-al.github.io/loadcap/limit-memory-cpu-linux-command/</id>
+<link href="https://ibrahem-al.github.io/loadcap/limit-memory-cpu-linux-command/"/>
+<published>2026-12-28T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>One systemd-run line limits the memory and CPU of a command and all it starts. How to check it works, why CPUQuota may do nothing, and ulimit -v.</summary>
+</entry>
+<entry>
+<title>When two agents build the same app with xcodebuild</title>
+<id>https://ibrahem-al.github.io/loadcap/xcodebuild-parallel-agents/</id>
+<link href="https://ibrahem-al.github.io/loadcap/xcodebuild-parallel-agents/"/>
+<published>2026-12-28T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Fix a locked Xcode build database in Git worktrees, limit test runners and tell a SwiftPM lock from a Codex sandbox failure.</summary>
+</entry>
+<entry>
+<title>Why Cargo waits for a file lock on the build directory</title>
+<id>https://ibrahem-al.github.io/loadcap/cargo-build-directory-lock/</id>
+<link href="https://ibrahem-al.github.io/loadcap/cargo-build-directory-lock/"/>
+<published>2026-12-26T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Find the other Cargo build, check which directories your worktrees share and decide whether to separate them. Then limit parallel linking in cargo test.</summary>
+</entry>
+<entry>
+<title>Why go test -parallel 1 still runs packages in parallel</title>
+<id>https://ibrahem-al.github.io/loadcap/go-test-parallel-packages/</id>
+<link href="https://ibrahem-al.github.io/loadcap/go-test-parallel-packages/"/>
+<published>2026-12-26T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Use go test -p 1 -parallel 1 ./... to run one package at a time. Diagnose signal: killed, rule out cached results and understand what GOMEMLIMIT covers.</summary>
+</entry>
+<entry>
+<title>Jest worker killed or Vitest out of memory</title>
+<id>https://ibrahem-al.github.io/loadcap/jest-vitest-worker-memory/</id>
+<link href="https://ibrahem-al.github.io/loadcap/jest-vitest-worker-memory/"/>
+<published>2026-12-26T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>“A jest worker process was terminated by another process: signal=SIGKILL”, or a Vitest worker that exited: what killed it, and how to run one file at a time.</summary>
+</entry>
+<entry>
+<title>Why pytest-xdist workers crash or run out of memory</title>
+<id>https://ibrahem-al.github.io/loadcap/pytest-xdist-worker-crashed/</id>
+<link href="https://ibrahem-al.github.io/loadcap/pytest-xdist-worker-crashed/"/>
+<published>2026-12-26T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Find the test that ran when worker &#x27;gw0&#x27; crashed. Run it alone to tell a segmentation fault from a kill for memory, then check what each worker loads.</summary>
+</entry>
+<entry>
+<title>“Killed” and exit code 137: find out why your build died</title>
+<id>https://ibrahem-al.github.io/loadcap/exit-code-137-killed/</id>
+<link href="https://ibrahem-al.github.io/loadcap/exit-code-137-killed/"/>
+<published>2026-12-25T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Check whether a build or test worker was killed for memory on Linux, in Docker, in GitHub Actions or on macOS. Find the cause before raising a limit.</summary>
+</entry>
+<entry>
+<title>Run several coding agents in git worktrees</title>
+<id>https://ibrahem-al.github.io/loadcap/git-worktrees-parallel-agents/</id>
+<link href="https://ibrahem-al.github.io/loadcap/git-worktrees-parallel-agents/"/>
+<published>2026-12-25T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Give each agent its own checkout, ports and dependencies. Handle missing .env files, shared databases and Cargo builds that wait for a file lock.</summary>
+</entry>
+<entry>
+<title>JavaScript heap out of memory in next build, tsc or Vite</title>
+<id>https://ibrahem-al.github.io/loadcap/javascript-heap-out-of-memory/</id>
+<link href="https://ibrahem-al.github.io/loadcap/javascript-heap-out-of-memory/"/>
+<published>2026-12-25T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Node hit its own heap limit, often with plenty of memory free. How to raise it, how much is safe, and why the flag does nothing for TypeScript 7 and Turbopack.</summary>
+</entry>
+<entry>
+<title>Limit the CPU usage of a process on macOS</title>
+<id>https://ibrahem-al.github.io/loadcap/limit-cpu-of-a-build-macos/</id>
+<link href="https://ibrahem-al.github.io/loadcap/limit-cpu-of-a-build-macos/"/>
+<published>2026-12-25T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>What taskpolicy, nice and cpulimit really do on Apple silicon, measured. Why Homebrew’s cpulimit does not hold its limit, and what works instead.</summary>
+</entry>
+<entry>
+<title>Limit the memory of a process on macOS</title>
+<id>https://ibrahem-al.github.io/loadcap/limit-memory-of-a-process-macos/</id>
+<link href="https://ibrahem-al.github.io/loadcap/limit-memory-of-a-process-macos/"/>
+<published>2026-12-25T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>ulimit -v fails on macOS with “invalid argument”. taskpolicy -m limits one program, but not what it starts. For builds: a heap limit, fewer workers or a container.</summary>
+</entry>
+<entry>
+<title>Limit workers in test runs and builds</title>
+<id>https://ibrahem-al.github.io/loadcap/limit-test-and-build-workers/</id>
+<link href="https://ibrahem-al.github.io/loadcap/limit-test-and-build-workers/"/>
+<published>2026-12-25T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Find the worker flag for pytest-xdist, Cargo, Go, Next.js, Playwright, Vitest and Jest. See which limits apply per run and which apply inside a test program.</summary>
+</entry>
+<entry>
+<title>Codex or Claude Code slows your Mac to a crawl</title>
+<id>https://ibrahem-al.github.io/loadcap/mac-slow-parallel-coding-agents/</id>
+<link href="https://ibrahem-al.github.io/loadcap/mac-slow-parallel-coding-agents/"/>
+<published>2026-12-25T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Find out whether the agent or its builds are filling memory. Limit workers and subagents, or run one heavy command at a time across sessions.</summary>
+</entry>
+<entry>
+<title>See what is using memory on a Mac, from the terminal</title>
+<id>https://ibrahem-al.github.io/loadcap/see-what-is-using-memory-mac/</id>
+<link href="https://ibrahem-al.github.io/loadcap/see-what-is-using-memory-mac/"/>
+<published>2026-12-25T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Commands that show which process is using memory on macOS, why ps and Activity Monitor disagree, and how to tell whether the Mac is really short of memory.</summary>
+</entry>
+</feed>

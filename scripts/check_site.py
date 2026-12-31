@@ -7,7 +7,7 @@
 
 The pages are plain HTML and are edited by hand. The header and footer are repeated in every page of a language;
 this script fails if one copy differs, if the hreflang links of two languages don't match, if a page is missing from
-sitemap.xml, or if the structured data says something else than the page.
+sitemap.xml, if the structured data says something else than the page, or if feed.xml or llms.txt is out of date.
 """
 import argparse
 import concurrent.futures
@@ -24,6 +24,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import indexnow
+import site_lists
 
 REPO = Path(__file__).resolve().parent.parent
 SITE = REPO / "site"
@@ -179,6 +180,8 @@ def check():
         indexnow.key()
     except ValueError as e:
         errors.append(str(e))
+    for name in site_lists.stale():
+        errors.append("%s is out of date: python scripts/site_lists.py" % name)
     listed = set(dates)
     for u in sorted(urls ^ listed):
         errors.append("sitemap.xml: %s %s" % ("is missing" if u in urls else "lists a page that does not exist:", u))
