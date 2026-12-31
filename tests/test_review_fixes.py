@@ -1577,9 +1577,15 @@ def _child(code=PLAIN, new_session=True, **kw):
 
 
 def _reap_kids():
+    import signal
     while _kids:
         p = _kids.pop()
         if p.poll() is None:        # only pids this test started
+            try:                    # (a job of _launch is a shell, and dash runs the command as its child: with the shell alone it stayed for an hour)
+                if os.getpgid(p.pid) == p.pid:
+                    os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
             p.kill()
         try:
             p.wait(timeout=5)
