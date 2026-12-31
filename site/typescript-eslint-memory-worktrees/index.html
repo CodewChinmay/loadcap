@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tsc and ESLint memory with several worktrees, measured</title>
+<meta name="description" content="Every worktree type-checks alone, so the memory adds up. Measured: TypeScript 6 and 7, a cache a new worktree can reuse, and an ESLint flag that can double it.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/typescript-eslint-memory-worktrees/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/typescript-eslint-memory-worktrees/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="tsc and ESLint memory with several worktrees, measured">
+<meta property="og:description" content="Every worktree type-checks alone, so the memory adds up. Measured: TypeScript 6 and 7, a cache a new worktree can reuse, and an ESLint flag that can double it.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "How much memory tsc and ESLint need in several worktrees",
+  "description": "Every worktree type-checks alone, so the memory adds up. Measured: TypeScript 6 and 7, a cache a new worktree can reuse, and an ESLint flag that can double it.",
+  "url": "https://ibrahem-al.github.io/loadcap/typescript-eslint-memory-worktrees/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>How much memory tsc and ESLint need in several worktrees</h1>
+<div class="answer">
+<p>Nothing is shared between worktrees: two type checks at once need twice the memory. In our test, <strong>linting with type information needed more than <code>tsc</code> itself</strong>, 1.5 GB against 1.0 GB. Three things helped most:</p>
+<ul>
+<li><strong>Move to TypeScript 7</strong> if your project can: 0.4 GB instead of 1.0 GB.</li>
+<li><strong>Give a new worktree the <code>.tsbuildinfo</code></strong> of your main checkout: <a href="#new-worktree">0.6 GB instead of 1.0 GB</a>.</li>
+<li><strong>Leave <code class="flag">--concurrency</code> off for typed linting:</strong> <a href="#concurrency">two workers needed up to twice the memory</a> and saved a quarter of the time at best.</li>
+</ul>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#numbers">What one check needs</a></li>
+<li><a href="#new-worktree">Give a new worktree the old cache</a></li>
+<li><a href="#concurrency">ESLint’s --concurrency and typed rules</a></li>
+<li><a href="#agents">What to tell the agents</a></li>
+<li><a href="#little">What helped little</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="numbers">What one check needs</h2>
+<p>We measured <a href="https://github.com/typeorm/typeorm">TypeORM</a>, about 3,300 TypeScript files including tests, with its own settings. ESLint checked the 496 files in <code>src</code>. The middle of three or more runs:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Command</th><th scope="col">Memory at its peak</th><th scope="col">Time</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>tsc --noEmit</code>, TypeScript 6.0</th><td data-l="Memory at its peak">1.0 GB</td><td data-l="Time">7 s</td></tr>
+<tr><th scope="row"><code>tsc --noEmit</code>, TypeScript 7.1</th><td data-l="Memory at its peak">0.4 GB</td><td data-l="Time">1.2 s</td></tr>
+<tr><th scope="row">ESLint without type information</th><td data-l="Memory at its peak">0.7 GB</td><td data-l="Time">3 s</td></tr>
+<tr><th scope="row">ESLint with type information</th><td data-l="Memory at its peak">1.5 GB</td><td data-l="Time">12 s</td></tr>
+<tr><th scope="row">The same with <code class="flag">--concurrency 2</code></th><td data-l="Memory at its peak"><strong>2.9 GB</strong></td><td data-l="Time">13 s</td></tr>
+<tr><th scope="row">The same, one file only</th><td data-l="Memory at its peak">0.7 GB</td><td data-l="Time">3 s</td></tr>
+</tbody></table></div>
+<p>Your project will differ, and large applications need far more. A report to the Orca project <a href="https://github.com/stablyai/orca/issues/28662">measured 9.1 GB</a> for one cold check with TypeScript 7. On that 24 GB Linux machine, Linux killed processes four times in a day while several agents worked. Measure your own on a Mac with the first command, on Linux with the second:</p>
+<div class="code"><pre tabindex="0"><code>/usr/bin/time -l npx tsc --noEmit
+/usr/bin/time -v npx tsc --noEmit</code></pre></div>
+<p>On a Mac read “peak memory footprint”, in bytes. On Linux read “Maximum resident set size”, in kilobytes. It counts the largest single process. For these tools that is nearly everything, since ESLint’s workers are threads in one process.</p>
+<p>Two checks at once took about 1 GB each with TypeScript 6 and 0.5 GB each with version 7. So multiply by the number of agents that may check at the same time.</p>
+
+<h3 id="typescript-7">TypeScript 7 beside typescript-eslint</h3>
+<p>typescript-eslint 8.79 still <a href="https://www.npmjs.com/package/typescript-eslint">asks for a TypeScript below 6.1</a>. So keep version 6 in the project for ESLint and call version 7 only for the type check:</p>
+<div class="code"><pre tabindex="0"><code>npx -p typescript@7 tsc --noEmit</code></pre></div>
+<p>Version 7 may report other errors than your current version, or refuse an old option in <code>tsconfig.json</code>. Try it once before you tell your agents to use it.</p>
+
+<h2 id="new-worktree">Give a new worktree the old cache</h2>
+<p>With <code>incremental</code>, TypeScript notes in a <code>.tsbuildinfo</code> file what it has checked. A new worktree does not have that file and starts from zero. You can copy it from the main checkout:</p>
+<div class="code"><pre tabindex="0"><code>"compilerOptions": {
+  "incremental": true,
+  "tsBuildInfoFile": ".tsbuildinfo"
+}</code></pre></div><div class="code"><pre tabindex="0"><code>cp .tsbuildinfo ../myproject-login/</code></pre></div>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">First check in a second copy</th><th scope="col">TypeScript 6.0</th><th scope="col">TypeScript 7.1</th></tr></thead>
+<tbody>
+<tr><th scope="row">Without the file</th><td data-l="TypeScript 6.0">1.0 GB</td><td data-l="TypeScript 7.1">0.5 GB</td></tr>
+<tr><th scope="row">With the copied file</th><td data-l="TypeScript 6.0">0.6 GB, 2 s</td><td data-l="TypeScript 7.1">0.3 GB, 0.9 s</td></tr>
+</tbody></table></div>
+<p>It worked although every source file had a newer date, and an error that we added afterwards was found by both versions. Install the packages in the worktree first, with the same TypeScript version. If <code>.tsbuildinfo</code> is in your <code>.gitignore</code>, Claude Code can copy it for you: name it in <a href="https://code.claude.com/docs/en/worktrees#copy-gitignored-files-into-worktrees"><code>.worktreeinclude</code></a>. We read that in its documentation and have not tried it.</p>
+<p><strong>ESLint’s cache cannot be moved this way.</strong> With a copied <code>.eslintcache</code> and the default cache strategy, the second copy was linted from the beginning, with full memory. Within one worktree <code class="flag">--cache</code> helps a lot, 0.3 GB and under a second when nothing had changed. But <a href="https://eslint.org/docs/latest/use/command-line-interface">ESLint warns</a> that it does not know which files depend on each other: rules that use types can report old results. Lint once without the cache before you merge.</p>
+
+<h2 id="concurrency">ESLint’s --concurrency and typed rules</h2>
+<p><a href="https://eslint.org/blog/2025/08/multithread-linting/">Since version 9.34</a> ESLint can lint in several threads. With rules that need type information, each thread loads the types again:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Project and settings</th><th scope="col">One thread</th><th scope="col">Two threads</th></tr></thead>
+<tbody>
+<tr><th scope="row">TypeORM, typed</th><td data-l="One thread">1.5 GB, 12 s</td><td data-l="Two threads">2.9 GB, 13 s</td></tr>
+<tr><th scope="row">TypeORM, typed, <code>projectService</code></th><td data-l="One thread">2.2 GB, 15 s</td><td data-l="Two threads">3.0 GB, 12 s</td></tr>
+<tr><th scope="row">Excalidraw, typed</th><td data-l="One thread">2.6 GB, 19 s</td><td data-l="Two threads">3.6 GB, 14 s</td></tr>
+<tr><th scope="row">TypeORM, no typed rules</th><td data-l="One thread">0.7 GB, 3.1 s</td><td data-l="Two threads">1.1 GB, 2.5 s</td></tr>
+</tbody></table></div>
+<p>In the best typed case, a quarter less time cost over a third more memory. With several agents on one computer, that is a poor trade. The default is <code>off</code>, so look for <code class="flag">--concurrency</code> in your <code>package.json</code>. We did not try more than two threads.</p>
+<p><code>projectService</code>, which typescript-eslint recommends, needed more memory here than <code>project</code> with one configuration file. In a monorepo with many <code>tsconfig.json</code> files it may well be the other way round, so measure before you change it.</p>
+
+<h2 id="agents">What to tell the agents</h2>
+<p>An agent does not need the whole lint after each edit. For your <code>AGENTS.md</code> or <code>CLAUDE.md</code>, with your own commands:</p>
+<div class="code"><pre tabindex="0"><code>- After an edit, lint only the files you changed: npx eslint src/a.ts src/b.ts
+- Run the type check once, when the change is complete.
+- Lint the whole project once before you commit, without --cache.
+- Do not run lint and type check at the same time.</code></pre></div>
+<p>One file with typed rules still took 0.7 GB, because the types it uses must be loaded. That is half of the whole folder, and a quarter of the time. Whether agents keep to such rules we have not measured.</p>
+
+<h2 id="little">What helped little</h2>
+<ul>
+<li><strong><code class="flag">--checkers 1</code> in TypeScript 7:</strong> no difference here, 0.4 GB either way. For Orca it saved 16 percent and doubled the time.</li>
+<li><strong>A smaller heap:</strong> with <code class="flag">--max-old-space-size=700</code>, TypeScript 6 needed 0.9 instead of 1.0 GB. A limit that is too small ends in <a href="/loadcap/javascript-heap-out-of-memory/">“heap out of memory”</a>.</li>
+</ul>
+<p>If memory suddenly grew many times over, check first whether ESLint also reads <a href="/loadcap/eslint-jest-git-worktrees/">the worktrees inside your repository</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>If each check is as small as it gets and four of them still do not fit, let them take turns. <a href="/loadcap/">loadcap</a>, our open-source tool, is a queue for that, across all worktrees and terminals:</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --ram 2 -- npx eslint .</code></pre></div>
+<p>It does not make a check smaller, and it only helps for commands that are started through it. If your checks fit side by side, you do not need it.</p>
+</section>
+<p class="meta">Measured on 30 December 2026 on an Apple M5 Pro with 64 GB, macOS 27.2 and Node.js 24.22.2: TypeORM at commit 79e1605 with TypeScript 6.0.3 and 7.1.2, ESLint 10.15.0 and typescript-eslint 8.73.0; Excalidraw at 65d0ecd with TypeScript 5.9.3 and typed rules that the project itself does not use. The computer was busy with other work, so trust the memory more than the seconds. TypeScript 7 was held to two cores. <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/typescript-memory-20261230.txt">Every run</a>. Nothing was run on Linux. AI helped run the tests and write this page.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>
