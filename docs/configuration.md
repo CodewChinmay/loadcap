@@ -61,6 +61,9 @@ loadcap limits when 09:00-18:00 --cpu 8
 loadcap limits when active off
 ```
 
+On the command line you can omit `:00` at either end. For example, `9-18` means `09:00-18:00` and `9:30-18` means `09:30-18:00`.
+Use `loadcap limits when 9-18 off` to remove the same rule.
+
 | Situation | In force while | Where loadcap can't tell |
 |---|---|---|
 | `active` | the keyboard or mouse was used in the last 5 minutes | Linux desktops that don't report idle time to logind |

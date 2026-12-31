@@ -640,6 +640,25 @@ def test_only_windows_names_the_percent_sign_that_a_cmd_file_drops(core, capsys)
     assert ("In a .cmd file: 40%%" in capsys.readouterr().err) is (os.name == "nt")
 
 
+@pytest.mark.parametrize("short, full", [
+    ("9-18", "09:00-18:00"), ("22-7", "22:00-07:00"), ("9:30-18", "09:30-18:00"),
+    ("9-18:15", "09:00-18:15"), ("22-24", "22:00-00:00")])
+def test_limits_accepts_whole_hours_only_on_the_command_line(core, limits, short, full):
+    assert when.situation(short) is None
+    assert "when %s: 4 CPU cores" % full in limits("when", short, "--cpu", "4")
+    assert core.settings()["limit_rules"] == {full: {"max_cpu_cores": 4}}
+    assert full in limits("when", short, "off")
+    assert core.settings()["limit_rules"] == {}
+
+
+@pytest.mark.parametrize("bad", ["9", "9-9", "9-18h", "25-7", "nine", "24-7", "9-9:00", "9-18:6"])
+def test_limits_refuses_invalid_hours(limits, capsys, bad):
+    with pytest.raises(SystemExit) as exc:
+        limits("when", bad, "--cpu", "4")
+    assert exc.value.code == 2
+    assert "when %s: expected active, battery, or hours such as 22:00-07:00" % bad in capsys.readouterr().err
+
+
 def test_hours_may_end_at_24(core, limits):
     assert "when 18:00-00:00: 3 CPU cores" in limits("when", "18:00-24:00", "--cpu", "3")
     assert "when 09:00-00:00: 4 CPU cores" in limits("when", "9:00-24:00", "--cpu", "4")
