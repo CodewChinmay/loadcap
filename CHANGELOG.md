@@ -7,6 +7,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-31
+
+Three security repairs, and on Windows the commands that Claude Code runs in Git Bash now queue. If you saved a hook file for Cursor, Antigravity, Copilot, Cline or Qwen Code, delete it
+after the upgrade and run `loadcap hook NAME --write` again. The plugin is updated separately (`claude plugin marketplace update loadcap`, then `claude plugin update loadcap@loadcap`).
+
 ### Added
 
 - The agents' hook looks into `Makefile` and `justfile`: `make test` and `just ci` wait for their turn when they start something heavy.

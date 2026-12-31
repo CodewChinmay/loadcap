@@ -43,7 +43,7 @@ On Linux, with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) and 
 pipx install git+https://github.com/Ibrahem-al/loadcap
 ```
 
-This page describes 0.6.1 (`loadcap --version` shows yours).
+This page describes 0.6.2 (`loadcap --version` shows yours).
 [Windows (experimental)](docs/faq.md#does-it-run-on-windows) · [uv and upgrades](#other-installs-and-upgrades) · [Linux servers, containers, WSL](docs/faq.md#does-it-run-on-linux) · [`loadcap: command not found`](docs/faq.md#loadcap-command-not-found) · [Uninstall](#uninstall)
 
 ## Quickstart
