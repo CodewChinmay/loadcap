@@ -8,6 +8,7 @@
 - **Where it runs:** [Linux](#does-it-run-on-linux) · [Windows](#does-it-run-on-windows) · [CI runners](#can-several-ci-runners-on-one-machine-share-it) ·
   [several people](#can-several-people-use-loadcap-on-one-mac-or-server)
 - **Is it for me:** [a lock file, `make -j4`, containers and others](#why-not-make--j4-nice-systemd-run-gnu-parallel-or-a-semaphore) ·
+  [sharing cores while builds run](#do-running-builds-share-the-cores-among-themselves) ·
   [can I trust the hook](#can-i-trust-the-hook) · [who makes it, and with AI?](#who-makes-it-and-is-it-written-by-ai)
 
 ## Trouble
@@ -329,6 +330,17 @@ agents or terminals that don't know of each other, and the next one should wait 
 
 They combine: `loadcap run -- make -j4`. The table comes from the tools' own manuals; nothing was measured against loadcap.
 [Queues made for agents, tried](comparison.md)
+
+### Do running builds share the cores among themselves?
+
+No. loadcap decides when a build starts and, [if you name a number](run.md#workers-inside-a-command), how many workers it starts. To move cores from
+one running build to another, all of them need one [GNU make jobserver](https://www.gnu.org/software/make/manual/html_node/Job-Slots.html). We built that,
+measured it and left it out:
+
+- **Few tools take part:** Cargo, make, and [Ninja since 1.13](https://ninja-build.org/manual.html). Go, Xcode, npm tools and
+  pytest don't, nor do make and Ninja with a `-j` of their own.
+- **It is no wall:** each build starts its first compiler without asking, so three builds on two cores run three.
+- **It gains little** over a good number: see [workers](run.md#workers-inside-a-command).
 
 ### Can I trust the hook?
 
