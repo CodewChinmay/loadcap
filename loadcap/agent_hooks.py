@@ -364,8 +364,10 @@ def uninstall(name, say=print, quiet=False):
         if not quiet and not also:
             say("%s: no loadcap hook in %s (nothing to remove)" % (name, path))
         return "absent"
-    new = _remove_hook(old, path)
-    agents._backup(path, say)
+    new, there = _remove_hook(old, path), installed(name)
+    ours = is_current(name, there["handler"], there["depth"]) and there["matcher"] == group(name, 0)["matcher"]
+    if not ours or new is not None and new not in map(agents._raw, agents._backups(path)):       # (else nothing would be lost)
+        agents._backup(path, say)
     if new is None:
         os.remove(os.path.realpath(path))
         say("%s: removed %s (it held only the loadcap hook)" % (name, path))
@@ -377,4 +379,6 @@ def uninstall(name, say=print, quiet=False):
         behind = count - hi - 1 if count > 1 else len(json.loads(old)["hooks"]["PreToolUse"]) - gi - 1
         if name == "codex" and behind:
             say("codex: the hooks behind it have moved up, so Codex skips them until you trust them again (/hooks)")
+        agents.drop_same_backups(path, say)
+    agents.drop_empty(agents.config_dir(name), agents.config_dir(name))
     return "removed"

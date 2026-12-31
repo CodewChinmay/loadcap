@@ -20,6 +20,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - A session's command is written once, not twice, and sessions of one name have one colour everywhere.
   - On a phone a waiting job takes less room: its menu stands beside the name.
 - The dashboard said "est. 10 min run" for every command although nobody had estimated anything. It now shows only what `--est` says.
+- `loadcap agents uninstall` gives back an `AGENTS.md`, `CLAUDE.md` or `GEMINI.md` byte for byte if you haven't changed it since. It used to add a last line end, drop empty lines at
+  the start and end, make mixed line ends the same, and delete a file that had been empty. (Where 0.5.1 or older
+  added the rules, line ends and empty lines may still differ; a copy stays then.)
+- It also leaves less behind: no copies (`*.loadcap-backup-*`) that are the same as your file or hold only loadcap's text, and no empty folders, such as a `~/.gemini` that
+  `loadcap init` then took for Gemini CLI. Copies that differ stay and are named.
+- `loadcap agents uninstall --all` deletes the files that `loadcap hook NAME --write` saved. One that you have changed, or that another version wrote, stays and is named.
 
 ## [0.6.1] - 2026-12-31
 

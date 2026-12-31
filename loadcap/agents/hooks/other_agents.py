@@ -97,9 +97,31 @@ def write(agent):
     return 0
 
 
+def remove():
+    """For `loadcap agents uninstall --all`: delete the files that are still as write() saved them, and the folders that are empty
+    then. -> what was deleted. (Another one may have hooks of the user's own: left() names it.)"""
+    gone, home = [], os.path.expanduser("~")
+    for agent in FILES:
+        path = place(agent)
+        try:
+            with open(path, encoding="utf-8") as f:
+                if os.path.islink(path) or f.read() != text(agent):
+                    continue
+            os.unlink(path)
+            gone.append(path)
+            folder = os.path.dirname(path)
+            # (one that a variable names stays, and ~/.config)
+            while folder.startswith(os.path.join(home, "")) and folder != os.path.join(home, ".config") and folder not in os.environ.values():
+                os.rmdir(folder)
+                folder = os.path.dirname(folder)
+        except (OSError, ValueError):       # (not there, not empty)
+            pass
+    return gone
+
+
 def left():
-    """For `loadcap agents uninstall --all` and `loadcap uninstall`: a line about the files that stay, or None. (No command removes
-    them: the user's own hooks may be in there too.)"""
+    """For `loadcap agents uninstall --all` and `loadcap uninstall`: a line about the files that stay, or None. (remove() leaves those
+    that were changed or are of another version: the user's own hooks may be in there too.)"""
     found = []
     for path in map(place, FILES):
         try:

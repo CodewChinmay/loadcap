@@ -183,7 +183,7 @@ For a project of several people, three lines and a Makefile target may be enough
 
 - **Your own text stays.** A file that is there is copied first, to `<file>.loadcap-backup-<time>` next to it, and every change is printed.
 - **Links:** a Cursor rule that is a link, or a `.cursor` folder that links to a place outside the project, is left as it is.
-- **Undo:** `loadcap agents uninstall --codex --claude` removes rules, skill and hook. With `--hooks` it removes only the hook.
+- **Undo:** `loadcap agents uninstall --codex --claude` removes rules, skill and hook, and the copies that are the same as your file again. With `--hooks` it removes only the hook.
 - **Other folders:** `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `GEMINI_CLI_HOME` count. For a second account run the command again with its variable set.
 - **`loadcap init`** offers the same in a terminal for the agents it finds. Enter means no. With an unknown name behind `--agents` it exits with
   status 2 before it installs the service or changes agent files.

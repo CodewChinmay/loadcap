@@ -608,6 +608,10 @@ def cmd_agents(args):
         return _agent_hooks(names, "install") if args.hooks else 0
     if not args.hooks:          # with --hooks: only the hooks go, the rules stay
         agents.uninstall(names, cursor_dir=args.cursor)
+    if args.all:
+        for path in shims.other_agents().remove():
+            print("removed %s (saved by `loadcap hook`)" % path)
+    if not args.hooks:
         for line in filter(None, (shims.left(), args.all and shims.other_agents().left())):
             print(line)
     return _agent_hooks(names, "uninstall", quiet=not args.hooks)

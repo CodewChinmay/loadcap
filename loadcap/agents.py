@@ -98,6 +98,53 @@ def _backup(path, say):
     say("  backup:  %s" % bak)
 
 
+def _backups(path):
+    """The copies that _backup() has made of a file, the newest first."""
+    folder, name = os.path.split(path)
+    found = []
+    for n in os.listdir(folder) if os.path.isdir(folder) else ():
+        m = re.fullmatch(re.escape(name) + r"\.loadcap-backup-(\d{8}-\d{6})(?:-(\d+))?", n)
+        if m and os.path.isfile(os.path.join(folder, n)) and not os.path.islink(os.path.join(folder, n)):
+            found.append((m.group(1), int(m.group(2) or 1), os.path.join(folder, n)))
+    return [bak for _, _, bak in sorted(found, reverse=True)]
+
+
+def _raw(path):
+    """The text with its own line ends, whatever its bytes are, or None when it can't be read."""
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def drop_same_backups(path, say):
+    """After an uninstall: a copy that says exactly what the file says is of no use any more. The others are named."""
+    now, other = _raw(path), 0
+    for bak in _backups(path):
+        try:
+            if now is None or _raw(bak) != now:
+                other += 1
+                continue
+            os.remove(bak)
+            say("  removed the copy %s: the file is the same again" % bak)
+        except OSError:
+            other += 1
+    if other:
+        say("  still there: %s that loadcap made (%s.loadcap-backup-*)" % ("1 copy" if other == 1 else "%d copies" % other, path))
+
+
+def drop_empty(folder, last):
+    """Remove a folder in which nothing is left, and those around it up to `last`, as an install may have made them. One that a
+    variable names stays: Codex doesn't start without it."""
+    while (folder == last or folder.startswith(os.path.join(last, ""))) and folder not in os.environ.values():
+        try:
+            os.rmdir(folder)            # (only an empty one goes, and no link)
+        except OSError:
+            return
+        folder = os.path.dirname(folder)
+
+
 def _read(path, errors="strict"):
     try:
         with open(path, encoding="utf-8", errors=errors) as f:
@@ -143,7 +190,7 @@ def install_block(path, say=print, label=""):
     new_block = block()
     m = _BLOCK_RE.search(old) if old is not None else None
     if m is not None:
-        new = (old[:m.start()] + "\n\n" + new_block + old[m.end():]).lstrip("\n")
+        new = (old[:m.start()] + "\n\n" if m.start() else "") + new_block + old[m.end():]
         if new == old:
             say("%s: %s already has the current loadcap rules (unchanged)" % (label, path))
             return "unchanged"
@@ -159,6 +206,21 @@ def install_block(path, say=print, label=""):
     return what
 
 
+def _as_it_was(path):
+    """The user's text as it was before install_block(), to the last line end, from the copy made then. None when there is none, or
+    the file was changed since."""
+    now = _raw(path)
+    start, end = now.find(BEGIN), now.find(END) + len(END)
+    if now.count(BEGIN) != 1 or now.count(END) != 1 or now[end:].strip("\r\n"):
+        return None
+    for bak in _backups(path):
+        raw = _raw(bak)
+        base = (raw or "").replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")        # (as install_block() reads and writes it)
+        if raw is not None and BEGIN not in raw and now[:start] == (base + "\n\n" if base else "").replace("\n", system.newline_of(bak)):
+            return raw
+    return None
+
+
 def remove_block(path, say=print, label=""):
     old = _read(path, "surrogateescape")        # (what is not UTF-8 in the user's own text stays as it is)
     if old is None or (BEGIN not in old and END not in old):
@@ -171,15 +233,20 @@ def remove_block(path, say=print, label=""):
             why = "has %s without %s" % ((BEGIN, END) if BEGIN in old else (END, BEGIN))
         say("%s: %s %s (nothing removed)" % (label, path, why))
         return "incomplete"
-    new = _BLOCK_RE.sub("\n", old)          # (`agents show >> FILE` can have added a second one)
+    new, before = _BLOCK_RE.sub("\n", old), _as_it_was(path)      # (`agents show >> FILE` can have added a second one)
     new = new.strip("\n") + "\n" if new.strip() else ""
-    _backup(path, say)
-    if not new and not os.path.islink(path):
+    if m.group().strip("\n") + "\n" != block() or new and before is None:      # (else it held nothing that would be lost)
+        _backup(path, say)
+    if before is not None:
+        _write(path, before, errors="surrogateescape", newline="")
+    elif not new and not os.path.islink(path):
         os.remove(path)
         say("%s: removed %s (it held only loadcap's rules)" % (label, path))
         return "removed"
-    _write(path, new)
+    else:
+        _write(path, new)
     say("%s: removed the loadcap rules block from %s" % (label, path))
+    drop_same_backups(path, say)
     return "removed"
 
 
@@ -203,11 +270,11 @@ SKILLS_SHIPPED = (
 )
 
 
-def skill_is_ours():
+def skill_is_ours(folder=None):
     """Is the skill named loadcap exactly one that loadcap has installed, whatever address of this computer it names, or
     the one in use here? Only then is it replaced
     or removed: a user's own, or one with the user's changes, stays."""
-    path = os.path.join(skill_dir(), "SKILL.md")
+    path = os.path.join(folder or skill_dir(), "SKILL.md")
     try:
         text = os.path.isfile(path) and _read(path) or ""
     except ValueError:          # (not UTF-8)
@@ -269,6 +336,14 @@ def remove_skill(say=print):
         if not os.listdir(dst):         # (files the user has put there stay)
             os.rmdir(dst)
         say("claude: removed the loadcap skill from %s" % dst)
+        drop_empty(os.path.dirname(dst), os.path.dirname(dst))
+    home = config_dir("claude")
+    for n in os.listdir(home) if os.path.isdir(home) else ():       # (_backup_skill's, when they hold nothing but a skill of ours)
+        bak = os.path.join(home, n)
+        if n.startswith("loadcap-skill.loadcap-backup-") and not os.path.islink(bak) and os.path.isdir(bak) \
+                and os.listdir(bak) == ["SKILL.md"] and skill_is_ours(bak):
+            shutil.rmtree(bak)
+            say("  removed the copy %s: it is an older skill of loadcap's" % bak)
 
 
 def cursor_rule_text():
@@ -336,6 +411,7 @@ def uninstall(names, say=print, cursor_dir=None):
                     say("%s: %s is the same file, so its rules are gone too" % (other, target_path(other)))
         if n == "claude":
             remove_skill(say)
+        drop_empty(config_dir(n), config_dir(n))
         _note_other_folder(n, say)
     if cursor_dir:
         cursor_root = os.path.abspath(cursor_dir)
@@ -344,9 +420,11 @@ def uninstall(names, say=print, cursor_dir=None):
         if link:
             say("cursor: %s, so it was left as it is" % link)
         elif os.path.exists(path):
-            _backup(path, say)
+            if _read(path, "replace") != cursor_rule_text():
+                _backup(path, say)
             os.remove(path)
             say("cursor: removed %s" % path)
+            drop_empty(os.path.dirname(path), os.path.join(cursor_root, ".cursor"))
         else:
             say("cursor: no loadcap rules in %s (nothing to remove)" % path)
 
