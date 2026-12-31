@@ -766,6 +766,18 @@ def test_a_script_called_build_or_test_is_trusted_to_end(tmp_path, name, trusted
         assert bool(label("npm run " + name, cwd)) == trusted, step
 
 
+@pytest.mark.parametrize("script, queued", [
+    ("run-s db:migrate build:next", True), ("run-s migrate:* build:next", True), ("npm-run-all db:migrate -p build:next", True),
+    ("run-p --race db:migrate build:next", True), ("concurrently npm:db:migrate npm:build:next", True), ("run-s db:migrate", False),
+    ("run-s build:next start", False), ("run-p preview build:next", False), ("run-s gone build:next", False)])
+def test_run_s_in_a_build_script_trusts_its_steps_as_double_ampersands_do(tmp_path, script, queued):
+    """`"build": "run-s db:migrate build:next"` (ixartz/Next-js-Boilerplate): nobody here knows drizzle-kit, but a build ends."""
+    steps = {"db:migrate": "dotenv -c -- drizzle-kit migrate", "migrate:a": "./migrate", "build:next": "next build", "start": "next start",
+             "preview": "vite preview"}
+    assert label("npm run build", scripts(tmp_path, build=script, **steps)) == ("npm run build" if queued else None)
+    assert label("npm run it", scripts(tmp_path, it=script, **steps)) is None
+
+
 @pytest.mark.parametrize("step", [
     "node dist/server.js", "tsx watch a.ts", "node --watch a.js", "next start", "vite", "nodemon a.js", "docker compose -f a.yml up", "npm run other",
     "rollup -c -w", "rollup -cw", "esbuild a.ts --serve", "vitest --ui", "turbo run lint dev", "uvicorn a:app", "npm run dev",

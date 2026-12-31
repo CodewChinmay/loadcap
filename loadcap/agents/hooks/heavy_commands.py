@@ -231,13 +231,13 @@ def _script_commands(script, extra=()):
     return out[:-1] + [out[-1] + list(extra)] if out else out
 
 
-def _steps(script, cwd, depth, extra=()):
-    """(what heavy() says about each command of a package script that is heavy, does the script surely end?)"""
+def _steps(script, cwd, depth, extra=(), trusted=False):
+    """(what heavy() says about each command of a package script that is heavy, does the script surely end?) trusted: its name says so."""
     hits, ends = [], True
     for words in _script_commands(script, extra):
         if _runs_on(words):
             raise RunsOn()
-        hit = heavy(words, cwd, depth + 1)
+        hit = heavy(words, cwd, depth + 1, trusted)
         if hit:
             hits.append(hit)
         # What comes before a build has to end, or nobody would ever get the build. What comes after it may be a server
@@ -466,7 +466,7 @@ def _package_script(argv, cwd, depth):
     try:
         for d, scripts in packages:
             if scripts.get(name):
-                more, ends = _steps(scripts[name], d, depth, extra)
+                more, ends = _steps(scripts[name], d, depth, extra, _trusted(name))
                 before, after = _around(scripts, name, d, depth)
                 if not (after and ends) and not _trusted(name):
                     return None
@@ -519,15 +519,16 @@ def _started_by(prog, args, cwd):
 RUN_ALL = {"run-s", "run-p", "npm-run-all", "npm-run-all2", "concurrently"}
 
 
-def _run_all(prog, args, cwd, depth):
-    """Several scripts one after another or at once. Heavy when one is and all of them surely end."""
+def _run_all(prog, args, cwd, depth, trusted=False):
+    """Several scripts one after another or at once. Heavy when one is and all of them surely end, or when the script around them
+    is trusted to: `"build": "run-s db:migrate build:next"` is `npm run db:migrate && npm run build:next`."""
     if cwd is None or depth > 3 or (prog == "concurrently" and {"-k", "--kill-others"} & set(args)):
         return None                         # (-k: it ends when the first one does, `concurrently -k -s first "vite preview" "playwright test"`)
     started, hits = _started_by(prog, args, cwd), []
     for words in started or ():
         if _runs_on(words):
             raise RunsOn()
-        hits.append(heavy(words, cwd, depth + 1) or (None if _ends(words, cwd, depth + 1) else False))
+        hits.append(heavy(words, cwd, depth + 1) or (None if trusted or _ends(words, cwd, depth + 1) else False))
     return None if False in hits else _largest(prog, [h for h in hits if h])
 
 
@@ -636,9 +637,9 @@ def _around(scripts, name, cwd, depth):
     return steps("pre" + name)[0], steps("post" + name)[1]
 
 
-def heavy(argv, cwd, depth=0):
+def heavy(argv, cwd, depth=0, trusted=False):
     """(label, cores, GB) when argv is a heavy command, with MAY_BE_SHORT behind it for some, else None. The label never
-    quotes the arguments."""
+    quotes the arguments. trusted: it stands in a package script that _trusted() knows."""
     if (not depth and _timed(argv)) or _waits_for_somebody(argv):       # (inside a package script it only counts what runs)
         return None
     argv = unwrap(argv)
@@ -661,7 +662,7 @@ def heavy(argv, cwd, depth=0):
         return _composer(args, cwd, depth)
     if prog in RUN_ALL:
         try:
-            return _run_all(prog, args, cwd, depth)
+            return _run_all(prog, args, cwd, depth, trusted)
         except RunsOn:
             if depth:
                 raise
