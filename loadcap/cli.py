@@ -770,6 +770,17 @@ def _max_cpu(text):
     return cores
 
 
+def _report_days(text):
+    from .report import MOST_DAYS
+    try:
+        days = int(text)
+    except ValueError:
+        days = 0
+    if not 1 <= days <= MOST_DAYS:
+        raise argparse.ArgumentTypeError("expected a number of days from 1 to %d (got %s)" % (MOST_DAYS, text))
+    return days
+
+
 NEED_A_JOB = ("pause", "resume", "stop", "cancel")
 
 
@@ -870,7 +881,7 @@ def build_parser():
     rp = sub.add_parser("report", help="the last days: long waits, bad ends, wrong sizes",
                         description="Covers what was asked for through loadcap in the last 7 days (--days). What a command used comes from its "
                                     "remembered runs, which can be older.")
-    rp.add_argument("--days", type=int, default=7, metavar="N", help="how many days back, 1 to 60 (default 7)")
+    rp.add_argument("--days", type=_report_days, default=7, metavar="N", help="how many days back, 1 to 60 (default 7)")
     rp.add_argument("--json", action="store_true", help="print JSON, for scripts")
     rp.set_defaults(fn=cmd_report)
 

@@ -486,3 +486,18 @@ def test_the_last_line_of_status_counts_as_the_report_does(core, monkeypatch):
     assert last() == "Last 7 days: 4 jobs, 2 waited, 6 min in all" and asked == ["/report?days=7&short=true"]
     old = {"jobs": [{"state": "finished", "backend": "mac", "waiter_pid": 5, "created_at": now()}]}    # an older coordinator
     assert report.last_days(None, old) == "Last 7 days: 1 job, none waited 3 s or more"
+
+
+@pytest.mark.parametrize("days", ["0", "61", "-1", "x"])
+def test_bad_days_are_rejected_before_asking_the_coordinator(monkeypatch, capsys, days):
+    monkeypatch.setattr(cli, "api", lambda *a, **kw: pytest.fail("unexpected coordinator request"))
+    with pytest.raises(SystemExit) as e:
+        cli.main(["report", "--days", days])
+    assert e.value.code == 2
+    error = capsys.readouterr().err
+    assert "loadcap report" in error and "--days" in error and "1 to 60" in error and "got %s" % days in error
+
+
+@pytest.mark.parametrize("days", [1, 60])
+def test_days_includes_both_ends_of_the_range(days):
+    assert cli.build_parser().parse_args(["report", "--days", str(days)]).days == days
