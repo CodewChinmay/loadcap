@@ -1,0 +1,290 @@
+{
+ "name": "Go, golangci-lint, gopls",
+ "title": "Two go build or go test runs at once, and golangci-lint",
+ "heading": "Can two Go commands run at the same time?",
+ "description": "go build, go test and gopls share their cache safely. Two runs with one -coverprofile file damage it, and golangci-lint gives up after 5 seconds.",
+ "answer": [
+  "Yes: `go build`, `go test`, `go vet` and gopls gave right results in two worktrees and in one folder.",
+  "Two exceptions. Runs of different packages that write one `-coverprofile` file damage it and still say ok. And golangci-lint has one lock for all your projects: a second run gives up after about 5 seconds, in another worktree too."
+ ],
+ "related": [
+  "go-test-parallel-packages"
+ ],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "go build",
+   "version": "1.27.5",
+   "command": "go build -o shop ./cmd/shop",
+   "do": "Just run them; add `-trimpath` if you build the same code in many worktrees, so that they can reuse each other's packages.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Two git worktrees with one shared build cache build at the same time without waiting; both programs were always the same as from a build alone.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Both succeed; when the two builds write different versions to the same output file, the last one wins (5 of 10 each) and the file was a whole, working program each time.",
+    "rounds": 20,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`go generate` (stringer)",
+     "verdict": "safe",
+     "says": "0 of 30 builds failed beside 10 runs of `go generate` that rewrote a file of the package; stringer writes the file directly, so a build could in principle meet a half-written one."
+    },
+    {
+     "with": "`go test` and `go vet`, same folder",
+     "verdict": "safe",
+     "says": "All three succeeded in every round; together 4.62 s instead of 8.30 s one after the other.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`go clean -cache`",
+     "verdict": "breaks",
+     "says": "The build fails because cached packages disappear under it; the `next build` alone works.",
+     "rounds": 10,
+     "bad": 8
+    },
+    {
+     "with": "`go clean -modcache`",
+     "verdict": "breaks",
+     "says": "The build fails because the modules' source disappears; the `next build` alone works once the modules are there again. Once `go clean` itself failed with 'directory not empty'.",
+     "rounds": 10,
+     "bad": 10
+    }
+   ],
+   "tried": "`-trimpath -buildvcs=false`: a second worktree built after the first needed 0.40 instead of 1.66 processor seconds and gave the same binary; started at exactly the same moment it saves little (3.33 against 3.78 processor seconds for both), because neither finds the other's results yet.",
+   "shares": [
+    "`GOCACHE` (build cache)",
+    "`GOMODCACHE` (module cache)"
+   ],
+   "read": [
+    "The documentation says: \"The cache is safe for concurrent invocations of the go command.\"",
+    "The standard library was already in the build cache in every round."
+   ],
+   "notes": [
+    "Each command was held to one core (`GOMAXPROCS=1`, `-p=1`), on a computer busy with other work: compare the seconds with each other only. After the last round `GODEBUG=gocacheverify=1` rebuilt everything and found the cache right."
+   ],
+   "numbers": {
+    "two_worktrees": {
+     "one_after_other_s": 3.75,
+     "at_once_s": 2.35
+    },
+    "same_folder": {
+     "one_after_other_s": 2.66,
+     "at_once_s": 2.4
+    }
+   },
+   "docs": [
+    "https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching"
+   ],
+   "scripts": [
+    "scripts/go-twice.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "go test",
+   "version": "1.27.5",
+   "command": "go test -coverprofile=cover.out ./...",
+   "do": "Give every run its own profile file, and let tests listen on port 0 and write to `t.TempDir()`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "`go test ./...` in two worktrees: every run passed; together 16.5 s instead of 26.5 s one after the other. Tests that use a fixed port are another case, see below.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "wrong-result",
+    "says": "With the same `-coverprofile` file and different packages, both say ok (exit 0) and the profile was damaged every time; with the same packages in both runs, 1 time in 10.",
+    "rounds": 20,
+    "bad": 11
+   },
+   "beside": [
+    {
+     "with": "`go test` with another `-coverprofile` file, same folder",
+     "verdict": "safe",
+     "says": "0 of 10 rounds bad, both profiles right."
+    },
+    {
+     "with": "`go test ./...` in the same folder, without `-coverprofile`",
+     "verdict": "safe",
+     "says": "Both passed every time, but started together both do the work: 25 processor seconds instead of 12 one after the other.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`go test` in a second worktree, a test listens on a fixed port",
+     "verdict": "breaks",
+     "says": "The test's own fault: one of the two failed every time with 'address already in use'; with port 0 none did (0 of 10).",
+     "rounds": 10,
+     "bad": 10
+    }
+   ],
+   "messages": [
+    "cover: line \"1 0\" doesn't match expected format: couldn't find a before NumStmt"
+   ],
+   "tried": "Two different `-coverprofile` files: 0 of 10 bad instead of 10 of 10. Port 0 instead of a fixed port: 0 of 10 bad instead of 10 of 10.",
+   "shares": [
+    "the `-coverprofile` file",
+    "`GOCACHE` (build and test results)",
+    "every port and path your tests fix"
+   ],
+   "read": [
+    "The documentation of `-coverprofile` doesn't mention two runs with one file.",
+    "golang/go#70441 (closed): somebody had a stray line in the profile now and then; the cause was two builds at once with one output folder."
+   ],
+   "notes": [
+    "The message comes later, from `go tool cover`, and its wording depends on where the lines were cut. In a smaller example (24 rounds with default settings) the profile was mixed in 12; in 6 of those `go tool cover` accepted it and printed a total although blocks were missing. With a fixed port the message is: listen tcp 127.0.0.1:8760: bind: address already in use. Each command was held to one core (`GOMAXPROCS=1`, `-p=1`), on a computer busy with other work: compare the seconds with each other only."
+   ],
+   "docs": [
+    "https://pkg.go.dev/cmd/go#hdr-Testing_flags"
+   ],
+   "scripts": [
+    "scripts/go-twice.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "go get, go mod tidy",
+   "version": "1.27.5",
+   "command": "go get github.com/google/uuid@v1.6.0",
+   "do": "Run the failed command again, or name all modules in one `go get`.",
+   "two_folders": {
+    "verdict": "unknown",
+    "says": "`go get` itself was not tried in two folders; each has its own `go.mod`, only the module cache is shared (see `go mod download` below)."
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "Two `go get` at once: in 9 of 10 rounds one stopped with an error and its module was not added; nothing was ever lost without an error.",
+    "rounds": 10,
+    "bad": 9
+   },
+   "beside": [
+    {
+     "with": "`go mod tidy`",
+     "verdict": "breaks",
+     "says": "One of the two stopped with the same error in 10 of 10 rounds."
+    },
+    {
+     "with": "`go mod download` from a second folder, one empty module cache",
+     "verdict": "safe",
+     "says": "Two `go mod download` of six modules at once, from a local proxy: no failure, and the cache was complete.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "go: updating go.mod: existing contents have changed since last read"
+   ],
+   "shares": [
+    "`go.mod`",
+    "`go.sum`",
+    "`GOMODCACHE` (module cache)"
+   ],
+   "read": [
+    "The source of the go command explains it as a choice: it fails instead of merging the two changes (`src/cmd/go/internal/modload/init.go`)."
+   ],
+   "docs": [
+    "https://go.dev/ref/mod#go-get"
+   ],
+   "scripts": [
+    "scripts/go-twice.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "golangci-lint",
+   "version": "2.16.0",
+   "command": "golangci-lint run ./...",
+   "do": "Set `run.allow-serial-runners: true` (they take turns) or `run.allow-parallel-runners: true` (both work at once) in `.golangci.yml`, or use the flags of the same name.",
+   "two_folders": {
+    "verdict": "breaks",
+    "says": "The lock is one file in the temporary folder for all projects of the user: the second run waits about 5 seconds and gives up with exit code 3, also in another worktree. A run that ends within these 5 seconds isn't noticed.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "The same: one of the two gave up after about 5 seconds each time.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "messages": [
+    "Error: parallel golangci-lint is running"
+   ],
+   "tried": "`--allow-serial-runners`: 0 of 10 rounds bad, 16.5 s for both; `--allow-parallel-runners`: 0 of 10 bad in two worktrees (9.8 s) and 0 of 10 in one folder (14.5 s); every finding was reported each time. One run alone took 12.7 s. Both entries in `.golangci.yml` were tried too, with the lock file held by another program: `allow-serial-runners` waited (more than 9 s) until it was free, `allow-parallel-runners` started at once.",
+   "shares": [
+    "`$TMPDIR/golangci-lint.lock`",
+    "`GOLANGCI_LINT_CACHE`",
+    "`GOCACHE` (build cache)"
+   ],
+   "read": [
+    "An open report from 2021 (issue 1769) says \"Failed to get persisted facts\" with `--allow-parallel-runners`; not seen in 20 rounds here."
+   ],
+   "notes": [
+    "Measured twice, 10 rounds each, once with a project without findings and once with 40; both gave the same picture, the seconds are those of the second. Each command was held to one core (`GOMAXPROCS=1`, `-p=1`), on a computer busy with other work: compare the seconds with each other only."
+   ],
+   "docs": [
+    "https://golangci-lint.run/docs/configuration/file/"
+   ],
+   "scripts": [
+    "scripts/go-twice.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "gopls",
+   "version": "0.25.0",
+   "command": "gopls (one per editor)",
+   "do": "Just open both; the memory adds up, about 370 MB each for this small project.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "One gopls for each of two worktrees: all answers were right; 729 MB for both together against 390 MB for one.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Two gopls in one folder: all answers were right, 721 MB together.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`go build` and `go test` in the same folder",
+     "verdict": "safe",
+     "says": "Builds and tests passed and gopls answered correctly.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "two editors on one shared daemon (`-remote=unix;...`)",
+     "verdict": "unknown",
+     "says": "593 MB together instead of 729 MB. In 1 of 10 rounds the editors got no answer at all; the trial may have connected before the daemon was ready, so this is not shown to be a fault of gopls.",
+     "rounds": 10,
+     "bad": 1
+    }
+   ],
+   "shares": [
+    "`GOCACHE` (build cache)",
+    "gopls' own cache folder"
+   ],
+   "notes": [
+    "Driven by a small script that speaks the editor protocol, not by a real editor. Each gopls was held to one core (`GOMAXPROCS=1`)."
+   ],
+   "docs": [
+    "https://go.dev/gopls/daemon"
+   ],
+   "scripts": [
+    "scripts/go-twice.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  }
+ ]
+}

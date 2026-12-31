@@ -1,0 +1,253 @@
+<!doctype html>
+<!-- made by scripts/together.py from bench/together/: change it there -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two swift build or swift test runs at once, and SwiftLint</title>
+<meta name="description" content="In one folder the second waits, unless its TMPDIR is another one: then one build failed in 20 of 20 rounds. SwiftLint’s cache can hide a new error.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/run-two-at-once/swift-build-swiftlint/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/swift-build-swiftlint/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Two swift build or swift test runs at once, and SwiftLint">
+<meta property="og:description" content="In one folder the second waits, unless its TMPDIR is another one: then one build failed in 20 of 20 rounds. SwiftLint’s cache can hide a new error.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Can I run two of these at the same time? Measured for npm, cargo, pytest, git and more: works, waits, fails or a wrong result.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Can two swift build commands run at the same time?",
+  "description": "In one folder the second waits, unless its TMPDIR is another one: then one build failed in 20 of 20 rounds. SwiftLint’s cache can hide a new error.",
+  "url": "https://ibrahem-al.github.io/loadcap/run-two-at-once/swift-build-swiftlint/",
+  "image": "https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Can two swift build commands run at the same time?</h1>
+<div class="answer">
+<p>Yes. In two folders both build at once. In one folder the second waits, also while tests of the first are running.</p>
+<p>But the lock lies in <code>TMPDIR</code>. Two terminals with different values don’t see each other’s lock, and with an empty <code>.build</code> folder one of the two builds failed in 20 of 20 rounds. A sandboxed coding agent can have such a value of its own.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#swift-build">swift build</a></li>
+<li><a href="#swift-test">swift test</a></li>
+<li><a href="#swiftlint">SwiftLint</a></li>
+<li><a href="#swiftformat">SwiftFormat</a></li>
+<li><a href="#swift-format">swift format</a></li>
+<li><a href="#xcodebuild">xcodebuild</a></li>
+<li><a href="#how-to-read">How to read this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="swift-build">swift build</h2>
+<p class="meta"><code>swift build</code>, version 6.4.4</p>
+<p><strong>What to do.</strong> Work in two folders, or give the second build <code>--scratch-path .build-two</code>; make sure that commands in one folder have the same <code>TMPDIR</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Both build at the same time without waiting, also with empty caches: 14 s together, 25 s one after the other. A small change: 2.2 s against 4.6 s.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 20 rounds bad</span></td><td>The second one says so after about half a second and waits until the first has finished; then it has almost nothing left to do (12.5 s against 11.8 s for the first).</td></tr>
+<tr><th scope="row">Beside it: <code>swift build -c release</code></th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>Debug and release share one lock: the release build starts when the debug build is done (20 s together).</td></tr>
+<tr><th scope="row">Beside it: <code>swift test</code></th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 20 rounds bad</span></td><td>The lock is held while the tests run, not only while they are built: a build that takes 1.3 s alone took 3.9 s beside a test run that sleeps 3 s.</td></tr>
+<tr><th scope="row">Beside it: <code>swift run</code> (a program that goes on running)</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>The lock is free as soon as the program has started; a build beside it doesn’t wait.</td></tr>
+<tr><th scope="row">Beside it: <code>swift build --show-bin-path</code>, <code>swift package describe --type json</code></th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>Even these wait for the whole build. The message goes to stderr, so output read by scripts stays clean.</td></tr>
+<tr><th scope="row">Beside it: <code>swift build</code> with another <code>TMPDIR</code>, <code>.build</code> empty</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>20 of 20 rounds bad</span></td><td>No waiting and no message: one of the two builds failed every time. The lock file lies in <code>$TMPDIR</code>, so two values mean two locks. With a new package without dependencies: 17 of 20 rounds failed, 7 of them with a segmentation fault of <code>swift build</code>; 0 of 20 with the same <code>TMPDIR</code>.</td></tr>
+<tr><th scope="row">Beside it: <code>swift build</code> with another <code>TMPDIR</code>, <code>.build</code> filled, one file changed</th><td data-l="Verdict"><b class="v unknown">Unclear</b> <span>none of 10 rounds bad</span></td><td>Neither waited, and nothing went wrong in 10 rounds. The lock was missing here too.</td></tr>
+<tr><th scope="row">Beside it: <code>swift build</code> in a second folder with another <code>TMPDIR</code>, caches empty</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both builds are right, but one prints "skipping cache due to an error" and fetches the package again for itself.</td></tr>
+<tr><th scope="row">Beside it: <code>swift build --ignore-lock</code> (hidden option)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>One of the two failed in every round, mostly with "database is locked".</td></tr>
+</tbody></table></div>
+<h3>The messages</h3>
+<pre class="says"><code>Another instance of SwiftPM (PID: 12345) is already running using '/path/to/package/.build', waiting until that process has finished execution...</code></pre>
+<pre class="says"><code>error: unable to attach DB: error: accessing build database "&lt;path&gt;/build.db": database is locked Possibly there are two concurrent builds running in the same filesystem location.</code></pre>
+<pre class="says"><code>error: unable to attach DB: unable to initialize database (database is locked)</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>--scratch-path .build-two</code> in the same folder: no waiting, 13.1 s for both together, 0 of 10 rounds bad. Same <code>TMPDIR</code> for both: 0 of 20 rounds bad instead of 17 of 20.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>&lt;package&gt;/.build</code> (one lock for debug, release, test and package commands); <code>$TMPDIR/&lt;path of .build&gt;.lock</code> (the lock itself); <code>~/Library/Caches/org.swift.swiftpm</code> (fetched packages, manifests).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The number of the other process is missing from the message when <code>.build</code> didn’t exist before (seen in the trials, cause read in the source).</li>
+<li>SourceKit-LSP keeps its own index build, separate from the one of <code>swift build</code>: <a href="https://github.com/swiftlang/sourcekit-lsp/blob/main/Documentation/Enable%20Experimental%20Background%20Indexing.md">github.com/swiftlang/sourcekit-lsp/blob/main/Documentation/Enable%20Experimental%20Background%20Indexing.md</a></li>
+</ul>
+<p><strong>About the measurement:</strong> Measured with: <code>--disable-sandbox -j 2</code>, 60 source files and one package fetched from a server on the same computer</p>
+<p><strong>Tried a second time:</strong> another <code>TMPDIR</code> failed in 10 of 10 rounds, the same <code>TMPDIR</code> waited in 10 of 10, a build waited for the tests in 10 of 10 (3.2 s instead of 0.8 s).</p>
+<p><strong>Documentation and source:</strong> <a href="https://docs.swift.org/latest/documentation/packagemanagerdocs/swiftbuild">docs.swift.org/latest/documentation/packagemanagerdocs/swiftbuild</a>, <a href="https://github.com/swiftlang/swift-package-manager/blob/swift-6.4.4-RELEASE/Sources/CoreCommands/SwiftCommandState.swift">github.com/swiftlang/swift-package-manager/blob/swift-6.4.4-RELEASE/Sources/CoreCommands/SwiftCommandState.swift</a>, <a href="https://github.com/swiftlang/swift-package-manager/issues/8528">github.com/swiftlang/swift-package-manager/issues/8528</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/swift-together.py">swift-together.py</a>.</p>
+</details>
+
+<h2 id="swift-test">swift test</h2>
+<p class="meta"><code>swift test</code>, version 6.4.4</p>
+<p><strong>What to do.</strong> Long tests block every build in that folder: use a second worktree or <code class="flag">--scratch-path</code> for them.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both test runs go on at the same time, each finds its own code: 5.4 s together, 10.5 s one after the other.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured as a pair. It takes the same lock as <code>swift build</code>, which waited in 10 of 10 rounds.</td></tr>
+<tr><th scope="row">Beside it: <code>swift build</code></th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 20 rounds bad</span></td><td>The build waits until the tests have finished, not only until they are built.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Another instance of SwiftPM (PID: 12345) is already running using '/path/to/package/.build', waiting until that process has finished execution...</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code class="flag">--scratch-path</code> was tried with <code>swift build</code> only (0 of 10 rounds bad).</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>&lt;package&gt;/.build</code> (the lock); whatever the tests use themselves: ports, files.</p>
+<p><strong>About the measurement:</strong> Measured with: one XCTest test that sleeps 3 s</p>
+<p><strong>Documentation and source:</strong> <a href="https://github.com/swiftlang/swift-package-manager/blob/main/Sources/PackageManagerDocs/Documentation.docc/SwiftTest.md">github.com/swiftlang/swift-package-manager/blob/main/Sources/PackageManagerDocs/Documentation.docc/SwiftTest.md</a>, <a href="https://github.com/swiftlang/swift-package-manager/blob/swift-6.4.4-RELEASE/Sources/CoreCommands/SwiftCommandState.swift">github.com/swiftlang/swift-package-manager/blob/swift-6.4.4-RELEASE/Sources/CoreCommands/SwiftCommandState.swift</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/swift-together.py">swift-together.py</a>.</p>
+</details>
+
+<h2 id="swiftlint">SwiftLint</h2>
+<p class="meta"><code>swiftlint lint</code>, version 0.65.1</p>
+<p><strong>What to do.</strong> Where files change while it runs, and in CI, use <code class="flag">--no-cache</code>; let only one command at a time repair files.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Same findings as alone.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Same findings as alone, and the shared cache still works afterwards.</td></tr>
+<tr><th scope="row">Beside it: an editor or agent saving the same files</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>27 of 40 rounds bad</span></td><td>A file saved while it is being linted can get its old findings stored under its new date. In 15 of 20 rounds later runs, alone, missed errors in up to 19 of 150 files; with repaired files, 12 of 20 rounds kept reporting old errors. It stays so until the file is saved again.</td></tr>
+<tr><th scope="row">Beside it: <code>swiftformat .</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Not reproduced in 10 rounds: later findings were the same as without the cache.</td></tr>
+<tr><th scope="row">Beside it: <code>swiftlint lint --fix</code>, twice in one folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>30 of 30 rounds bad</span></td><td>Each undoes part of the repairs of the other: about 15 of 150 files (median) ended in a mixture that neither run alone gives, for example with a removed duplicate import back again, and 3 of 60 runs were aborted (exit 134). The mixtures still looked like valid code. Running it again repaired most files, not all.</td></tr>
+<tr><th scope="row">Beside it: <code>swiftlint lint --fix</code>, in two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Same files as alone.</td></tr>
+</tbody></table></div>
+<h3>What helped, tried by us</h3>
+<p><code class="flag">--no-cache</code>: nothing is stored, and 0 of 20 rounds were bad. With the date read before linting (a change to SwiftLint, tried in a build of its own): the one-file case is right in all 5 runs instead of wrong in all 5.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>~/Library/Caches/SwiftLint</code> (cache, one file per configuration and folder).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The README says nothing on running it twice; its lines on a cache are about remote configurations.</li>
+<li>On Linux the cache is in <code>/var/tmp/SwiftLint</code>.</li>
+</ul>
+<p><strong>About the measurement:</strong> Measured with: 150 files of 250 lines or more</p>
+<p><strong>Tried a second time:</strong> old findings kept in 8 of 10 and 8 of 10 rounds, with <code class="flag">--no-cache</code> 0 of 10; the steps with one big file showed it in 11 of 12 tries.</p>
+<p><strong>Documentation and source:</strong> <a href="https://github.com/realm/SwiftLint/blob/0.65.1/Source/SwiftLintFramework/Models/LinterCache.swift">github.com/realm/SwiftLint/blob/0.65.1/Source/SwiftLintFramework/Models/LinterCache.swift</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/swift-together.py">swift-together.py</a>.</p>
+</details>
+
+<h2 id="swiftformat">SwiftFormat</h2>
+<p class="meta"><code>swiftformat .</code>, version 0.64.8</p>
+<p><strong>What to do.</strong> Run formatter and linter one after the other, for example <code>swiftformat . &amp;&amp; swiftlint lint --fix</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Same files as alone, although both share one cache file.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Same files as after one run; the work is done twice.</td></tr>
+<tr><th scope="row">Beside it: <code>swiftlint lint --fix</code></th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>30 of 30 rounds bad</span></td><td>In every round some of the 150 files (median 18, at most 19) kept the changes of only one of the two tools; both said success (exit 0).</td></tr>
+</tbody></table></div>
+<h3>What helped, tried by us</h3>
+<p>Running both once more, one after the other, repaired all files in 30 of 30 rounds.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>~/Library/Caches/com.charcoaldesign.swiftformat</code> (one cache file for all projects).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The cache is read at the start and written at the end, so of two runs the last one’s entries stay (source); <code class="flag">--cache</code> &lt;path&gt; gives each project its own.</li>
+</ul>
+<p><strong>About the measurement:</strong> Measured with: 150 files</p>
+<p><strong>Tried a second time:</strong> beside <code>swiftlint lint --fix</code> 10 of 10 rounds, median 18 files.</p>
+<p><strong>Documentation and source:</strong> <a href="https://github.com/swiftformat/SwiftFormat#cache">github.com/swiftformat/SwiftFormat#cache</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/swift-together.py">swift-together.py</a>.</p>
+</details>
+
+<h2 id="swift-format">swift format</h2>
+<p class="meta"><code>swift format -i -r -p .</code>, version 6.4.4 (part of the toolchain)</p>
+<p><strong>What to do.</strong> Nothing to set.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Same files as alone.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Same files as after one run.</td></tr>
+</tbody></table></div>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>About the measurement:</strong> Measured with: 150 files</p>
+<p><strong>Documentation and source:</strong> <a href="https://github.com/swiftlang/swift-format">github.com/swiftlang/swift-format</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/swift-together.py">swift-together.py</a>.</p>
+</details>
+
+<h2 id="xcodebuild">xcodebuild</h2>
+<p class="meta"><code>xcodebuild build / test</code>, version not run, documentation only</p>
+<p><strong>What to do.</strong> Give each run its own <code class="flag">-derivedDataPath</code> (documented as the option that chooses the folder; not tried here).</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured.</td></tr>
+</tbody></table></div>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>DerivedData</code>; simulators.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li><code class="flag">-derivedDataPath</code> "overrides the folder that should be used for derived data"; <code>-parallel-testing-worker-count</code> and <code>-maximum-concurrent-test-simulator-destinations</code> limit the test runners and simulators (manual page).</li>
+<li>The build engine that <code>swift build</code> uses says "Possibly there are two concurrent builds running in the same filesystem location" when its database is locked: <a href="https://github.com/swiftlang/swift-llbuild/blob/main/lib/Core/SQLiteBuildDB.cpp">github.com/swiftlang/swift-llbuild/blob/main/lib/Core/SQLiteBuildDB.cpp</a></li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://keith.github.io/xcode-man-pages/xcodebuild.1.html">keith.github.io/xcode-man-pages/xcodebuild.1.html</a>.</p>
+<p>Not run by us.</p>
+</details>
+
+<h2 id="how-to-read">How to read this</h2>
+<p>Each round started two commands at the same moment or shortly after each other, on one Mac that was busy with other work, with small projects. We compared exit codes and results with a run alone. “None of 10 rounds bad” means that we didn’t see it fail. It is no promise: a fault that shows in one of ten pairs stays hidden in 10 rounds one time in three. Nothing here was tried on Linux or Windows.</p>
+<p><a href="/loadcap/run-two-at-once/">All tools in one table</a>, with <a href="/loadcap/run-two-at-once/#how-we-measured">how we measured and what we didn’t</a>. The numbers of this page are in <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/swift-build-swiftlint.json">swift-build-swiftlint.json</a>. If one is wrong, or your version behaves differently, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">change it there</a>.</p>
+
+<p>More on this: <a href="/loadcap/xcodebuild-parallel-agents/">When two agents build the same app with xcodebuild</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Mostly you don’t need it here: a folder, a port or an output of its own solves the problem. If two commands must share a folder, <a href="/loadcap/run-two-at-once/#loadcap">loadcap can make them take turns</a>, and so can a lock file. It doesn’t know what a tool shares, and it can’t hold back a command that was started without it.</p>
+</section>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

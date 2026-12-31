@@ -1,0 +1,258 @@
+<!doctype html>
+<!-- made by scripts/together.py from bench/together/: change it there -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two test runs, one database: PostgreSQL, SQLite, Redis</title>
+<meta name="description" content="No, but one server is enough if each run has a database, a number or a file of its own. Measured with PostgreSQL, SQLite, Redis, Django and Prisma.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/run-two-at-once/postgres-sqlite-redis-django-prisma/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/postgres-sqlite-redis-django-prisma/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Two test runs, one database: PostgreSQL, SQLite, Redis">
+<meta property="og:description" content="No, but one server is enough if each run has a database, a number or a file of its own. Measured with PostgreSQL, SQLite, Redis, Django and Prisma.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Can I run two of these at the same time? Measured for npm, cargo, pytest, git and more: works, waits, fails or a wrong result.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Can two test runs share one database?",
+  "description": "No, but one server is enough if each run has a database, a number or a file of its own. Measured with PostgreSQL, SQLite, Redis, Django and Prisma.",
+  "url": "https://ibrahem-al.github.io/loadcap/run-two-at-once/postgres-sqlite-redis-django-prisma/",
+  "image": "https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Can two test runs share one database?</h1>
+<div class="answer">
+<p>Not the same database. Two runs that used one PostgreSQL database name, one Redis database or one SQLite test file broke each other in every round.</p>
+<p>One server is enough, if each run has a database name (PostgreSQL), a database number (Redis) or a file (SQLite) of its own. And let only one process migrate: <code>manage.py migrate</code> twice at once ran a data migration twice, without a message.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#sqlite">SQLite</a></li>
+<li><a href="#postgresql">PostgreSQL</a></li>
+<li><a href="#redis">Redis</a></li>
+<li><a href="#django">Django</a></li>
+<li><a href="#prisma">Prisma</a></li>
+<li><a href="#how-to-read">How to read this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="sqlite">SQLite</h2>
+<p class="meta"><code>two programs that write one database file</code>, version 3.55.0</p>
+<p><strong>What to do.</strong> Give each test run its own file (or :memory:); where two programs must write one file, set a busy timeout and start transactions that write with <code>BEGIN IMMEDIATE</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured as a case of its own: each folder has its own file here, so nothing is shared.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>With BEGIN, then a read, then a write, half of the steps failed with 'database is locked' although a busy timeout of 5 s was set (median 200 of 400), in WAL mode as well; no step was lost silently and the file stayed intact.</td></tr>
+<tr><th scope="row">Beside it: a second program that reads and then writes without a transaction (busy timeout 5 s)</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Both end with exit code 0 and half of the steps are lost (median 200 of 400).</td></tr>
+<tr><th scope="row">Beside it: <code>sqlite3 app.db &lt; inserts.sql</code> (the command line tool, twice)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The tool doesn’t wait: both exit 1 and a median of 3536.5 of 4000 rows are missing.</td></tr>
+<tr><th scope="row">Beside it: a second test run that deletes and makes the same <code>test.db</code> at its start</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>20 of 20 rounds bad</span></td><td>The first run fails with 'attempt to write a readonly database' (journal mode DELETE), or keeps writing into the deleted file and finds the other run’s rows afterwards (WAL).</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>database is locked</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>BEGIN IMMEDIATE</code> with a busy timeout of 5 s: 0 of 400 steps failed in 10 rounds, in WAL and in DELETE mode. <code>BEGIN IMMEDIATE</code> without a timeout: a median of 271 failed. WAL with the timeout but plain BEGIN: 200 failed. <code>sqlite3 -cmd '.timeout 10000'</code>: no row missing in 10 rounds.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the database file with its <code class="flag">-journal</code>, <code class="flag">-wal</code> and <code class="flag">-shm</code> files.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation says that a read transaction can’t be upgraded when another connection has written meanwhile (<code>SQLITE_BUSY</code>), which is why the timeout doesn’t help there.</li>
+<li>Python’s sqlite3 waits 5 s by default, the C library doesn’t wait.</li>
+<li>Replacing a database file that is open can corrupt it (howtocorrupt, 2.5); we saw no corruption.</li>
+</ul>
+<p><strong>Tried a second time:</strong> WAL with a timeout of 5 s: half of the steps failed in 3 of 3 rounds; with <code>BEGIN IMMEDIATE</code> 0 of 3.</p>
+<p><strong>Documentation and source:</strong> <a href="https://www.sqlite.org/lang_transaction.html">sqlite.org/lang_transaction.html</a>, <a href="https://www.sqlite.org/c3ref/busy_timeout.html">sqlite.org/c3ref/busy_timeout.html</a>, <a href="https://www.sqlite.org/howtocorrupt.html">sqlite.org/howtocorrupt.html</a>, <a href="https://docs.python.org/3/library/sqlite3.html">docs.python.org/3/library/sqlite3.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/data-together.py">data-together.py</a>.</p>
+</details>
+
+<h2 id="postgresql">PostgreSQL</h2>
+<p class="meta"><code>pg_ctl start; test runs on one server</code>, version 19.0</p>
+<p><strong>What to do.</strong> One server is enough: give each worktree or run its own database name; if you want a server each, give each its own port or its own socket folder with a short path.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>Two data folders with the same port: one server starts, the other exits 1; <code>pg_ctl</code> says only 'could not start server', the reason is in the log.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The second server for the same data folder refuses to start and leaves the first alone.</td></tr>
+<tr><th scope="row">Beside it: a second test run that drops, creates and uses the same database name</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>One of the two fails: 'database app_test does not exist' (7 rounds) or a duplicate key in pg_database_datname_index (3).</td></tr>
+<tr><th scope="row">Beside it: the same with <code>DROP DATABASE ... WITH (FORCE)</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The run that comes second throws the first out: 'terminating connection due to administrator command' (6 rounds).</td></tr>
+<tr><th scope="row">Beside it: <code>CREATE DATABASE x TEMPLATE app_template</code> twice</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both copies succeed; but while anybody is connected to the template it fails after about 5 s with 'source database is being accessed by other users' (10 of 10).</td></tr>
+<tr><th scope="row">Beside it: a second test run in the same tables that empties them before each test</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>At least one run fails in every round, both in 4 of 10.</td></tr>
+<tr><th scope="row">Beside it: a second test run with a database of its own on the same server</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failed test; both together take 1.7 s, one alone 1.6 s.</td></tr>
+<tr><th scope="row">Beside it: <code>CREATE TABLE IF NOT EXISTS</code> for the same tables in a second session</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td><code>IF NOT EXISTS</code> doesn’t protect against a second session: one of the two fails mostly with a duplicate key in a system catalog, now and then with 'relation "t0" already exists'.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>LOG:  could not bind IPv4 address "127.0.0.1": Address already in use
+HINT:  Is another postmaster already running on port 5432? If not, wait a few seconds and retry.</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Own ports: 10 of 10 rounds both start. Same port number, no TCP (<code>listen_addresses=''</code>) and a socket folder each: 10 of 10, each client reached the right server. <code>CREATE TABLE IF NOT EXISTS</code> behind <code>pg_advisory_xact_lock(42)</code> in one transaction: 0 of 10 rounds failed, against 10 of 10 without.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> port 5432; the socket folder; database names on one server.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>A socket path may have at most 103 bytes on macOS; a folder deep in a worktree is quickly too long (the refusal was measured, 10 of 10: 'Unix-domain socket path ... is too long (maximum 103 bytes)').</li>
+</ul>
+<p><strong>Tried a second time:</strong> <code>CREATE TABLE IF NOT EXISTS</code> twice: 5 of 5 rounds failed.</p>
+<p><strong>Documentation and source:</strong> <a href="https://www.postgresql.org/docs/current/runtime-config-connection.html">postgresql.org/docs/current/runtime-config-connection.html</a>, <a href="https://www.postgresql.org/docs/current/manage-ag-templatedbs.html">postgresql.org/docs/current/manage-ag-templatedbs.html</a>, <a href="https://www.postgresql.org/docs/current/functions-admin.html">postgresql.org/docs/current/functions-admin.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/data-together.py">data-together.py</a>.</p>
+</details>
+
+<h2 id="redis">Redis</h2>
+<p class="meta"><code>redis-server; test runs on one server</code>, version 8.10.3 (8.12.2 was the newest release; conda-forge had 8.10.3)</p>
+<p><strong>What to do.</strong> On one server give each run its own database number and use <code>FLUSHDB</code>, never <code>FLUSHALL</code>; for a server each, set <code class="flag">--port</code> and a folder (<code class="flag">--dir</code>), or <code>--save ""</code> for tests.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>Two servers with the same port: the second exits 1 at once.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Two servers with their own ports started in one folder share <code>dump.rdb</code>: both run, but after a restart the one that was stopped first had lost its 100 keys and had the other’s instead; no message.</td></tr>
+<tr><th scope="row">Beside it: a second server in the same folder with <code>--appendonly yes</code></th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>20 of 20 rounds bad</span></td><td>They share appendonlydir: in 6 of 20 rounds one server didn’t start, in the others keys of both were mixed after a restart.</td></tr>
+<tr><th scope="row">Beside it: a second test run on one server, <code>FLUSHDB</code> before each test</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>Each run empties the other’s data: a median of 113 of 120 tests failed.</td></tr>
+<tr><th scope="row">Beside it: a second test run with its own database number, <code>FLUSHALL</code> before each test</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td><code>FLUSHALL</code> empties every database number: a median of 97.5 of 120 tests failed.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Warning: Could not create server TCP listening socket 127.0.0.1:6379: bind: Address already in use
+Failed listening on port 6379 (tcp), aborting.</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Two servers with a port and a start folder each: both kept their own 100 keys after a restart, 10 of 10. Database numbers 0 and 1 with <code>FLUSHDB</code>: 0 of 120 tests failed in 10 rounds. A message published in database 1 still arrived in database 0 in 10 of 10 rounds.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> port 6379; <code>dump.rdb</code> and appendonlydir in the folder where the server was started; Pub/Sub channels across all database numbers.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li><code class="flag">--dir</code> itself was not tried; the servers were started in different folders.</li>
+</ul>
+<p><strong>Tried a second time:</strong> Shared <code>dump.rdb</code>: 3 of 3; own folders: 0 of 3.</p>
+<p><strong>Documentation and source:</strong> <a href="https://redis.io/docs/latest/commands/flushall/">redis.io/docs/latest/commands/flushall</a>, <a href="https://redis.io/docs/latest/commands/select/">redis.io/docs/latest/commands/select</a>, <a href="https://redis.io/docs/latest/develop/pubsub/">redis.io/docs/latest/develop/pubsub</a>, <a href="https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/">redis.io/docs/latest/operate/oss_and_stack/management/persistence</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/data-together.py">data-together.py</a>.</p>
+</details>
+
+<h2 id="django">Django</h2>
+<p class="meta"><code>manage.py test</code>, version 6.1.4 (Python 3.14.11, psycopg 3.3.11, pytest-django 4.14.0)</p>
+<p><strong>What to do.</strong> Set <code>DATABASES['default']['TEST']['NAME']</code> from a variable that differs for each worktree, and let only one process run migrate (or hold a database lock around it).</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>20 of 20 rounds bad</span></td><td>PostgreSQL, same settings in both folders: both use the database test_shop, so one run fails, mostly the second at a question nobody answers (<code>EOFError</code>). With <code class="flag">--noinput</code> it is worse: the second run deletes the database of the first in the middle of its tests, and in 9 of 10 rounds the first failed.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>SQLite with <code class="flag">--parallel</code>: all tests pass in both runs, but one exits 1, because the other has removed <code>default_1.sqlite3</code> in the common folder.</td></tr>
+<tr><th scope="row">Beside it: <code>manage.py migrate</code> twice, one new data migration (RunPython), PostgreSQL</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Both exit 0 and say nothing, and the migration ran twice: its row was there two times.</td></tr>
+<tr><th scope="row">Beside it: <code>manage.py migrate</code> twice, empty PostgreSQL database</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>9 of 10 rounds bad</span></td><td>One fails with a duplicate key or 'already exists' in 9 of 10 rounds; running migrate again worked each time.</td></tr>
+<tr><th scope="row">Beside it: <code>manage.py test</code> with SQLite: one folder without <code class="flag">--parallel</code>, or two folders with <code class="flag">--parallel</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>The test database is in memory: no failed run (10 rounds each).</td></tr>
+<tr><th scope="row">Beside it: <code>manage.py runserver</code> on a port that is taken</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>It exits 1 with 'Error: That port is already in use.' and doesn’t look for another port.</td></tr>
+<tr><th scope="row">Beside it: pytest with pytest-django in two folders, same settings, PostgreSQL</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>At least one run failed in 10 of 10 rounds, in 9 both.</td></tr>
+<tr><th scope="row">Beside it: <code>manage.py migrate</code> twice, empty SQLite database</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>7 of 15 rounds bad</span></td><td>One fails in 7 of 15 rounds; in 5 rounds a migration was recorded twice.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>FileNotFoundError: [Errno 2] No such file or directory: 'default_1.sqlite3'</code></pre>
+<h3>What helped, tried by us</h3>
+<p>A TEST NAME for each folder: 0 of 10 rounds failed; for each run also with SQLite and <code class="flag">--parallel</code> in one folder: 0 of 10. <code class="flag">--keepdb</code> still failed in 2 of 10. migrate called while holding <code>pg_advisory_lock</code>: the row was there once in 10 of 10 rounds.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the test database’s name test_&lt;NAME&gt; on one server; <code>default_1.sqlite3</code>, <code>default_2.sqlite3</code>, ... in the current folder (SQLite with <code class="flag">--parallel</code>); port 8000.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>Ticket 30490 asked for a unique index on django_migrations because migrations ran twice; it was closed as wontfix, with the advice to run migrate in one separate step of the deployment.</li>
+<li>Older versions may differ: ticket 36946 (fixed on the main branch early in 2026) says that <code class="flag">--parallel</code> with SQLite and the spawn start method did not work with a TEST NAME of one’s own. Only 6.1.4 was measured.</li>
+</ul>
+<p><strong>Tried a second time:</strong> Data migration ran twice in 5 of 5 rounds, with the lock 0 of 5; test <code class="flag">--noinput</code>: 5 of 5; SQLite with <code class="flag">--parallel</code>: 5 of 5.</p>
+<p><strong>Documentation and source:</strong> <a href="https://docs.djangoproject.com/en/6.1/ref/settings/">docs.djangoproject.com/en/6.1/ref/settings</a>, <a href="https://docs.djangoproject.com/en/6.1/topics/testing/overview/">docs.djangoproject.com/en/6.1/topics/testing/overview</a>, <a href="https://docs.djangoproject.com/en/6.1/ref/django-admin/">docs.djangoproject.com/en/6.1/ref/django-admin</a>, <a href="https://code.djangoproject.com/ticket/30490">code.djangoproject.com/ticket/30490</a>, <a href="https://code.djangoproject.com/ticket/36946">code.djangoproject.com/ticket/36946</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/data-together.py">data-together.py</a>.</p>
+</details>
+
+<h2 id="prisma">Prisma</h2>
+<p class="meta"><code>prisma generate; prisma migrate deploy; prisma db push</code>, version 7.10.1 and 8.0.1</p>
+<p><strong>What to do.</strong> Let one step run <code>prisma generate</code>, and give each worktree its own database; if generate refuses, delete the generated folder and run it again.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td><code>prisma 7 db push</code> from two branches to one database, one after the other: the second drops the table that only the other branch has, with exit code 0, when it is empty; with a row in it, it refuses (10 of 10 each). <code>prisma 7 migrate dev</code> reports drift and stops, <code>prisma 8 db update</code> asks for consent and stops.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>13 of 25 rounds bad</span></td><td><code>prisma 7 generate</code>: in 13 of 25 rounds one run failed (<code>EEXIST</code> or 'doesn’t look like a generated Prisma Client'), after 4 files were missing, and after 1 of these every later generate refused until the folder was deleted.</td></tr>
+<tr><th scope="row">Beside it: a program that imports the client while <code>prisma 7 generate</code> runs</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>2 of 10 rounds bad</span></td><td>In 2 of 10 rounds an import failed with <code>ERR_MODULE_NOT_FOUND</code> (2 of 120 imports).</td></tr>
+<tr><th scope="row">Beside it: <code>prisma 7 generate</code> in two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both exit 0 and take as long as one (0.5 s).</td></tr>
+<tr><th scope="row">Beside it: <code>prisma 7 migrate deploy</code> twice on one database</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>The second waits for a database lock and both exit 0; the migration was recorded once.</td></tr>
+<tr><th scope="row">Beside it: <code>prisma 7 migrate deploy</code> twice, first migration takes 15 s</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>3 of 3 rounds bad</span></td><td>The second gives up after 10 s with P1002 and exit code 1. Two databases on one server don’t wait for each other (3 of 3).</td></tr>
+<tr><th scope="row">Beside it: <code>prisma 8 db migrate</code>, or <code>db update</code>, twice on one empty database</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Both exit 0 and <code>db verify</code> is content afterwards (10 rounds each).</td></tr>
+<tr><th scope="row">Beside it: <code>prisma 8 contract emit</code> twice in one folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both exit 0, the files are the same as from one run.</td></tr>
+<tr><th scope="row">Beside it: <code>prisma 7 db push</code> twice on one empty database</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>5 of 10 rounds bad</span></td><td><code>db push</code> takes no lock: one failed in 5 of 10 rounds, the tables were complete afterwards.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>&lt;folder&gt;/generated exists and is not empty but doesn't look like a generated Prisma Client. Please check your output path and remove the existing directory if you indeed want to generate the Prisma Client in that location.</code></pre>
+<h3>What helped, tried by us</h3>
+<p>No setting. A changed copy of the generator (keep the files that are written again, write by rename) had 0 bad rounds of 25.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the generated client’s folder; the advisory lock 72707369 of each PostgreSQL database; port 5555 (Studio).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li><code>prisma studio --help</code> (8.0.1): port 5555, 'or any free port when 5555 is taken'.</li>
+<li>The documentation says that the wait for the advisory lock ends after 10 seconds and can’t be configured; <code>PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK</code> switches the lock off.</li>
+</ul>
+<p><strong>Tried a second time:</strong> Version 7. <code>db push</code> from two branches: 3 of 3; generate twice: 3 of 20 rounds with a failed run; <code>client.ts</code> gone for good after round 12 of a loop.</p>
+<p><strong>Documentation and source:</strong> <a href="https://pris.ly/d/migrate-advisory-locking">pris.ly/d/migrate-advisory-locking</a>, <a href="https://www.prisma.io/docs/cli/generate">prisma.io/docs/cli/generate</a>, <a href="https://www.prisma.io/docs/cli/db/push">prisma.io/docs/cli/db/push</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/data-together.py">data-together.py</a>.</p>
+</details>
+
+<h2 id="how-to-read">How to read this</h2>
+<p>Each round started two commands at the same moment or shortly after each other, on one Mac that was busy with other work, with small projects. We compared exit codes and results with a run alone. “None of 10 rounds bad” means that we didn’t see it fail. It is no promise: a fault that shows in one of ten pairs stays hidden in 10 rounds one time in three. Nothing here was tried on Linux or Windows.</p>
+<p><a href="/loadcap/run-two-at-once/">All tools in one table</a>, with <a href="/loadcap/run-two-at-once/#how-we-measured">how we measured and what we didn’t</a>. The numbers of this page are in <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/postgres-sqlite-redis-django-prisma.json">postgres-sqlite-redis-django-prisma.json</a>. If one is wrong, or your version behaves differently, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">change it there</a>.</p>
+
+<p>More on this: <a href="/loadcap/address-already-in-use-parallel-tests/">Tests fail with “address already in use” when two runs overlap</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Mostly you don’t need it here: a folder, a port or an output of its own solves the problem. If two commands must share a folder, <a href="/loadcap/run-two-at-once/#loadcap">loadcap can make them take turns</a>, and so can a lock file. It doesn’t know what a tool shares, and it can’t hold back a command that was started without it.</p>
+</section>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

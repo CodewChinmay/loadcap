@@ -168,6 +168,12 @@ Two more checks:
 - `(cd web && npm run build:public && npm run check:public)` is for changes to the read-only public page. It fails if something that only the
   local page may have ends up in it.
 
+## The table "Can I run two at once?"
+
+To [add a developer tool](bench/together/README.md#add-a-tool) to the [table](https://ibrahem-al.github.io/loadcap/run-two-at-once/), measure it twice at once
+at least 10 times, put the result into a JSON file in `bench/together/` and run `python3 scripts/together.py`. To correct an entry, from Linux or Windows
+too, change its JSON file in the same way.
+
 ## macOS helpers
 
 To check the Swift helpers, compile them without installing anything:

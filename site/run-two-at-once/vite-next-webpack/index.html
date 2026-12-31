@@ -1,0 +1,310 @@
+<!doctype html>
+<!-- made by scripts/together.py from bench/together/: change it there -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two vite build, next build or webpack runs at once, measured</title>
+<meta name="description" content="In two folders, yes. In one folder Vite stops the second build, and next build can report success while its pages are already deleted.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/run-two-at-once/vite-next-webpack/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/vite-next-webpack/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Two vite build, next build or webpack runs at once, measured">
+<meta property="og:description" content="In two folders, yes. In one folder Vite stops the second build, and next build can report success while its pages are already deleted.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Can I run two of these at the same time? Measured for npm, cargo, pytest, git and more: works, waits, fails or a wrong result.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Can two Vite, Next.js or webpack builds run at once?",
+  "description": "In two folders, yes. In one folder Vite stops the second build, and next build can report success while its pages are already deleted.",
+  "url": "https://ibrahem-al.github.io/loadcap/run-two-at-once/vite-next-webpack/",
+  "image": "https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Can two Vite, Next.js or webpack builds run at once?</h1>
+<div class="answer">
+<p>Builds in separate folders never disturbed each other. In one folder they do: Vite usually stops the second build, and <code>next build</code> or tsup can report success while their files are already deleted. webpack was right in 20 of 20 rounds, as long as both runs used the same mode.</p>
+<p>The dev servers of Vite and Next.js take another port when theirs is in use. Read the address each one prints, or you look at the other folder’s page.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#vite">Vite</a></li>
+<li><a href="#vite-dev-server">Vite dev server</a></li>
+<li><a href="#next-js">Next.js</a></li>
+<li><a href="#next-js-dev-server">Next.js dev server</a></li>
+<li><a href="#webpack">webpack</a></li>
+<li><a href="#webpack-dev-server">webpack-dev-server</a></li>
+<li><a href="#tsup">tsup</a></li>
+<li><a href="#how-to-read">How to read this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="vite">Vite</h2>
+<p class="meta"><code>vite build</code>, version 8.4.6</p>
+<p><strong>What to do.</strong> Give each build of the same folder its own <code>outDir</code>, and add <code class="flag">--bypass-lock</code> when command, config file and mode are the same.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Both builds finish with their own complete result; 1.17 s for both together, 2.10 s one after the other.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>14 of 20 rounds bad</span></td><td>Since 8.4.0 the second build usually stops at once with an error (14 of 20 rounds); in the other 6 both ran and the result was right. It does not wait.</td></tr>
+<tr><th scope="row">Beside it: <code>vite build --mode staging</code>, same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>8 of 30 rounds bad</span></td><td>The lock compares the mode too, so both run and both say success; in 8 of 30 rounds a build’s files were missing or belonged to the other mode when it ended, and in 15 of 30 files of both modes were left in dist.</td></tr>
+<tr><th scope="row">Beside it: <code>vite build</code> with another <code>outDir</code>, same folder and mode</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 13 rounds bad</span></td><td>Also stopped by the lock, although the two write to different folders.</td></tr>
+<tr><th scope="row">Beside it: vite (dev server), same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 13 rounds bad</span></td><td>The dev server kept serving and every build was complete.</td></tr>
+<tr><th scope="row">Beside it: <code>vite preview</code>, same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>13 of 13 rounds bad</span></td><td>While the build runs, preview answers 404 or the start page instead of the script files; afterwards it works again.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Error: Found another Vite build process for this project (PID 59295).
+Pass --bypass-lock to bypass this check.</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Own <code>outDir</code> with two modes: 0 of 10 rounds wrong. Second build with <code class="flag">--bypass-lock</code> into the same dist, same mode: 0 of 20 wrong. Own <code>outDir</code> together with <code class="flag">--bypass-lock</code> was not tried.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>node_modules/.vite/lock</code> (lock files, since 8.4.0); dist (emptied by every build).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The docs describe the lock: same command, project root, config file and mode.</li>
+<li>The option <code class="flag">--bypass-lock</code> is not in the published files of 8.3.5 and is in 8.4.0.</li>
+<li>Open pull requests <a href="https://github.com/vitejs/vite/issues/24238">vitejs/vite#24238</a> (parallel builds into different outDirs) and #24422 (two starts at the same moment).</li>
+</ul>
+<p><strong>About the measurement:</strong> Times were taken on a busy computer (load 26 to 82 on 18 cores) with each tool limited to 2 threads: compare them only with each other.</p>
+<p><strong>Documentation and source:</strong> <a href="https://vite.dev/guide/cli">vite.dev/guide/cli</a>, <a href="https://vite.dev/config/build-options">vite.dev/config/build-options</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-build-run.py">js-build-run.py</a>.</p>
+</details>
+
+<h2 id="vite-dev-server">Vite dev server</h2>
+<p class="meta"><code>vite</code>, version 8.4.6</p>
+<p><strong>What to do.</strong> Read the address from the server’s own output, or give each worktree its own <code class="flag">--port</code> with <code class="flag">--strictPort</code>; don’t share <code>node_modules</code> by a link without an own <code>cacheDir</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 12 rounds bad</span></td><td>The second server takes the next port and says so; both serve their own project. Whoever opens the usual port sees whichever server got it first (the second folder in 1 of 12 rounds).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>9 of 12 rounds bad</span></td><td>The second server stops and names the address of the first (9 of 12 rounds); when both start at the same moment, both can run, on two ports.</td></tr>
+<tr><th scope="row">Beside it: a second worktree whose <code>node_modules</code> is a link to the first one’s, with other imports</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>7 of 21 rounds bad</span></td><td>When both started at the same moment with an empty cache, one server answered 504 for its packages, still 10 seconds later (7 of 7 such rounds); started one after the other: 0 of 14.</td></tr>
+<tr><th scope="row">Beside it: a second folder with the same <code class="flag">--port</code> and <code class="flag">--strictPort</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The second server stops.</td></tr>
+<tr><th scope="row">Beside it: <code>vite build</code>, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>See <code>vite build</code>.</td></tr>
+</tbody></table></div>
+<h3>The messages</h3>
+<pre class="says"><code>Error: Found another Vite dev process for this project at http://localhost:5173/ (PID 1234).
+Pass --bypass-lock to bypass this check.</code></pre>
+<pre class="says"><code>Error: Found another Vite dev process for this project (PID 1234).
+Pass --bypass-lock to bypass this check.</code></pre>
+<pre class="says"><code>Port 5173 is in use, trying another one...</code></pre>
+<pre class="says"><code>Error: Port 5173 is already in use</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Own <code>cacheDir</code> for the worktree with linked <code>node_modules</code>: 0 of 10 rounds wrong, against 7 of 21.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> port 5173 and the ones after it; <code>node_modules/.vite/deps</code> (prepared packages); <code>node_modules/.vite/lock</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The default port is 5173; measured with 8710 as <code>server.port</code>, without strictPort.</li>
+<li>The messages were seen with port 8710 and are shown with the usual port.</li>
+</ul>
+<p><strong>About the measurement:</strong> Two servers in two separate macOS sandboxes that forbid <code>ps</code> and signals to other processes: the lock didn’t hold, the second server started in 5 of 5 tries and the first one’s lock file was gone.</p>
+<p><strong>Documentation and source:</strong> <a href="https://vite.dev/config/server-options">vite.dev/config/server-options</a>, <a href="https://vite.dev/config/shared-options">vite.dev/config/shared-options</a>, <a href="https://vite.dev/guide/cli">vite.dev/guide/cli</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-build-run.py">js-build-run.py</a>.</p>
+</details>
+
+<h2 id="next-js">Next.js</h2>
+<p class="meta"><code>next build</code>, version 16.5.3</p>
+<p><strong>What to do.</strong> Don’t start a second build in the same folder; if you need two, give each its own <code>distDir</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 22 rounds bad</span></td><td>Both builds finish with their own pages; 1.58 s for both together, 2.55 s one after the other.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>17 of 22 rounds bad</span></td><td>One of the two waits up to one second for the lock and then stops with an error (4 of 22 rounds). If the other ends within that second, it starts over in the same <code>.next</code>: in 13 of 22 rounds the first said success while its pages were already deleted. After the second one ended, everything was there.</td></tr>
+<tr><th scope="row">Beside it: <code>next dev</code>, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 13 rounds bad</span></td><td>The dev server kept serving and every build was complete.</td></tr>
+<tr><th scope="row">Beside it: <code>next start</code>, same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>13 of 13 rounds bad</span></td><td>While the build runs, the running server answers 500 for script files; after the build the same pages loaded again.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>⨯ Another next build process is already running.</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Own <code>distDir</code> for the second build: 0 of 10 rounds wrong, against 17 of 22.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.next/lock</code>; <code>.next</code> (rewritten by every build).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The one second is <code>MAX_RETRY_MS</code> in <code>next/dist/build/lockfile.js</code>.</li>
+<li>The 'success but files gone' case needs the first build to end within about a second of the second start; our test build is short, so it happens more often here than with a long one.</li>
+</ul>
+<p><strong>About the measurement:</strong> Times were taken on a busy computer (load 26 to 82 on 18 cores) with each tool limited to 2 threads: compare them only with each other. Compared were <code>BUILD_ID</code> and the finished HTML pages, not all of <code>.next</code>.</p>
+<p><strong>Documentation and source:</strong> <a href="https://nextjs.org/docs/app/api-reference/cli/next">nextjs.org/docs/app/api-reference/cli/next</a>, <a href="https://nextjs.org/docs/app/guides/upgrading/version-16">nextjs.org/docs/app/guides/upgrading/version-16</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-build-run.py">js-build-run.py</a>.</p>
+</details>
+
+<h2 id="next-js-dev-server">Next.js dev server</h2>
+<p class="meta"><code>next dev</code>, version 16.5.3</p>
+<p><strong>What to do.</strong> One dev server per folder: use the running one; in several worktrees leave <code class="flag">-p</code> away or give each its own port.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 21 rounds bad</span></td><td>The second server takes the next port and says so; both serve their own project. The usual port showed the second folder in 3 of 21 rounds.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>21 of 21 rounds bad</span></td><td>The second server prints an address and 'Ready', and then stops because another one is running; the message names the first one’s address.</td></tr>
+<tr><th scope="row">Beside it: a second folder with the same <code class="flag">-p</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>With a port given, by <code class="flag">-p</code>, Next.js doesn’t look for another one and stops.</td></tr>
+<tr><th scope="row">Beside it: <code>next build</code>, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>See <code>next build</code>.</td></tr>
+</tbody></table></div>
+<h3>The messages</h3>
+<pre class="says"><code>⨯ Another next dev server is already running.
+
+- Local:        http://localhost:3000
+- PID:          1234
+- Dir:          /path/to/project
+- Log:          .next/dev/logs/next-development.log</code></pre>
+<pre class="says"><code>⚠ Port 3000 is in use by process 1234, using available port 3001 instead.</code></pre>
+<pre class="says"><code>⨯ Failed to start server
+Error: listen EADDRINUSE: address already in use :::3000</code></pre>
+<h3>What helped, tried by us</h3>
+<p>No <code class="flag">-p</code> in two folders: 0 of 12 rounds wrong, against 10 of 10 with the same <code class="flag">-p</code>.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> port 3000 and the ones after it; <code>.next/dev/lock</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>A port from the variable PORT counts as given, like <code class="flag">-p</code>.</li>
+<li>It gives up after 10 further ports.</li>
+</ul>
+<p><strong>About the measurement:</strong> For the test the default port 3000 was replaced by 8710 in the installed copy of Next.js; the messages above are shown with the usual ports.</p>
+<p><strong>Documentation and source:</strong> <a href="https://nextjs.org/docs/app/api-reference/cli/next">nextjs.org/docs/app/api-reference/cli/next</a>, <a href="https://nextjs.org/docs/app/guides/upgrading/version-16">nextjs.org/docs/app/guides/upgrading/version-16</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-build-run.py">js-build-run.py</a>.</p>
+</details>
+
+<h2 id="webpack">webpack</h2>
+<p class="meta"><code>webpack --mode production</code>, version 5.114.5 (webpack-cli 8.0.0)</p>
+<p><strong>What to do.</strong> Give each mode its own <code>output.path</code> when <code>output.clean</code> is on.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Both builds finish with their own complete result; 1.04 s for both together, 1.79 s one after the other.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Not one wrong result in 20 rounds with the same mode, <code>output.clean</code> and the file cache; there is no lock and no message.</td></tr>
+<tr><th scope="row">Beside it: <code>webpack --mode development</code>, same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>2 of 20 rounds bad</span></td><td>With <code>output.clean: true</code> one build can delete the other’s files: in 2 of 20 rounds a build said success although all its files were gone.</td></tr>
+<tr><th scope="row">Beside it: <code>webpack serve</code>, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>The dev server kept serving and every build was complete.</td></tr>
+</tbody></table></div>
+<h3>What helped, tried by us</h3>
+<p>Own <code>output.path</code> per mode: 0 of 10 rounds wrong. (With only 2 of 20 wrong before, 10 good rounds alone prove little; the two no longer share a folder.)</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>output.path</code>; <code>node_modules/.cache/webpack</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The docs: the cache’s name contains the mode by default, so two modes don’t share one cache.</li>
+</ul>
+<p><strong>About the measurement:</strong> Times were taken on a busy computer (load 26 to 82 on 18 cores) with each tool limited to 2 threads: compare them only with each other.</p>
+<p><strong>Documentation and source:</strong> <a href="https://webpack.js.org/configuration/output/">webpack.js.org/configuration/output</a>, <a href="https://webpack.js.org/configuration/cache/">webpack.js.org/configuration/cache</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-build-run.py">js-build-run.py</a>.</p>
+</details>
+
+<h2 id="webpack-dev-server">webpack-dev-server</h2>
+<p class="meta"><code>webpack serve</code>, version 6.4.1</p>
+<p><strong>What to do.</strong> Give each worktree its own <code class="flag">--port</code>, or its own <code>WEBPACK_DEV_SERVER_BASE_PORT</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>3 of 21 rounds bad</span></td><td>Started one after the other, the second takes the next port. Started at the same moment, both can find the same port free, and one stops with <code>EADDRINUSE</code> (3 of 4 such rounds on a busy computer, 0 of 3 on a quieter one; 0 of 14 otherwise).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 21 rounds bad</span></td><td>Two servers on two ports, both complete, in all 21 rounds; the crash on simultaneous start didn’t show here but can’t be excluded.</td></tr>
+<tr><th scope="row">Beside it: a second folder with the same <code class="flag">--port</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The second server stops.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>[webpack-cli] ✖ Error: listen EADDRINUSE: address already in use :::8080</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Own <code>WEBPACK_DEV_SERVER_BASE_PORT</code>: 0 of 12 rounds wrong, against 3 of 12 in the same series. A second small script with two bare servers lost one in 34 of 60 starts at the same moment, and in 20 of 20 when the second started 30 ms later.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> port 8080 and the ones after it.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The default 8080; measured with <code>WEBPACK_DEV_SERVER_BASE_PORT=8710</code>.</li>
+<li><code>WEBPACK_DEV_SERVER_BASE_PORT</code> was found in the source; we did not find it on the docs page above.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://webpack.js.org/configuration/dev-server/">webpack.js.org/configuration/dev-server</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-build-run.py">js-build-run.py</a>.</p>
+</details>
+
+<h2 id="tsup">tsup</h2>
+<p class="meta"><code>tsup (clean, dts, esm and cjs)</code>, version 9.0.0 (esbuild 0.28.2)</p>
+<p><strong>What to do.</strong> Never build the same package twice at once with clean on; give the second build its own <code>outDir</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 30 rounds bad</span></td><td>Both builds finish with their own complete result; 1.02 s for both together, 2.04 s one after the other.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>11 of 30 rounds bad</span></td><td>With <code>clean: true</code> they delete each other’s files: in 6 of 30 rounds the first said success although files were missing at that moment, in 6 one stopped with <code>ENOENT</code> (one round had both).</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Error: ENOENT: no such file or directory, unlink '/path/to/project/dist/e11.js'</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Own <code>outDir</code>: 0 of 10 rounds wrong, against 11 of 30.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> dist.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>esbuild alone (its command line and its server) was not measured.</li>
+</ul>
+<p><strong>About the measurement:</strong> Times were taken on a busy computer (load 26 to 82 on 18 cores) with each tool limited to 2 threads: compare them only with each other.</p>
+<p><strong>Documentation and source:</strong> <a href="https://tsup.egoist.dev/">tsup.egoist.dev</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-build-run.py">js-build-run.py</a>.</p>
+</details>
+
+<h2 id="how-to-read">How to read this</h2>
+<p>Each round started two commands at the same moment or shortly after each other, on one Mac that was busy with other work, with small projects. We compared exit codes and results with a run alone. “None of 10 rounds bad” means that we didn’t see it fail. It is no promise: a fault that shows in one of ten pairs stays hidden in 10 rounds one time in three. Nothing here was tried on Linux or Windows.</p>
+<p><a href="/loadcap/run-two-at-once/">All tools in one table</a>, with <a href="/loadcap/run-two-at-once/#how-we-measured">how we measured and what we didn’t</a>. The numbers of this page are in <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/vite-next-webpack.json">vite-next-webpack.json</a>. If one is wrong, or your version behaves differently, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">change it there</a>.</p>
+
+<p>More on this: <a href="/loadcap/next-build-out-of-memory/">next build is killed or runs out of memory: which step, which setting?</a>, <a href="/loadcap/address-already-in-use-parallel-tests/">Tests fail with “address already in use” when two runs overlap</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Mostly you don’t need it here: a folder, a port or an output of its own solves the problem. If two commands must share a folder, <a href="/loadcap/run-two-at-once/#loadcap">loadcap can make them take turns</a>, and so can a lock file. It doesn’t know what a tool shares, and it can’t hold back a command that was started without it.</p>
+</section>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

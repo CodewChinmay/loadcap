@@ -1,0 +1,320 @@
+<!doctype html>
+<!-- made by scripts/together.py from bench/together/: change it there -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two uv, pip, pytest or Poetry commands at once, measured</title>
+<meta name="description" content="uv sync, pip install, pytest, mypy and Ruff went well twice. Two uv add or poetry add in one project lose a dependency and report success.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/run-two-at-once/uv-pip-pytest-poetry/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/uv-pip-pytest-poetry/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Two uv, pip, pytest or Poetry commands at once, measured">
+<meta property="og:description" content="uv sync, pip install, pytest, mypy and Ruff went well twice. Two uv add or poetry add in one project lose a dependency and report success.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Can I run two of these at the same time? Measured for npm, cargo, pytest, git and more: works, waits, fails or a wrong result.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Can two uv, pip or pytest commands run at once?",
+  "description": "uv sync, pip install, pytest, mypy and Ruff went well twice. Two uv add or poetry add in one project lose a dependency and report success.",
+  "url": "https://ibrahem-al.github.io/loadcap/run-two-at-once/uv-pip-pytest-poetry/",
+  "image": "https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Can two uv, pip or pytest commands run at once?</h1>
+<div class="answer">
+<p>Mostly, yes: <code>uv sync</code>, <code>pip install</code> of the same packages, <code>pytest</code>, <code>mypy</code> and <code>ruff check</code> had no bad round, in two folders or in one.</p>
+<p>Two <code>uv add</code> or two <code>poetry add</code> in one project are different. Both report success, and one dependency was missing in 6 of 10 and in 9 of 10 rounds. And don’t change an environment while tests run in it.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#uv">uv</a></li>
+<li><a href="#pip">pip</a></li>
+<li><a href="#pytest">pytest</a></li>
+<li><a href="#mypy">mypy</a></li>
+<li><a href="#dmypy">dmypy</a></li>
+<li><a href="#ruff">Ruff</a></li>
+<li><a href="#poetry">Poetry</a></li>
+<li><a href="#tox">tox</a></li>
+<li><a href="#nox">nox</a></li>
+<li><a href="#how-to-read">How to read this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="uv">uv</h2>
+<p class="meta"><code>uv sync</code>, version 0.14.0</p>
+<p><strong>What to do.</strong> Run <code>uv add</code> and <code>uv remove</code> one at a time in a project; give a sync that runs beside tests its own <code>UV_PROJECT_ENVIRONMENT</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">Beside it: <code>uv add rich</code> beside <code>uv add requests</code>, same project</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>6 of 10 rounds bad</span></td><td>Both commands succeed, but in 6 of 10 rounds only one of the two dependencies was in <code>pyproject.toml</code>.</td></tr>
+<tr><th scope="row">Beside it: <code>uv add django==5.2.*</code> beside <code>uv run pytest</code>, same project</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The tests that start while the package is being replaced fail with an import error.</td></tr>
+<tr><th scope="row">Beside it: <code>uv sync --no-dev</code> beside <code>uv run pytest</code>, same project</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>7 of 10 rounds bad</span></td><td>In 7 of 10 rounds the test command failed: the sync removes pytest, which is a dev dependency.</td></tr>
+<tr><th scope="row">Beside it: <code>uv pip install</code> of other versions, same environment</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>ModuleNotFoundError: No module named 'django'</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>UV_PROJECT_ENVIRONMENT=.venv-two</code> for the sync beside the tests: 0 of 10 rounds bad instead of 7 of 10. For <code>uv add</code> twice: one after the other, 0 of 2 bad.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> uv’s cache; the project’s <code>.venv</code>, <code>pyproject.toml</code> and <code>uv.lock</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation says that several uv commands may run at once, even against one environment, and that installing takes a lock on it.</li>
+<li>Source of 0.14.0 (<code>crates/uv-project-commands/src/add.rs</code>): <code>uv add</code> reads <code>pyproject.toml</code> first, then takes the lock, then writes what it read plus its own change. That explains the lost dependency.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://docs.astral.sh/uv/concepts/cache/">docs.astral.sh/uv/concepts/cache</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/python-together.py">python-together.py</a>.</p>
+</details>
+
+<h2 id="pip">pip</h2>
+<p class="meta"><code>pip install</code>, version 26.3.1</p>
+<p><strong>What to do.</strong> Give each run its own environment, and each build its own copy of the source.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">Beside it: <code>pip install</code> of other versions of the same packages, same environment</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Both succeed; afterwards django was registered in two versions in 10 of 10 rounds and urllib3 in 7 of 10, and hundreds of files don’t belong to the version listed.</td></tr>
+<tr><th scope="row">Beside it: pytest, while pip changes a package it uses</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The tests fail while pip replaces the package.</td></tr>
+<tr><th scope="row">Beside it: <code>pip install ./project</code> (setuptools) of one source folder into two environments</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>7 of 10 rounds bad</span></td><td>Both builds use the folder build/ in the source; in 7 of 10 rounds one removed files that the other was copying.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>error: [Errno 2] No such file or directory: 'build/lib/demo/m45.py'</code></pre>
+<h3>What helped, tried by us</h3>
+<p>A copy of the source for each build: 0 of 10 rounds bad instead of 7 of 10.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> pip’s cache; the environment’s site-packages; build/ in the source folder (setuptools).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The page on caching says nothing about two runs at once.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://pip.pypa.io/en/stable/topics/caching/">pip.pypa.io/en/stable/topics/caching</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/python-together.py">python-together.py</a>.</p>
+</details>
+
+<h2 id="pytest">pytest</h2>
+<p class="meta"><code>pytest</code>, version 9.2.0 (pytest-cov 7.1.0, coverage 7.18.1, pytest-xdist 3.9.0)</p>
+<p><strong>What to do.</strong> Give each run its own <code class="flag">--basetemp</code>, its own <code>-o cache_dir=...</code> and, with coverage, its own <code>COVERAGE_FILE</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">Beside it: pytest with the same <code class="flag">--basetemp</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The later run empties the folder, and tests of the earlier one fail or read the other run’s files.</td></tr>
+<tr><th scope="row">Beside it: pytest on the other half of the tests, one failure in each half</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>The run that ends last overwrites the list of failures, so <code>pytest --lf</code> forgets the other one’s failure.</td></tr>
+<tr><th scope="row">Beside it: <code>pytest --cov</code>, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">Beside it: <code>pytest --cov -n 2</code>, same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>1 of 10 rounds bad</span></td><td>All tests pass, but in 1 of 10 rounds one run ended with an internal error (exit code 3) when it combined the coverage files.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>coverage.exceptions.DataError: Couldn't use data file '.../.coverage': unable to open database</code></pre>
+<h3>What helped, tried by us</h3>
+<p>A <code class="flag">--basetemp</code> each: 0 of 10 rounds bad instead of 10 of 10. <code>-o cache_dir=...</code> each: 0 of 10 instead of 10 of 10. A <code>COVERAGE_FILE</code> each: 0 of 10 with xdist (1 of 10 without it) and 0 of 10 without xdist.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.pytest_cache</code>; <code>.coverage</code>; the folder given with <code class="flag">--basetemp</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation warns that the <code class="flag">--basetemp</code> folder "will be cleared blindly before each test run".</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://docs.pytest.org/en/stable/how-to/tmp_path.html">docs.pytest.org/en/stable/how-to/tmp_path.html</a>, <a href="https://coverage.readthedocs.io/en/latest/config.html">coverage.readthedocs.io/en/latest/config.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/python-together.py">python-together.py</a>.</p>
+</details>
+
+<h2 id="mypy">mypy</h2>
+<p class="meta"><code>mypy</code>, version 2.5.0</p>
+<p><strong>What to do.</strong> Just run it; a <code class="flag">--cache-dir</code> each is not needed for right answers.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">Beside it: mypy again, with an old cache and edited files</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">Beside it: <code>mypy --strict</code>, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+</tbody></table></div>
+<h3>What helped, tried by us</h3>
+<p>Not needed; a <code class="flag">--cache-dir</code> each: 0 of 10 rounds bad.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.mypy_cache</code>.</p>
+<p><strong>Documentation and source:</strong> <a href="https://mypy.readthedocs.io/en/stable/command_line.html">mypy.readthedocs.io/en/stable/command_line.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/python-together.py">python-together.py</a>.</p>
+</details>
+
+<h2 id="dmypy">dmypy</h2>
+<p class="meta"><code>dmypy run</code>, version 2.5.0</p>
+<p><strong>What to do.</strong> Start the daemon once (<code>dmypy start</code>) before several callers use it, or give each caller its own <code class="flag">--status-file</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>5 of 10 rounds bad</span></td><td>Without a daemon at the start both runs can start one: the answers are right, but in 5 of 10 rounds one daemon stayed behind that <code>dmypy stop</code> could not reach.</td></tr>
+<tr><th scope="row">Beside it: <code>dmypy run</code>, daemon already there</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">Beside it: <code>dmypy run -- --strict</code>, daemon already there</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>1 of 10 rounds bad</span></td><td>The daemon restarts for the other option; in 1 of 10 rounds the other command then failed with 'Connection refused'.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>[Errno 61] Connection refused</code></pre>
+<h3>What helped, tried by us</h3>
+<p>A <code class="flag">--status-file</code> each (and a <code class="flag">--cache-dir</code> for the second): 0 of 10 rounds bad.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.dmypy.json</code>; one daemon for each status file.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>Without <code class="flag">--timeout</code> the daemon left behind has no reason to end (source).</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://mypy.readthedocs.io/en/stable/mypy_daemon.html">mypy.readthedocs.io/en/stable/mypy_daemon.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/python-together.py">python-together.py</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/python-dmypy-orphan.sh">python-dmypy-orphan.sh</a>.</p>
+</details>
+
+<h2 id="ruff">Ruff</h2>
+<p class="meta"><code>ruff check</code>, version 0.17.8</p>
+<p><strong>What to do.</strong> Run <code>ruff check --fix</code> first and <code>ruff format</code> after it.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">Beside it: <code>ruff check --fix</code> beside <code>ruff format</code>, same folder (1,500 files)</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>7 of 10 rounds bad</span></td><td>Both succeed, but in some files one of them overwrites what the other has just written: fixes or formatting are missing.</td></tr>
+</tbody></table></div>
+<h3>What helped, tried by us</h3>
+<p>One after the other: 0 of 2 rounds bad.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the source files; <code>.ruff_cache</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation shows the two commands one after the other; we found no warning there against running them together.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://docs.astral.sh/ruff/formatter/">docs.astral.sh/ruff/formatter</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/python-together.py">python-together.py</a>.</p>
+</details>
+
+<h2 id="poetry">Poetry</h2>
+<p class="meta"><code>poetry install</code>, version 2.5.4</p>
+<p><strong>What to do.</strong> Add packages in one command (<code>poetry add rich requests</code>) or one command after the other.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure and no wrong result in 10 rounds.</td></tr>
+<tr><th scope="row">Beside it: <code>poetry add rich</code> beside <code>poetry add requests</code>, same project</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>9 of 10 rounds bad</span></td><td>Both commands succeed, but in 9 of 10 rounds one of the two dependencies was missing in <code>pyproject.toml</code> or <code>poetry.lock</code>.</td></tr>
+</tbody></table></div>
+<h3>What helped, tried by us</h3>
+<p>One after the other: 0 of 2 rounds bad.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> Poetry’s cache; <code>pyproject.toml</code>, <code>poetry.lock</code> and <code>.venv</code> of the project.</p>
+<p>Measured on macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/python-together.py">python-together.py</a>.</p>
+</details>
+
+<h2 id="tox">tox</h2>
+<p class="meta"><code>tox -e py</code>, version 4.71.1</p>
+<p><strong>What to do.</strong> Give each run its own <code class="flag">--workdir</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured: two folders.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>8 of 10 rounds bad</span></td><td>Both make the same environment; in 8 of 10 rounds one or both failed.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>No module named pip.__main__; 'pip' is a package and cannot be directly executed</code></pre>
+<h3>What helped, tried by us</h3>
+<p>A <code class="flag">--workdir</code> each: 0 of 10 rounds bad instead of 8 of 10.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.tox</code>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/python-together.py">python-together.py</a>.</p>
+</details>
+
+<h2 id="nox">nox</h2>
+<p class="meta"><code>nox</code>, version 2026.12.24</p>
+<p><strong>What to do.</strong> Give each run its own <code class="flag">--envdir</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured: two folders.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>Both runs make the same environment anew, and both fail.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>No module named pip.__main__; 'pip' is a package and cannot be directly executed</code></pre>
+<h3>What helped, tried by us</h3>
+<p>An <code class="flag">--envdir</code> each: 0 of 10 rounds bad instead of 10 of 10.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.nox</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>nox has <code class="flag">--envdir</code> for another place of the environments.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://nox.thea.codes/en/stable/usage.html">nox.thea.codes/en/stable/usage.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/python-together.py">python-together.py</a>.</p>
+</details>
+
+<h2 id="how-to-read">How to read this</h2>
+<p>Each round started two commands at the same moment or shortly after each other, on one Mac that was busy with other work, with small projects. We compared exit codes and results with a run alone. “None of 10 rounds bad” means that we didn’t see it fail. It is no promise: a fault that shows in one of ten pairs stays hidden in 10 rounds one time in three. Nothing here was tried on Linux or Windows.</p>
+<p><a href="/loadcap/run-two-at-once/">All tools in one table</a>, with <a href="/loadcap/run-two-at-once/#how-we-measured">how we measured and what we didn’t</a>. The numbers of this page are in <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/uv-pip-pytest-poetry.json">uv-pip-pytest-poetry.json</a>. If one is wrong, or your version behaves differently, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">change it there</a>.</p>
+
+<p>More on this: <a href="/loadcap/pytest-xdist-worker-crashed/">Why pytest-xdist workers crash or run out of memory</a>, <a href="/loadcap/address-already-in-use-parallel-tests/">Tests fail with “address already in use” when two runs overlap</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Mostly you don’t need it here: a folder, a port or an output of its own solves the problem. If two commands must share a folder, <a href="/loadcap/run-two-at-once/#loadcap">loadcap can make them take turns</a>, and so can a lock file. It doesn’t know what a tool shares, and it can’t hold back a command that was started without it.</p>
+</section>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

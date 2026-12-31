@@ -1,0 +1,422 @@
+{
+ "name": "npm, pnpm, Yarn, Bun",
+ "title": "Two npm installs at once: npm, pnpm, Yarn and Bun, measured",
+ "heading": "Can two npm, pnpm, Yarn or Bun installs run at once?",
+ "description": "Installs in separate folders went well. In one folder, two commands that each add a package both report success, and one of the packages is missing.",
+ "answer": [
+  "In separate folders, yes: no install of npm, pnpm, Yarn or Bun failed, although each tool shares one cache between all folders.",
+  "In one folder, no. Two commands that each add a package both report success, and in nearly every round only one of the two packages was in `package.json` afterwards. Let one finish before the next starts."
+ ],
+ "related": [
+  "git-worktrees-disk-space",
+  "git-worktrees-parallel-agents"
+ ],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "npm",
+   "version": "12.2.3 (Node 24.22.2)",
+   "command": "npm install",
+   "do": "Give each terminal or agent its own folder; in one folder, let only one `npm install` or `npm ci` run at a time, and no tests during `npm ci`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both end with the right files, with a full cache and with an empty one; two at once took 3.9 s each, one after the other 6.2 s together.",
+    "rounds": 20,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "Most rounds go well, but in 6 of 28 one of the two ended with `ENOTEMPTY` (exit code 190) and files were missing from `node_modules`, although the other one reported success.",
+    "rounds": 28,
+    "bad": 6
+   },
+   "beside": [
+    {
+     "with": "`npm install <another package>`, same folder",
+     "verdict": "wrong-result",
+     "says": "Both end with exit code 0, but only one of the two packages is in `package.json`; in 3 of 25 rounds of another starting `package.json` the file was not valid JSON afterwards.",
+     "rounds": 30,
+     "bad": 30
+    },
+    {
+     "with": "`npm ci` twice, same folder",
+     "verdict": "breaks",
+     "says": "One or both end with `ENOTEMPTY` (190) or `ENOENT` (254), and `node_modules` is incomplete.",
+     "rounds": 22,
+     "bad": 4
+    },
+    {
+     "with": "`npm test` while `npm ci` runs, same folder",
+     "verdict": "breaks",
+     "says": "`npm ci` deletes `node_modules` first: five test runs ended with 'jest: command not found' (127), and one Jest run hung until it was stopped.",
+     "rounds": 10,
+     "bad": 6
+    },
+    {
+     "with": "`npm test` while `npm install` has nothing to do",
+     "verdict": "safe",
+     "says": "Both fine.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "editing `package.json` while `npm install <package>` runs",
+     "verdict": "safe",
+     "says": "The edit is kept: npm reads the file again before it saves.",
+     "rounds": 23,
+     "bad": 0
+    },
+    {
+     "with": "`npm cache clean --force` in another folder",
+     "verdict": "safe",
+     "says": "The install still ends with the right files.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`npx <package>` twice, not cached yet",
+     "verdict": "safe",
+     "says": "Both run.",
+     "rounds": 30,
+     "bad": 0
+    },
+    {
+     "with": "`npm install -g` of two different packages",
+     "verdict": "safe",
+     "says": "Both are installed and run.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "npm error code ENOTEMPTY\nnpm error syscall rmdir\nnpm error path .../node_modules/webpack/lib\nnpm error errno -66\nnpm error ENOTEMPTY: directory not empty, rmdir '.../node_modules/webpack/lib'"
+   ],
+   "tried": "Put the same lock in front of each command: `lockf -k .install.lock <command>` on macOS (tried); on Linux `flock .install.lock <command>` should do the same (not tried). Two adds: 0 of 35 rounds lost a package. After a failed double install, a following `npm install` said it succeeded but left files missing in 3 of 9 cases, so start again with `npm ci` alone (`npm ci` as the repair was not measured in those three).",
+   "shares": [
+    "`~/.npm` (cache, also `npx`)",
+    "the project's `package.json`, `package-lock.json` and `node_modules`"
+   ],
+   "read": [
+    "`npm ci` removes an existing `node_modules` before it begins (npm docs).",
+    "npm's documentation of install, ci and cache says nothing about two at once (pages searched on 30 December 2026).",
+    "Rounds ran against a small caching mirror of registry.npmjs.org on 127.0.0.1, on a busy computer: compare the times with each other, not with yours."
+   ],
+   "docs": [
+    "https://docs.npmjs.com/cli/v12/commands/npm-ci"
+   ],
+   "scripts": [
+    "scripts/js-install-together.py",
+    "scripts/js-install-lost-add.sh",
+    "scripts/js-install-lost-edit.mjs"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "pnpm",
+   "version": "12.31.0",
+   "command": "pnpm install",
+   "do": "Installs in several folders are fine, apart from a few stray files when the store is empty. Never run two `pnpm add`, or edit `package.json`, while a `pnpm add` runs in the same folder.",
+   "two_folders": {
+    "verdict": "wrong-result",
+    "says": "With a full store: always right (10 of 10). With an empty store on macOS both succeed and every package is complete, but in 23 of 23 rounds a few stray files named like package.json_pacquet-stage_<number> stay in `node_modules`; the tests still passed.",
+    "rounds": 33,
+    "bad": 23
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Two `pnpm install` in one fresh folder both ended with the right files.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`pnpm add <another package>`, same folder",
+     "verdict": "wrong-result",
+     "says": "Both end with exit code 0, but only one of the two packages is in `package.json`; now and then the lockfile does not match it either.",
+     "rounds": 30,
+     "bad": 30
+    },
+    {
+     "with": "editing `package.json` while `pnpm add` runs",
+     "verdict": "wrong-result",
+     "says": "The edit is gone afterwards, without a message.",
+     "rounds": 30,
+     "bad": 27
+    },
+    {
+     "with": "`pnpm ci` twice, same folder",
+     "verdict": "safe",
+     "says": "Both end with the right files.",
+     "rounds": 13,
+     "bad": 0
+    },
+    {
+     "with": "`pnpm test` while `pnpm ci` runs, same folder",
+     "verdict": "breaks",
+     "says": "The tests fail with missing modules, because `pnpm ci` deletes `node_modules` first.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`pnpm test` while `pnpm install` has nothing to do",
+     "verdict": "safe",
+     "says": "Both fine.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`pnpm store prune` beside an install in another folder",
+     "verdict": "safe",
+     "says": "The install still ends with the right files.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`pnpm dlx <package>` twice, not cached yet",
+     "verdict": "safe",
+     "says": "Both run.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`pnpm add -g` of two different packages",
+     "verdict": "safe",
+     "says": "Both are installed and run.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`pnpm install` in another folder, both with the global virtual store (`enableGlobalVirtualStore`), store empty",
+     "verdict": "safe",
+     "says": "Both folders ended with the same links and start files as after an install alone, without stray files in `node_modules`; the files inside the store itself were not compared.",
+     "rounds": 5,
+     "bad": 0
+    }
+   ],
+   "silent": "the lost package and the lost edit are silent",
+   "tried": "Put the same lock in front of each command: `lockf -k .install.lock <command>` on macOS (tried); on Linux `flock .install.lock <command>` should do the same (not tried): 0 of 35 rounds lost a package. Against the stray files: `packageImportMethod: hardlink` (0 of 10 rounds, but 10.8 s instead of 8.8 s).",
+   "shares": [
+    "`~/Library/pnpm/store` (macOS; packages)",
+    "`~/Library/Caches/pnpm` (metadata)",
+    "lock files in `$XDG_RUNTIME_DIR` or `/tmp`"
+   ],
+   "read": [
+    "pnpm: \"Ordinary installs can run in parallel and populate the same store on a local filesystem on the same machine.\" (settings/store)",
+    "pnpm recommends the global virtual store for several worktrees (git-worktrees).",
+    "The stray files come from cloning a package folder while the other install is still completing it (read in the source; in the 6 rounds where it could be told, the number in the name was that of the other process).",
+    "Rounds ran against a small caching mirror of registry.npmjs.org on 127.0.0.1, on a busy computer: compare the times with each other, not with yours."
+   ],
+   "docs": [
+    "https://pnpm.io/settings/store",
+    "https://pnpm.io/git-worktrees",
+    "https://pnpm.io/cli/store"
+   ],
+   "scripts": [
+    "scripts/js-install-together.py",
+    "scripts/js-install-lost-add.sh",
+    "scripts/js-install-lost-edit.mjs"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Yarn",
+   "version": "4.19.0",
+   "command": "yarn install",
+   "do": "Installs in several folders are fine; in one folder run one `yarn install` or `yarn add` at a time, and don't clean the cache while anything installs.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both end with the right files, with nodeLinker node-modules and with Plug'n'Play, with a full cache and with an empty one; with node-modules two at once took 2.8 s each, one after the other 4.5 s together.",
+    "rounds": 40,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "With `nodeLinker: node-modules` one of the two failed in 3 of 10 rounds (the files were complete all the same); with Plug'n'Play 0 of 10.",
+    "rounds": 20,
+    "bad": 3
+   },
+   "beside": [
+    {
+     "with": "`yarn add <another package>`, same folder",
+     "verdict": "wrong-result",
+     "says": "Both end with exit code 0, but only one of the two packages is in `package.json`.",
+     "rounds": 30,
+     "bad": 29
+    },
+    {
+     "with": "editing `package.json` while `yarn add` runs",
+     "verdict": "wrong-result",
+     "says": "The edit is gone afterwards, without a message.",
+     "rounds": 30,
+     "bad": 22
+    },
+    {
+     "with": "`yarn test` beside `yarn install --immutable` with nothing to do",
+     "verdict": "safe",
+     "says": "Both fine, with both linkers.",
+     "rounds": 20,
+     "bad": 0
+    },
+    {
+     "with": "`yarn cache clean --all` beside an install in another folder",
+     "verdict": "breaks",
+     "says": "The install fails: 9 of 10 rounds with node-modules, 4 of 10 with Plug'n'Play. The next install alone repaired it each time.",
+     "rounds": 20,
+     "bad": 13
+    },
+    {
+     "with": "`yarn dlx <package>` twice, not cached yet",
+     "verdict": "safe",
+     "says": "Both run, with both linkers.",
+     "rounds": 20,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "YN0001: │ Error: While persisting ~/.yarn/berry/cache/ajv-npm-8.21.0-2230a90164-10c0.zip/node_modules/ajv/ -> .../node_modules/ajv ENOENT: no such file or directory, scandir '...'"
+   ],
+   "tried": "Put the same lock in front of each command: `lockf -k .install.lock <command>` on macOS (tried); on Linux `flock .install.lock <command>` should do the same (not tried): two adds, 0 of 45 rounds lost a package.",
+   "shares": [
+    "`~/.yarn/berry/cache` (packages of all projects)"
+   ],
+   "read": [
+    "Yarn's pages on caching and settings say nothing about two installs at once (searched on 30 December 2026).",
+    "Rounds ran against a small caching mirror of registry.npmjs.org on 127.0.0.1, on a busy computer: compare the times with each other, not with yours."
+   ],
+   "docs": [
+    "https://yarnpkg.com/features/caching",
+    "https://yarnpkg.com/configuration/yarnrc"
+   ],
+   "scripts": [
+    "scripts/js-install-together.py",
+    "scripts/js-install-lost-add.sh",
+    "scripts/js-install-lost-edit.mjs"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Bun",
+   "version": "1.5.0",
+   "command": "bun install",
+   "do": "Installs in several folders are fine; in one folder run one `bun add` or `bun install` at a time, and never clear the cache while anything installs.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both end with the right files, with a full cache and with an empty one; with a full cache two at once (1.7 s each) were no faster than one after the other (1.6 s together).",
+    "rounds": 20,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "One of the two failed in 1 of 10 rounds; the files were complete.",
+    "rounds": 10,
+    "bad": 1
+   },
+   "beside": [
+    {
+     "with": "`bun add <another package>`, same folder",
+     "verdict": "wrong-result",
+     "says": "Both end with exit code 0, but only one of the two packages is in `package.json`. Once, in another series, `package.json` was not valid JSON afterwards (two closing braces too many).",
+     "rounds": 130,
+     "bad": 128
+    },
+    {
+     "with": "editing `package.json` while `bun add` runs",
+     "verdict": "wrong-result",
+     "says": "The edit is gone afterwards, without a message.",
+     "rounds": 24,
+     "bad": 21
+    },
+    {
+     "with": "`bun add -g` of two different packages",
+     "verdict": "wrong-result",
+     "says": "Both end with 0 and both run, but one is missing from the list of global packages: 5 of 5 rounds that started together, 0 of 5 that started a little apart.",
+     "rounds": 10,
+     "bad": 5
+    },
+    {
+     "with": "`bun pm cache rm` beside an install in another folder",
+     "verdict": "breaks",
+     "says": "The install failed in 12 of 14 rounds, and in one said it succeeded with 13 files missing.",
+     "rounds": 14,
+     "bad": 13
+    },
+    {
+     "with": "`bun run test` beside `bun install` with nothing to do",
+     "verdict": "safe",
+     "says": "Both fine.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`bunx <package>` twice, not cached yet",
+     "verdict": "safe",
+     "says": "Both run.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "ENOENT: failed opening cache/package/version dir for package p-locate"
+   ],
+   "tried": "Put the same lock in front of each command: `lockf -k .install.lock <command>` on macOS (tried); on Linux `flock .install.lock <command>` should do the same (not tried): two adds, 0 of 35 rounds lost a package. After `bun pm cache rm` beside an install, the next `bun install` still left files missing in 3 of 10 rounds.",
+   "shares": [
+    "`~/.bun/install/cache` (packages)",
+    "`~/.bun/install/global` (global packages)"
+   ],
+   "read": [
+    "Bun says of its optional global store: \"Several installs can fill the store at the same time, such as parallel CI jobs.\" (not switched on here)",
+    "Rounds ran against a small caching mirror of registry.npmjs.org on 127.0.0.1, on a busy computer: compare the times with each other, not with yours."
+   ],
+   "docs": [
+    "https://bun.sh/docs/pm/global-store"
+   ],
+   "scripts": [
+    "scripts/js-install-together.py",
+    "scripts/js-install-lost-add.sh",
+    "scripts/js-install-lost-edit.mjs"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Corepack",
+   "version": "0.37.0",
+   "command": "corepack pnpm / corepack yarn",
+   "do": "Nothing to do.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Two first starts at once, both downloading the same pnpm or yarn: both print the right version, and so does the `next start` (tried in one empty folder; the download goes to the shared home).",
+    "rounds": 26,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "The same trial: it ran in one folder.",
+    "rounds": 26,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "corepack with another version of pnpm",
+     "verdict": "safe",
+     "says": "Both download and run their own version.",
+     "rounds": 13,
+     "bad": 0
+    }
+   ],
+   "shares": [
+    "`~/.cache/node/corepack` or `COREPACK_HOME` (the downloaded package managers)"
+   ],
+   "read": [
+    "`corepack use` and `corepack prepare` were not tried at once."
+   ],
+   "docs": [
+    "https://github.com/nodejs/corepack"
+   ],
+   "scripts": [
+    "scripts/js-install-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  }
+ ]
+}

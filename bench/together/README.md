@@ -1,0 +1,81 @@
+# Can I run two of these at the same time?
+
+What happens when a developer tool runs twice at once: in two folders, in the same folder, and beside another command of the same tool.
+The pages are at <https://ibrahem-al.github.io/loadcap/run-two-at-once/>. They have little to do with loadcap itself.
+
+- `<family>.json`: the measurements, one entry for each command. The pages are made from them.
+- `overview.html`: the text around the big table.
+- `scripts/`: the programs that measured it.
+
+## Correct an entry
+
+A number is wrong, your version behaves differently, or you know a better way out? Change the JSON file, then:
+
+```bash
+python3 scripts/together.py      # writes the pages
+python3 scripts/check_site.py    # says if something doesn't fit
+```
+
+Open a pull request with the JSON file and the pages. Say in it what you ran, on which system and how often, and paste the output. Raise the family's `updated` date.
+A result from Linux or Windows is welcome: we only have one Mac. Add it to `notes`, with the system and the version.
+Without a pull request, [an issue](https://github.com/Ibrahem-al/loadcap/issues/new/choose) with the same facts helps as well.
+
+## Add a tool
+
+Put an entry into the family that fits. Required are the fields without a "can be left out":
+
+| Field | What it says |
+|---|---|
+| `tool`, `version`, `command` | what was run, with the exact version |
+| `do` | one or two sentences: what should somebody do? |
+| `two_folders`, `same_folder` | a case, see below |
+| `beside` | cases with another command, named in `with`. Can be left out |
+| `messages` | the exact text people see, so that they find the page by it. Can be left out |
+| `silent` | what goes wrong without any message. Can be left out |
+| `tried` | the setting that helped, tried by you, with the numbers. Can be left out |
+| `shares` | files, ports and caches that two runs have in common. Can be left out |
+| `read` | what you only read, or didn't try. Can be left out |
+| `notes`, `again` | about the measurement; a second try. Can be left out |
+| `docs` | links. Can be left out |
+| `scripts` | what measured it. Without one, the page says "Not run by us" |
+| `system` | for example `Ubuntu 26.04, Ryzen 9` |
+
+A case is `{"verdict": ..., "says": "One sentence.", "rounds": 20, "bad": 3}`. Without a measurement leave out `rounds` and `bad`. The verdicts:
+
+- `safe`: no failed command and no wrong result
+- `waits`: the second one waits, then goes on
+- `slower`: right, but work is done again
+- `breaks`: a command fails or refuses
+- `wrong-result`: the commands report success, and something is lost, mixed up or left over
+- `unknown`: not tried, or the trial couldn't tell
+
+Text between backticks becomes code. A new family also needs its name in `FAMILIES` in `scripts/together.py`.
+
+What we ask of a measurement: at least 10 rounds, each compared with the same command run alone; the current stable version; a small project of your own
+that anybody can make again; and "not reproduced in 10 rounds" instead of "safe" if you expected a fault and saw none.
+
+## Run the scripts again
+
+Each works in a temporary folder of its own, with its own home folder and caches, and deletes only that. Still, read a script before you run it: some download
+packages, start servers on ports between 8700 and 8900, or stop the build servers of the tool they measure. `--list` or the text at the top names the cases.
+
+| Script | Measures | Needs |
+|---|---|---|
+| `js-install-together.py`, `js-install-lost-add.sh`, `js-install-lost-edit.mjs` | npm, pnpm, Yarn, Bun, Corepack | Node, npm |
+| `js-build-run.py` | Vite, Next.js, webpack, tsup | Node, npm |
+| `js-test-twice.py`, `js-test-small.sh` | Jest, Vitest, Mocha, `node --test` | Node 24, npm |
+| `browsers-measure.mjs`, `browsers-cypress-install.mjs` | Playwright, Puppeteer, Cypress' installer | Node, npm |
+| `js-check-run.py`, `js-check-*-repro.*` | tsc, ESLint, Prettier, Biome, Turborepo, Nx | Node, npm, git |
+| `python-together.py`, `python-dmypy-orphan.sh` | uv, pip, pytest, mypy, Ruff, Poetry, tox, nox | Python 3.11 |
+| `rust-together.py` | Cargo, nextest, sccache, rust-analyzer | cargo and the tool |
+| `go-twice.py` | Go, golangci-lint, gopls | go, git and the tool |
+| `jvm-together.py`, `jvm-gradle-stuck-repro.sh` | Gradle, Kotlin, Maven, sbt | a JDK and the tool |
+| `native-together.py` | Make, Ninja, CMake, ccache, Meson, Bazel | a C++ compiler and the tool |
+| `swift-together.py` | SwiftPM, SwiftLint, SwiftFormat | macOS with Xcode |
+| `dotnet-together.py`, `dotnet-server-lost-tmpdir.sh` | dotnet, NuGet | an SDK that nothing else uses meanwhile |
+| `scripts-together.py` | Bundler, RSpec, Composer, PHPUnit, Mix, Deno, Zig | the tool |
+| `data-together.py` | SQLite, PostgreSQL, Redis, Django, Prisma | the tool |
+| `git-together.py` | git, Git LFS, pre-commit, lefthook, husky | git and the tool |
+| `infra-together.py` | Terraform, OpenTofu, Helm, Ansible, act | the tool; for Helm a Kubernetes API server |
+
+Claude, an AI model, wrote and ran them on one Mac (macOS 27.2.1, M5 Pro), which was busy with other work. The raw lines of the single rounds are not in this folder.

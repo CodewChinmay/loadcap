@@ -1,0 +1,281 @@
+<!doctype html>
+<!-- made by scripts/together.py from bench/together/: change it there -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two make, Ninja, CMake or Bazel builds at once, measured</title>
+<meta name="description" content="No: make and Ninja have no lock. After two runs in one folder, Ninja 1.13.2 rebuilds nearly everything each time. Two build folders are fine.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/run-two-at-once/make-ninja-cmake-bazel/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/make-ninja-cmake-bazel/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Two make, Ninja, CMake or Bazel builds at once, measured">
+<meta property="og:description" content="No: make and Ninja have no lock. After two runs in one folder, Ninja 1.13.2 rebuilds nearly everything each time. Two build folders are fine.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Can I run two of these at the same time? Measured for npm, cargo, pytest, git and more: works, waits, fails or a wrong result.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Can two make, Ninja or CMake builds share a folder?",
+  "description": "No: make and Ninja have no lock. After two runs in one folder, Ninja 1.13.2 rebuilds nearly everything each time. Two build folders are fine.",
+  "url": "https://ibrahem-al.github.io/loadcap/run-two-at-once/make-ninja-cmake-bazel/",
+  "image": "https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Can two make, Ninja or CMake builds share a folder?</h1>
+<div class="answer">
+<p>No. make and Ninja have no lock. The second <code>make</code> failed in 21 of 30 rounds. Two Ninja runs mostly succeed, but Ninja 1.13.2 then compiles nearly everything again each time, until you delete <code>.ninja_deps</code>.</p>
+<p>Give each build a build folder of its own. One source folder can have several. Of these tools, only Bazel waits by itself and then goes on.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#gnu-make">GNU Make</a></li>
+<li><a href="#ninja">Ninja</a></li>
+<li><a href="#cmake">CMake</a></li>
+<li><a href="#ccache">ccache</a></li>
+<li><a href="#meson">Meson</a></li>
+<li><a href="#bazel">Bazel</a></li>
+<li><a href="#how-to-read">How to read this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="gnu-make">GNU Make</h2>
+<p class="meta"><code>make app</code>, version 4.4.1</p>
+<p><strong>What to do.</strong> Don’t run two makes in one folder; give each its own build folder or copy, and let rules write generated files to a temporary name and rename them. After an accident run <code>make clean</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 12 rounds bad</span></td><td>Both programs were right, and both together took as long as one alone (3.0 s against 2.9 s).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>21 of 30 rounds bad</span></td><td>Make has no lock. When the second make started while the first was still writing a generated header, it took the unfinished file for a finished one and stopped with a compiler error (21 of 30 rounds); the first make finished and the next run alone was right.</td></tr>
+<tr><th scope="row">Beside it: <code>make libtwice.a</code> (only the library), same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>1 of 20 rounds bad</span></td><td>In 1 of 20 rounds both said success, but one file had been compiled with the unfinished header: the program printed 41 instead of 42, and the next make alone said 'up to date' and left it wrong.</td></tr>
+<tr><th scope="row">Beside it: <code>make test</code> (builds first), same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>7 of 10 rounds bad</span></td><td>The same as two times <code>make app</code>: the second stopped with a compiler error in 7 of 10 rounds.</td></tr>
+<tr><th scope="row">Beside it: <code>make clean</code>, same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The running build failed in 10 of 10 rounds because its generated header was gone; the next make alone was right.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>main.cc:4:37: error: use of undeclared identifier 'WHO'
+1 error generated.
+make: *** [Makefile:8: main.o] Error 1</code></pre>
+<h3>What helped, tried by us</h3>
+<p>A lock around make (macOS: <code>lockf -k build.lock make app</code>; Linux: <code>flock build.lock make app</code>): 0 of 10 rounds failed, against 21 of 30 without. Rules that write every file to a temporary name and rename it: 0 of 10, and 0 of 10 beside <code>make libtwice.a</code>. The compiler then needs <code class="flag">-MF</code> and <code class="flag">-MT</code> with the final names, otherwise make never sees a changed header again (10 of 10). One pool of jobs for two folders through a named pipe (<code>MAKEFLAGS="-j3 --jobserver-auth=fifo:PATH"</code>): 3 compilers at once instead of 6 in 10 of 10 rounds.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the build folder: generated files, .o files, .a archives (no lock).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The manual describes how a program takes part in the named pipe of the jobserver (<code>--jobserver-auth=fifo:PATH</code>).</li>
+</ul>
+<p><strong>About the measurement:</strong> Each build ran one compiler at a time (<code class="flag">-j1</code>); the second start came 0 to 2 seconds after the first. The Mac was busy, so times are only comparable within one case. The generator of the header needs about 0.4 seconds; with one that needs 0.04 seconds, 8 rounds showed no failure.</p>
+<p><strong>Tried a second time:</strong> the second make failed in 7 of 10 and 7 of 10 rounds; the wrong program didn’t come back in 10 rounds beside <code>make libtwice.a</code>.</p>
+<p><strong>Documentation and source:</strong> <a href="https://www.gnu.org/software/make/manual/html_node/POSIX-Jobserver.html">gnu.org/software/make/manual/html_node/POSIX-Jobserver.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/native-together.py">native-together.py</a>.</p>
+</details>
+
+<h2 id="ninja">Ninja</h2>
+<p class="meta"><code>ninja</code>, version 1.13.2</p>
+<p><strong>What to do.</strong> Never run two ninjas in one build folder. If every build starts from scratch and shows this warning, delete <code>.ninja_deps</code> (or run <code>ninja -t recompact</code>) once.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 11 rounds bad</span></td><td>Both programs were right, as fast together as one alone.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>14 of 14 rounds bad</span></td><td>Usually both runs succeed and the program is right (in 1 of 14 rounds one stopped with a linker error), but <code>.ninja_deps</code> is damaged and 1.13.2 can’t repair it: every later ninja in that folder compiles nearly everything again.</td></tr>
+<tr><th scope="row">Beside it: ninja, same folder, everything built before and one header changed</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Not reproduced in 10 rounds: one file had to be compiled, both succeeded and the next run had nothing to do. The damage came when the folder was built for the first time.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>ninja: warning: premature end of file; recovering</code></pre>
+<h3>What helped, tried by us</h3>
+<p>After the damage: <code>ninja -t recompact</code> and deleting <code>.ninja_deps</code> both settled it after one more build (10 of 10 rounds each); doing nothing 0 of 10. A lock around ninja (macOS lockf, Linux flock): 0 of 10 rounds bad. Ninja 1.12.1 and the unreleased source of 19 December 2026 repaired the file by themselves in 3 of 3 rounds each. One jobserver pool for two folders: 3 compilers at once instead of 6 in 10 of 10 rounds.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.ninja_deps</code> and <code>.ninja_log</code> in the build folder (no lock).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The fault is in the source of 1.13.0 and 1.13.1 too, not in 1.12.1; it was fixed in April 2026, after the newest release (1.13.2, November 2025).</li>
+</ul>
+<p><strong>About the measurement:</strong> Each build ran one compiler at a time (<code class="flag">-j1</code>); the second start came 0 to 2 seconds after the first. The Mac was busy, so times are only comparable within one case.</p>
+<p><strong>Tried a second time:</strong> <code>.ninja_deps</code> damaged in 10 of 10 and once more in 10 of 10 rounds of the repair case.</p>
+<p><strong>Documentation and source:</strong> <a href="https://ninja-build.org/manual.html">ninja-build.org/manual.html</a>, <a href="https://github.com/ninja-build/ninja/issues/2703">github.com/ninja-build/ninja/issues/2703</a>, <a href="https://github.com/ninja-build/ninja/commit/3f910ed8c">github.com/ninja-build/ninja/commit/3f910ed8c</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/native-together.py">native-together.py</a>.</p>
+</details>
+
+<h2 id="cmake">CMake</h2>
+<p class="meta"><code>cmake -S . -B build &amp;&amp; cmake --build build</code>, version 4.5.2</p>
+<p><strong>What to do.</strong> Give each run its own build folder (<code>-B build-a</code>, <code>-B build-b</code>), and leave <code>FETCHCONTENT_BASE_DIR</code> at its default or put <code>file(LOCK)</code> around <code>FetchContent_MakeAvailable</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 11 rounds bad</span></td><td>Both programs were right (4.3 s together, 4.1 s for one alone).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>14 of 20 rounds bad</span></td><td>Two first configures of the same build folder: at least one failed in 14 of 20 rounds, and in 6 the build afterwards failed too. In a folder that was already configured, 10 of 10 rounds were fine.</td></tr>
+<tr><th scope="row">Beside it: <code>cmake --build</code> beside <code>cmake --build</code>, same folder, Unix Makefiles</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Not reproduced in 10 rounds: both succeeded and the program was right.</td></tr>
+<tr><th scope="row">Beside it: <code>cmake --build</code> beside <code>cmake --build</code>, same folder, Ninja</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>1 of 10 rounds bad</span></td><td>In 1 of 10 rounds both failed when linking; the <code>next build</code> alone was right. Ninja’s own files are damaged besides (see Ninja).</td></tr>
+<tr><th scope="row">Beside it: <code>cmake --build</code> beside <code>cmake --build</code>, same folder, Ninja, after a change of <code>CMakeLists.txt</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>2 of 14 rounds bad</span></td><td>In 2 of 14 rounds both failed when linking, and the <code>next build</code> alone failed as well.</td></tr>
+<tr><th scope="row">Beside it: <code>cmake -S . -B build</code> beside <code>cmake --build</code>, same folder, Unix Makefiles</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Not reproduced in 10 rounds: both succeeded and the program was right.</td></tr>
+<tr><th scope="row">Beside it: ctest beside ctest, same build folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Exit codes and <code class="flag">--rerun-failed</code> were right in 10 of 10 rounds, but <code>Testing/Temporary/LastTest.log</code> never held all tests that had run.</td></tr>
+<tr><th scope="row">Beside it: two folders with one <code>FETCHCONTENT_BASE_DIR</code>, empty at first</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>15 of 20 rounds bad</span></td><td>At least one configure failed in 15 of 20 rounds: both clone into the same place. In 4 of the last 10 rounds the fetched sources were incomplete afterwards.</td></tr>
+<tr><th scope="row">Beside it: two folders with one <code>FETCHCONTENT_BASE_DIR</code>, already filled</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>2 of 10 rounds bad</span></td><td>Still failed in 2 of 10 rounds.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>CMake Error: This should not have happened. If you see this message, you are probably using a broken CMakeLists.txt file or a problematic release of CMake</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>file(LOCK ${FETCHCONTENT_BASE_DIR} DIRECTORY TIMEOUT 600)</code> before <code>FetchContent_MakeAvailable</code> and RELEASE after it: 0 of 10 rounds failed, against 15 of 20 without. Two build folders for one source folder: 0 of 10 rounds bad.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the build folder (<code>CMakeCache.txt</code>, CMakeFiles, Testing); <code>FETCHCONTENT_BASE_DIR</code>, if you set it to a common folder.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The default of <code>FETCHCONTENT_BASE_DIR</code> is _deps inside the build folder, so two build folders don’t share it.</li>
+</ul>
+<p><strong>About the measurement:</strong> Each build ran one compiler at a time (<code class="flag">-j1</code>); the second start came 0 to 2 seconds after the first. The Mac was busy, so times are only comparable within one case.</p>
+<p><strong>Tried a second time:</strong> two first configures 5 of 10, shared empty <code>FETCHCONTENT_BASE_DIR</code> 7 of 10.</p>
+<p><strong>Documentation and source:</strong> <a href="https://cmake.org/cmake/help/latest/module/FetchContent.html">cmake.org/cmake/help/latest/module/FetchContent.html</a>, <a href="https://cmake.org/cmake/help/latest/command/file.html#lock">cmake.org/cmake/help/latest/command/file.html#lock</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/native-together.py">native-together.py</a>.</p>
+</details>
+
+<h2 id="ccache">ccache</h2>
+<p class="meta"><code>make with CXX behind ccache</code>, version 4.14.4</p>
+<p><strong>What to do.</strong> Share one cache between worktrees. For hits in builds with <code class="flag">-g</code> set <code>CCACHE_BASEDIR</code> to the common parent folder and <code>CCACHE_NOHASHDIR=1</code>, but know that the debugger may then open the other worktree’s sources.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>With a filled cache both builds took everything from it (14 of 14 files); from an empty one both compiled everything themselves and the cache was right afterwards. The programs were right each time.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured; the build tool decides here, not ccache.</td></tr>
+<tr><th scope="row">Beside it: <code>ccache -C</code> (clear) ten times during the build</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>The build only had to compile again; the program was right each time.</td></tr>
+<tr><th scope="row">Beside it: the same sources with <code class="flag">-g</code> in a second folder, one after the other</th><td data-l="Verdict"><b class="v slower">Slower</b> <span>none of 6 rounds bad</span></td><td>No hits at all: with debug information the folder is part of the key. <code>base_dir</code> alone changed nothing.</td></tr>
+</tbody></table></div>
+<h3>What helped, tried by us</h3>
+<p><code>CCACHE_BASEDIR</code> plus <code>CCACHE_NOHASHDIR=1</code>: 7 of 7 files from the cache instead of 0 of 7, second build 0.7 s instead of 4.2 s; in 6 of 6 rounds the object in folder b then named folder a in its debug information.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the cache folder (<code>~/Library/Caches/ccache</code> on macOS, <code>~/.cache/ccache</code> on Linux, or <code>CCACHE_DIR</code>).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The manual says why the folder is part of the key and that the debug information may be wrong without it.</li>
+<li>The cache folders named under 'shares' are the documented defaults; the script uses its own.</li>
+<li>A very small cache (300k) gave right programs in 10 rounds, but ccache cleaned nothing up in the rounds we looked at, so cleaning during a build is not measured.</li>
+</ul>
+<p><strong>About the measurement:</strong> Each build ran one compiler at a time (<code class="flag">-j1</code>); the second start came 0 to 2 seconds after the first. The Mac was busy, so times are only comparable within one case.</p>
+<p><strong>Tried a second time:</strong> 0 of 7 files from the cache with <code class="flag">-g</code>, 7 of 7 with both settings, 3 of 3 rounds each.</p>
+<p><strong>Documentation and source:</strong> <a href="https://ccache.dev/manual/latest.html#_compiling_in_different_directories">ccache.dev/manual/latest.html#_compiling_in_different_directories</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/native-together.py">native-together.py</a>.</p>
+</details>
+
+<h2 id="meson">Meson</h2>
+<p class="meta"><code>meson setup build &amp;&amp; meson compile -C build</code>, version 1.13.1</p>
+<p><strong>What to do.</strong> Give each run its own build folder; one source folder can have several.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 11 rounds bad</span></td><td>Both programs were right (4.4 s together, 4.1 s for one alone).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>14 of 20 rounds bad</span></td><td><code>meson setup</code> has a lock but doesn’t wait: in 14 of 20 rounds one of the two stopped at once with a clear message; the build afterwards was always right.</td></tr>
+<tr><th scope="row">Beside it: <code>meson compile</code> beside <code>meson compile</code>, same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>1 of 12 rounds bad</span></td><td>In 1 of 12 rounds both failed when linking. <code>meson compile</code> runs ninja here, which damages its own files (see Ninja).</td></tr>
+<tr><th scope="row">Beside it: <code>meson setup --reconfigure</code> build beside <code>meson compile</code>, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Not reproduced in 10 rounds: both succeeded.</td></tr>
+<tr><th scope="row">Beside it: <code>meson test</code> beside <code>meson compile</code>, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Not reproduced in 10 rounds: both succeeded.</td></tr>
+<tr><th scope="row">Beside it: <code>meson test</code> beside <code>meson test</code>, same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Exit codes were right in 10 of 10 rounds, but <code>meson-logs/testlog.json</code> only held the later run: the failed test of the other was missing every time.</td></tr>
+<tr><th scope="row">Beside it: <code>meson setup</code> of a second build folder, same source, with a subproject to fetch</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Not reproduced in 10 rounds: both succeeded.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>ERROR: Some other Meson process is already using this build directory. Exiting.</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Two build folders for one source folder: 0 of 10 rounds failed.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the build folder (meson-private, meson-logs, ninja’s files); subprojects/ in the source folder.</p>
+<p><strong>About the measurement:</strong> Each build ran one compiler at a time (<code class="flag">-j1</code>); the second start came 0 to 2 seconds after the first. The Mac was busy, so times are only comparable within one case.</p>
+<p><strong>Tried a second time:</strong> <code>meson setup</code> twice 7 of 10 with the same message.</p>
+<p><strong>Documentation and source:</strong> <a href="https://mesonbuild.com/Unit-tests.html">mesonbuild.com/Unit-tests.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/native-together.py">native-together.py</a>.</p>
+</details>
+
+<h2 id="bazel">Bazel</h2>
+<p class="meta"><code>bazel build //:app</code>, version 9.4.0</p>
+<p><strong>What to do.</strong> Just let it wait, or give a second command its own <code class="flag">--output_base</code>; use the same startup options everywhere.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Both programs were right, each folder had a server of its own (5.1 s together, 4.8 s for one alone). The first start of both, with nothing unpacked yet, was fine in 10 of 10 rounds too.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 11 rounds bad</span></td><td>The second waits for the first, says so, and then succeeds.</td></tr>
+<tr><th scope="row">Beside it: <code>bazel query</code>, same folder</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>A query waits for the whole build too; it says so each time.</td></tr>
+<tr><th scope="row">Beside it: <code>bazel test</code>, same folder</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>The test waits for the build, says so, and succeeds.</td></tr>
+<tr><th scope="row">Beside it: <code>bazel --noblock_for_lock build</code>, same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>11 of 11 rounds bad</span></td><td>It doesn’t wait but ends at once with exit code 9 and 'Another command (pid=N) is running. Exiting immediately.'</td></tr>
+<tr><th scope="row">Beside it: <code>bazel --host_jvm_args=... build</code> (another startup option), same folder</th><td data-l="Verdict"><b class="v slower">Slower</b> <span>none of 11 rounds bad</span></td><td>It succeeds, but the server is stopped and started again: 9.3 s instead of 4.4 s with the same options.</td></tr>
+<tr><th scope="row">Beside it: <code>bazel build</code> in a second folder, both with one <code class="flag">--disk_cache</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both programs were right, and a later build took its files from the cache.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Another command (pid=N) is running. Waiting for it to complete on the server (server_pid=N)...</code></pre>
+<h3>What helped, tried by us</h3>
+<p>A second <code class="flag">--output_base</code> with a <code class="flag">--symlink_prefix</code> of its own: the second command didn’t wait in 10 of 10 rounds (0.1 s beside a build of 5.8 s, with nothing left to build for it), and nothing failed.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> one server for each output base (by default one for each workspace folder); the output user root with the unpacked Bazel.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>Each workspace folder has its own server, so several worktrees mean several servers in memory.</li>
+<li><code>--block_for_lock=30s</code> waits at most that long.</li>
+</ul>
+<p><strong>About the measurement:</strong> Each build ran one compiler at a time (<code class="flag">-j1</code>); the second start came 0 to 2 seconds after the first. The Mac was busy, so times are only comparable within one case. Run with <code>--spawn_strategy=local</code>, because the trial itself ran inside a macOS sandbox. N stands for the process numbers.</p>
+<p><strong>Tried a second time:</strong> everything above except the query and the first start.</p>
+<p><strong>Documentation and source:</strong> <a href="https://bazel.build/run/client-server">bazel.build/run/client-server</a>, <a href="https://bazel.build/docs/user-manual">bazel.build/docs/user-manual</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/native-together.py">native-together.py</a>.</p>
+</details>
+
+<h2 id="how-to-read">How to read this</h2>
+<p>Each round started two commands at the same moment or shortly after each other, on one Mac that was busy with other work, with small projects. We compared exit codes and results with a run alone. “None of 10 rounds bad” means that we didn’t see it fail. It is no promise: a fault that shows in one of ten pairs stays hidden in 10 rounds one time in three. Nothing here was tried on Linux or Windows.</p>
+<p><a href="/loadcap/run-two-at-once/">All tools in one table</a>, with <a href="/loadcap/run-two-at-once/#how-we-measured">how we measured and what we didn’t</a>. The numbers of this page are in <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/make-ninja-cmake-bazel.json">make-ninja-cmake-bazel.json</a>. If one is wrong, or your version behaves differently, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">change it there</a>.</p>
+
+<p>More on this: <a href="/loadcap/make-ninja-out-of-memory/">make -j or Ninja runs out of memory: how many jobs fit</a>, <a href="/loadcap/stop-a-build-lost-signals-macos/">You stop a build, and one process runs on</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Mostly you don’t need it here: a folder, a port or an output of its own solves the problem. If two commands must share a folder, <a href="/loadcap/run-two-at-once/#loadcap">loadcap can make them take turns</a>, and so can a lock file. It doesn’t know what a tool shares, and it can’t hold back a command that was started without it.</p>
+</section>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

@@ -1,0 +1,427 @@
+{
+ "name": "Make, Ninja, CMake, Meson, Bazel, ccache",
+ "title": "Two make, Ninja, CMake or Bazel builds at once, measured",
+ "heading": "Can two make, Ninja or CMake builds share a folder?",
+ "description": "No: make and Ninja have no lock. After two runs in one folder, Ninja 1.13.2 rebuilds nearly everything each time. Two build folders are fine.",
+ "answer": [
+  "No. make and Ninja have no lock. The second `make` failed in 21 of 30 rounds. Two Ninja runs mostly succeed, but Ninja 1.13.2 then compiles nearly everything again each time, until you delete `.ninja_deps`.",
+  "Give each build a build folder of its own. One source folder can have several. Of these tools, only Bazel waits by itself and then goes on."
+ ],
+ "related": [
+  "make-ninja-out-of-memory",
+  "stop-a-build-lost-signals-macos"
+ ],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "GNU Make",
+   "version": "4.4.1",
+   "command": "make app",
+   "do": "Don't run two makes in one folder; give each its own build folder or copy, and let rules write generated files to a temporary name and rename them. After an accident run `make clean`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both programs were right, and both together took as long as one alone (3.0 s against 2.9 s).",
+    "rounds": 12,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "Make has no lock. When the second make started while the first was still writing a generated header, it took the unfinished file for a finished one and stopped with a compiler error (21 of 30 rounds); the first make finished and the next run alone was right.",
+    "rounds": 30,
+    "bad": 21
+   },
+   "beside": [
+    {
+     "with": "`make libtwice.a` (only the library), same folder",
+     "verdict": "wrong-result",
+     "says": "In 1 of 20 rounds both said success, but one file had been compiled with the unfinished header: the program printed 41 instead of 42, and the next make alone said 'up to date' and left it wrong.",
+     "rounds": 20,
+     "bad": 1
+    },
+    {
+     "with": "`make test` (builds first), same folder",
+     "verdict": "breaks",
+     "says": "The same as two times `make app`: the second stopped with a compiler error in 7 of 10 rounds.",
+     "rounds": 10,
+     "bad": 7
+    },
+    {
+     "with": "`make clean`, same folder",
+     "verdict": "breaks",
+     "says": "The running build failed in 10 of 10 rounds because its generated header was gone; the next make alone was right.",
+     "rounds": 10,
+     "bad": 10
+    }
+   ],
+   "messages": [
+    "main.cc:4:37: error: use of undeclared identifier 'WHO'\n1 error generated.\nmake: *** [Makefile:8: main.o] Error 1"
+   ],
+   "tried": "A lock around make (macOS: `lockf -k build.lock make app`; Linux: `flock build.lock make app`): 0 of 10 rounds failed, against 21 of 30 without. Rules that write every file to a temporary name and rename it: 0 of 10, and 0 of 10 beside `make libtwice.a`. The compiler then needs `-MF` and `-MT` with the final names, otherwise make never sees a changed header again (10 of 10). One pool of jobs for two folders through a named pipe (`MAKEFLAGS=\"-j3 --jobserver-auth=fifo:PATH\"`): 3 compilers at once instead of 6 in 10 of 10 rounds.",
+   "shares": [
+    "the build folder: generated files, .o files, .a archives (no lock)"
+   ],
+   "read": [
+    "The manual describes how a program takes part in the named pipe of the jobserver (`--jobserver-auth=fifo:PATH`)."
+   ],
+   "notes": [
+    "Each build ran one compiler at a time (`-j1`); the second start came 0 to 2 seconds after the first. The Mac was busy, so times are only comparable within one case. The generator of the header needs about 0.4 seconds; with one that needs 0.04 seconds, 8 rounds showed no failure."
+   ],
+   "again": "the second make failed in 7 of 10 and 7 of 10 rounds; the wrong program didn't come back in 10 rounds beside `make libtwice.a`.",
+   "docs": [
+    "https://www.gnu.org/software/make/manual/html_node/POSIX-Jobserver.html"
+   ],
+   "scripts": [
+    "scripts/native-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Ninja",
+   "version": "1.13.2",
+   "command": "ninja",
+   "do": "Never run two ninjas in one build folder. If every build starts from scratch and shows this warning, delete `.ninja_deps` (or run `ninja -t recompact`) once.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both programs were right, as fast together as one alone.",
+    "rounds": 11,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "Usually both runs succeed and the program is right (in 1 of 14 rounds one stopped with a linker error), but `.ninja_deps` is damaged and 1.13.2 can't repair it: every later ninja in that folder compiles nearly everything again.",
+    "rounds": 14,
+    "bad": 14
+   },
+   "beside": [
+    {
+     "with": "ninja, same folder, everything built before and one header changed",
+     "verdict": "safe",
+     "says": "Not reproduced in 10 rounds: one file had to be compiled, both succeeded and the next run had nothing to do. The damage came when the folder was built for the first time.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "ninja: warning: premature end of file; recovering"
+   ],
+   "tried": "After the damage: `ninja -t recompact` and deleting `.ninja_deps` both settled it after one more build (10 of 10 rounds each); doing nothing 0 of 10. A lock around ninja (macOS lockf, Linux flock): 0 of 10 rounds bad. Ninja 1.12.1 and the unreleased source of 19 December 2026 repaired the file by themselves in 3 of 3 rounds each. One jobserver pool for two folders: 3 compilers at once instead of 6 in 10 of 10 rounds.",
+   "shares": [
+    "`.ninja_deps` and `.ninja_log` in the build folder (no lock)"
+   ],
+   "read": [
+    "The fault is in the source of 1.13.0 and 1.13.1 too, not in 1.12.1; it was fixed in April 2026, after the newest release (1.13.2, November 2025)."
+   ],
+   "notes": [
+    "Each build ran one compiler at a time (`-j1`); the second start came 0 to 2 seconds after the first. The Mac was busy, so times are only comparable within one case."
+   ],
+   "again": "`.ninja_deps` damaged in 10 of 10 and once more in 10 of 10 rounds of the repair case.",
+   "docs": [
+    "https://ninja-build.org/manual.html",
+    "https://github.com/ninja-build/ninja/issues/2703",
+    "https://github.com/ninja-build/ninja/commit/3f910ed8c"
+   ],
+   "scripts": [
+    "scripts/native-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "CMake",
+   "version": "4.5.2",
+   "command": "cmake -S . -B build && cmake --build build",
+   "do": "Give each run its own build folder (`-B build-a`, `-B build-b`), and leave `FETCHCONTENT_BASE_DIR` at its default or put `file(LOCK)` around `FetchContent_MakeAvailable`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both programs were right (4.3 s together, 4.1 s for one alone).",
+    "rounds": 11,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "Two first configures of the same build folder: at least one failed in 14 of 20 rounds, and in 6 the build afterwards failed too. In a folder that was already configured, 10 of 10 rounds were fine.",
+    "rounds": 20,
+    "bad": 14
+   },
+   "beside": [
+    {
+     "with": "`cmake --build` beside `cmake --build`, same folder, Unix Makefiles",
+     "verdict": "safe",
+     "says": "Not reproduced in 10 rounds: both succeeded and the program was right.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`cmake --build` beside `cmake --build`, same folder, Ninja",
+     "verdict": "breaks",
+     "says": "In 1 of 10 rounds both failed when linking; the `next build` alone was right. Ninja's own files are damaged besides (see Ninja).",
+     "rounds": 10,
+     "bad": 1
+    },
+    {
+     "with": "`cmake --build` beside `cmake --build`, same folder, Ninja, after a change of `CMakeLists.txt`",
+     "verdict": "breaks",
+     "says": "In 2 of 14 rounds both failed when linking, and the `next build` alone failed as well.",
+     "rounds": 14,
+     "bad": 2
+    },
+    {
+     "with": "`cmake -S . -B build` beside `cmake --build`, same folder, Unix Makefiles",
+     "verdict": "safe",
+     "says": "Not reproduced in 10 rounds: both succeeded and the program was right.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "ctest beside ctest, same build folder",
+     "verdict": "wrong-result",
+     "says": "Exit codes and `--rerun-failed` were right in 10 of 10 rounds, but `Testing/Temporary/LastTest.log` never held all tests that had run.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "two folders with one `FETCHCONTENT_BASE_DIR`, empty at first",
+     "verdict": "breaks",
+     "says": "At least one configure failed in 15 of 20 rounds: both clone into the same place. In 4 of the last 10 rounds the fetched sources were incomplete afterwards.",
+     "rounds": 20,
+     "bad": 15
+    },
+    {
+     "with": "two folders with one `FETCHCONTENT_BASE_DIR`, already filled",
+     "verdict": "breaks",
+     "says": "Still failed in 2 of 10 rounds.",
+     "rounds": 10,
+     "bad": 2
+    }
+   ],
+   "messages": [
+    "CMake Error: This should not have happened. If you see this message, you are probably using a broken CMakeLists.txt file or a problematic release of CMake"
+   ],
+   "tried": "`file(LOCK ${FETCHCONTENT_BASE_DIR} DIRECTORY TIMEOUT 600)` before `FetchContent_MakeAvailable` and RELEASE after it: 0 of 10 rounds failed, against 15 of 20 without. Two build folders for one source folder: 0 of 10 rounds bad.",
+   "shares": [
+    "the build folder (`CMakeCache.txt`, CMakeFiles, Testing)",
+    "`FETCHCONTENT_BASE_DIR`, if you set it to a common folder"
+   ],
+   "read": [
+    "The default of `FETCHCONTENT_BASE_DIR` is _deps inside the build folder, so two build folders don't share it."
+   ],
+   "notes": [
+    "Each build ran one compiler at a time (`-j1`); the second start came 0 to 2 seconds after the first. The Mac was busy, so times are only comparable within one case."
+   ],
+   "again": "two first configures 5 of 10, shared empty `FETCHCONTENT_BASE_DIR` 7 of 10.",
+   "docs": [
+    "https://cmake.org/cmake/help/latest/module/FetchContent.html",
+    "https://cmake.org/cmake/help/latest/command/file.html#lock"
+   ],
+   "scripts": [
+    "scripts/native-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "ccache",
+   "version": "4.14.4",
+   "command": "make with CXX behind ccache",
+   "do": "Share one cache between worktrees. For hits in builds with `-g` set `CCACHE_BASEDIR` to the common parent folder and `CCACHE_NOHASHDIR=1`, but know that the debugger may then open the other worktree's sources.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "With a filled cache both builds took everything from it (14 of 14 files); from an empty one both compiled everything themselves and the cache was right afterwards. The programs were right each time.",
+    "rounds": 20,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Not measured; the build tool decides here, not ccache."
+   },
+   "beside": [
+    {
+     "with": "`ccache -C` (clear) ten times during the build",
+     "verdict": "safe",
+     "says": "The build only had to compile again; the program was right each time.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "the same sources with `-g` in a second folder, one after the other",
+     "verdict": "slower",
+     "says": "No hits at all: with debug information the folder is part of the key. `base_dir` alone changed nothing.",
+     "rounds": 6,
+     "bad": 0
+    }
+   ],
+   "tried": "`CCACHE_BASEDIR` plus `CCACHE_NOHASHDIR=1`: 7 of 7 files from the cache instead of 0 of 7, second build 0.7 s instead of 4.2 s; in 6 of 6 rounds the object in folder b then named folder a in its debug information.",
+   "shares": [
+    "the cache folder (`~/Library/Caches/ccache` on macOS, `~/.cache/ccache` on Linux, or `CCACHE_DIR`)"
+   ],
+   "read": [
+    "The manual says why the folder is part of the key and that the debug information may be wrong without it.",
+    "The cache folders named under 'shares' are the documented defaults; the script uses its own.",
+    "A very small cache (300k) gave right programs in 10 rounds, but ccache cleaned nothing up in the rounds we looked at, so cleaning during a build is not measured."
+   ],
+   "notes": [
+    "Each build ran one compiler at a time (`-j1`); the second start came 0 to 2 seconds after the first. The Mac was busy, so times are only comparable within one case."
+   ],
+   "again": "0 of 7 files from the cache with `-g`, 7 of 7 with both settings, 3 of 3 rounds each.",
+   "docs": [
+    "https://ccache.dev/manual/latest.html#_compiling_in_different_directories"
+   ],
+   "scripts": [
+    "scripts/native-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Meson",
+   "version": "1.13.1",
+   "command": "meson setup build && meson compile -C build",
+   "do": "Give each run its own build folder; one source folder can have several.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both programs were right (4.4 s together, 4.1 s for one alone).",
+    "rounds": 11,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "`meson setup` has a lock but doesn't wait: in 14 of 20 rounds one of the two stopped at once with a clear message; the build afterwards was always right.",
+    "rounds": 20,
+    "bad": 14
+   },
+   "beside": [
+    {
+     "with": "`meson compile` beside `meson compile`, same folder",
+     "verdict": "breaks",
+     "says": "In 1 of 12 rounds both failed when linking. `meson compile` runs ninja here, which damages its own files (see Ninja).",
+     "rounds": 12,
+     "bad": 1
+    },
+    {
+     "with": "`meson setup --reconfigure` build beside `meson compile`, same folder",
+     "verdict": "safe",
+     "says": "Not reproduced in 10 rounds: both succeeded.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`meson test` beside `meson compile`, same folder",
+     "verdict": "safe",
+     "says": "Not reproduced in 10 rounds: both succeeded.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`meson test` beside `meson test`, same folder",
+     "verdict": "wrong-result",
+     "says": "Exit codes were right in 10 of 10 rounds, but `meson-logs/testlog.json` only held the later run: the failed test of the other was missing every time.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`meson setup` of a second build folder, same source, with a subproject to fetch",
+     "verdict": "safe",
+     "says": "Not reproduced in 10 rounds: both succeeded.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "ERROR: Some other Meson process is already using this build directory. Exiting."
+   ],
+   "tried": "Two build folders for one source folder: 0 of 10 rounds failed.",
+   "shares": [
+    "the build folder (meson-private, meson-logs, ninja's files)",
+    "subprojects/ in the source folder"
+   ],
+   "notes": [
+    "Each build ran one compiler at a time (`-j1`); the second start came 0 to 2 seconds after the first. The Mac was busy, so times are only comparable within one case."
+   ],
+   "again": "`meson setup` twice 7 of 10 with the same message.",
+   "docs": [
+    "https://mesonbuild.com/Unit-tests.html"
+   ],
+   "scripts": [
+    "scripts/native-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Bazel",
+   "version": "9.4.0",
+   "command": "bazel build //:app",
+   "do": "Just let it wait, or give a second command its own `--output_base`; use the same startup options everywhere.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both programs were right, each folder had a server of its own (5.1 s together, 4.8 s for one alone). The first start of both, with nothing unpacked yet, was fine in 10 of 10 rounds too.",
+    "rounds": 20,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "waits",
+    "says": "The second waits for the first, says so, and then succeeds.",
+    "rounds": 11,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`bazel query`, same folder",
+     "verdict": "waits",
+     "says": "A query waits for the whole build too; it says so each time.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`bazel test`, same folder",
+     "verdict": "waits",
+     "says": "The test waits for the build, says so, and succeeds.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`bazel --noblock_for_lock build`, same folder",
+     "verdict": "breaks",
+     "says": "It doesn't wait but ends at once with exit code 9 and 'Another command (pid=N) is running. Exiting immediately.'",
+     "rounds": 11,
+     "bad": 11
+    },
+    {
+     "with": "`bazel --host_jvm_args=... build` (another startup option), same folder",
+     "verdict": "slower",
+     "says": "It succeeds, but the server is stopped and started again: 9.3 s instead of 4.4 s with the same options.",
+     "rounds": 11,
+     "bad": 0
+    },
+    {
+     "with": "`bazel build` in a second folder, both with one `--disk_cache`",
+     "verdict": "safe",
+     "says": "Both programs were right, and a later build took its files from the cache.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "Another command (pid=N) is running. Waiting for it to complete on the server (server_pid=N)..."
+   ],
+   "tried": "A second `--output_base` with a `--symlink_prefix` of its own: the second command didn't wait in 10 of 10 rounds (0.1 s beside a build of 5.8 s, with nothing left to build for it), and nothing failed.",
+   "shares": [
+    "one server for each output base (by default one for each workspace folder)",
+    "the output user root with the unpacked Bazel"
+   ],
+   "read": [
+    "Each workspace folder has its own server, so several worktrees mean several servers in memory.",
+    "`--block_for_lock=30s` waits at most that long."
+   ],
+   "notes": [
+    "Each build ran one compiler at a time (`-j1`); the second start came 0 to 2 seconds after the first. The Mac was busy, so times are only comparable within one case. Run with `--spawn_strategy=local`, because the trial itself ran inside a macOS sandbox. N stands for the process numbers."
+   ],
+   "again": "everything above except the query and the first start.",
+   "docs": [
+    "https://bazel.build/run/client-server",
+    "https://bazel.build/docs/user-manual"
+   ],
+   "scripts": [
+    "scripts/native-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  }
+ ]
+}

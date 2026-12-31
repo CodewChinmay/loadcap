@@ -1,0 +1,306 @@
+<!doctype html>
+<!-- made by scripts/together.py from bench/together/: change it there -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bundler, Composer, Mix, Deno and Zig twice at once</title>
+<meta name="description" content="Bundler, Mix and Deno wait for each other. Two composer install in one folder failed in 10 of 10 rounds, and two deno add lose a package silently.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/run-two-at-once/bundler-composer-mix-deno-zig/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/bundler-composer-mix-deno-zig/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Bundler, Composer, Mix, Deno and Zig twice at once">
+<meta property="og:description" content="Bundler, Mix and Deno wait for each other. Two composer install in one folder failed in 10 of 10 rounds, and two deno add lose a package silently.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Can I run two of these at the same time? Measured for npm, cargo, pytest, git and more: works, waits, fails or a wrong result.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Can Bundler, Composer, Mix, Deno or Zig run twice?",
+  "description": "Bundler, Mix and Deno wait for each other. Two composer install in one folder failed in 10 of 10 rounds, and two deno add lose a package silently.",
+  "url": "https://ibrahem-al.github.io/loadcap/run-two-at-once/bundler-composer-mix-deno-zig/",
+  "image": "https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Can Bundler, Composer, Mix, Deno or Zig run twice?</h1>
+<div class="answer">
+<p>In two folders, yes, except with RubyGems 4.0: three overlapping <code>bundle install</code>, or two <code>gem install</code>, can fail in the gem folder they share. RubyGems 4.1 has the repair.</p>
+<p>In one folder, Bundler, Mix and <code>deno install</code> wait for each other. Composer doesn’t: two <code>composer install</code> failed in 10 of 10 rounds. And two <code>deno add</code> both report success, but one package was missing in 98 of 100 rounds.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#bundler">Bundler</a></li>
+<li><a href="#gem-install">gem install</a></li>
+<li><a href="#rspec">RSpec</a></li>
+<li><a href="#composer">Composer</a></li>
+<li><a href="#phpunit">PHPUnit</a></li>
+<li><a href="#mix-elixir">Mix (Elixir)</a></li>
+<li><a href="#deno">Deno</a></li>
+<li><a href="#zig">Zig</a></li>
+<li><a href="#how-to-read">How to read this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="bundler">Bundler</h2>
+<p class="meta"><code>bundle install</code>, version 4.1.4 with RubyGems 4.0.20 (Ruby 4.0.10); again with RubyGems 4.1.4</p>
+<p><strong>What to do.</strong> Update RubyGems to 4.1 or newer (<code>gem update --system</code>) when three or more installs can overlap, or give each worktree its own gems with <code>BUNDLE_PATH=vendor/bundle</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>Both use the same gem folder; the second prints one line, waits until the first is done and then finds the gems installed. With RubyGems 4.0.20 the lock fails as soon as three installs overlap (see below).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>The second waits and then has nothing left to install; also with three started at once.</td></tr>
+<tr><th scope="row">Beside it: two more <code>bundle install</code>, started while the first runs (RubyGems 4.0.20)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>6 of 10 rounds bad</span></td><td>The first removes the lock file while the second waits on it, so the third gets in beside the second: 11 of 30 commands failed, and in 10 of 20 checks afterwards the bundle was broken.</td></tr>
+<tr><th scope="row">Beside it: the same with RubyGems 4.1.4</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>No failure, no gem installed twice, every bundle worked afterwards.</td></tr>
+<tr><th scope="row">Beside it: <code>bundle exec rspec</code> while <code>bundle install --redownload</code> or <code class="flag">--force</code> replaces the gems</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>3 of 10 rounds bad</span></td><td>The tests stop with LoadError, because a gem’s folder is gone for a moment; the next run works.</td></tr>
+<tr><th scope="row">Beside it: <code>bundle add</code>, another gem at the same time</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both gems were in Gemfile and <code>Gemfile.lock</code> every time.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Waiting for another process to let go of lock: &lt;gem folder&gt;/bundler.lock</code></pre>
+<h3>What helped, tried by us</h3>
+<p>RubyGems 4.1.4: rounds with a failure 0 of 10 instead of 6 of 10. <code>BUNDLE_PATH=vendor/bundle</code> in two folders: 0 of 10 failed, no waiting, 3.7 s instead of 2.6 s for both (median), because both install everything.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the gem folder (gem env gemdir), unless <code>BUNDLE_PATH</code> is set; <code>bundler.lock</code> in that folder; <code>~/.bundle/cache</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The repair is in the change list of RubyGems 4.1.0: 'Fix file locks letting multiple processes in when lock files are removed'.</li>
+<li>Only gems without native extensions were installed.</li>
+</ul>
+<p><strong>Tried a second time:</strong> Three overlapping installs with RubyGems 4.0.20: 5 of 10 rounds failed, 4 of 20 checks afterwards were broken.</p>
+<p><strong>Documentation and source:</strong> <a href="https://guides.rubygems.org/command-reference/bundle-config/">guides.rubygems.org/command-reference/bundle-config</a>, <a href="https://github.com/ruby/rubygems/pull/9930">github.com/ruby/rubygems/pull/9930</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/scripts-together.py">scripts-together.py</a>.</p>
+</details>
+
+<h2 id="gem-install">gem install</h2>
+<p class="meta"><code>gem install sinatra</code>, version RubyGems 4.0.20; again with 4.1.4</p>
+<p><strong>What to do.</strong> Run it again, or update RubyGems to 4.1 or newer, which locks each gem.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>3 of 30 rounds bad</span></td><td>The folder does not matter, both write into the same gem folder: now and then one of the two ends with 'ERROR:  While executing gem ...' (twice Errno::<code>ENOENT</code>, once Gem::Package::FormatError). The gem worked afterwards every time.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>3 of 30 rounds bad</span></td><td>The same case.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>ERROR:  While executing gem ... (Errno::ENOENT)</code></pre>
+<h3>What helped, tried by us</h3>
+<p>RubyGems 4.1.4: 0 of 10 rounds failed; it prints 'Waiting for another process to let go of lock: ...' instead.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the gem folder (gem env gemdir).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>RubyGems 4.1.4 takes a lock per gem in <code>lib/rubygems/installer.rb</code>.</li>
+</ul>
+<p><strong>Tried a second time:</strong> 0 of 10 rounds failed (counted in the 30 above).</p>
+<p><strong>Documentation and source:</strong> <a href="https://github.com/ruby/rubygems/pull/9930">github.com/ruby/rubygems/pull/9930</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/scripts-together.py">scripts-together.py</a>.</p>
+</details>
+
+<h2 id="rspec">RSpec</h2>
+<p class="meta"><code>bundle exec rspec</code>, version 3.13</p>
+<p><strong>What to do.</strong> Nothing for RSpec itself; ports, databases and files your tests use are another matter.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured on its own; RSpec keeps nothing outside the folder in this project.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Two runs of different files, one failure in each: right results, and the status file for <code class="flag">--only-failures</code> knew both failures and all 80 examples.</td></tr>
+<tr><th scope="row">Beside it: <code>bundle install --redownload</code> or <code class="flag">--force</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>3 of 10 rounds bad</span></td><td>See Bundler: LoadError while the gems are replaced.</td></tr>
+</tbody></table></div>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the file set as example_status_persistence_file_path.</p>
+<p><strong>Tried a second time:</strong> 3 rounds in one folder: right.</p>
+<p><strong>Documentation and source:</strong> <a href="https://rspec.info/features/3-13/rspec-core/command-line/only-failures/">rspec.info/features/3-13/rspec-core/command-line/only-failures</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/scripts-together.py">scripts-together.py</a>.</p>
+</details>
+
+<h2 id="composer">Composer</h2>
+<p class="meta"><code>composer install</code>, version 2.11.4 (PHP 8.6.1)</p>
+<p><strong>What to do.</strong> Never run two installs in one folder: put a lock around it or give each its own worktree; after a failure run <code>composer install</code> once more.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both worked with an empty shared cache; sometimes one says it cannot create the cache directory and goes on without it (6 lines in 20 commands).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>Without vendor/, both commands failed every time: both use the same names for their temporary zip files and delete each other’s. Another <code>composer install</code> repaired it every time.</td></tr>
+<tr><th scope="row">Beside it: <code>composer require</code>, two packages at the same time</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>1 of 10 rounds bad</span></td><td>Both packages were in <code>composer.json</code> every time, but once <code>composer.lock</code> did not fit it and <code>composer install</code> refused; both commands had ended with 0.</td></tr>
+<tr><th scope="row">Beside it: <code>vendor/bin/phpunit</code> during <code>composer reinstall</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>7 of 10 rounds bad</span></td><td>'Could not open input file: <code>vendor/bin/phpunit</code>' while the package is replaced.</td></tr>
+<tr><th scope="row">Beside it: <code>vendor/bin/phpunit</code> during <code>composer dump-autoload</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>80 PHPUnit runs beside it, none failed.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>unzip:  cannot find or open &lt;folder&gt;/vendor/composer/tmp-&lt;32 characters&gt;.zip.</code></pre>
+<h3>What helped, tried by us</h3>
+<p>A file lock around the command (PHP’s flock, in the script): failed commands 0 of 20 instead of 20 of 20, 2.1 s for both.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>~/.composer/cache</code> or <code>~/.cache/composer</code>; vendor/ in the same folder.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation of the commands says nothing about two at the same time.</li>
+<li>composer-exclusive-install is a plugin by somebody else that adds a lock per project, but its only release (2019) asks for the plugin API of Composer 1, so it does not fit Composer 2.</li>
+</ul>
+<p><strong>Tried a second time:</strong> Two installs in one folder: 10 of 10 commands failed; the shell line <code>composer install -n &amp; composer install -n &amp; wait</code>: 6 of 6 rounds.</p>
+<p><strong>Documentation and source:</strong> <a href="https://getcomposer.org/doc/03-cli.md">getcomposer.org/doc/03-cli.md</a>, <a href="https://packagist.org/packages/erickskrauch/composer-exclusive-install">packagist.org/packages/erickskrauch/composer-exclusive-install</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/scripts-together.py">scripts-together.py</a>.</p>
+</details>
+
+<h2 id="phpunit">PHPUnit</h2>
+<p class="meta"><code>vendor/bin/phpunit</code>, version 13.5.7</p>
+<p><strong>What to do.</strong> Nothing for PHPUnit itself; do not change vendor/ while it runs.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured on its own; the cache lies in the project (cacheDirectory).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Two runs of different files, one failure in each: right results, and the cache for <code>--order-by=defects</code> knew both failures.</td></tr>
+<tr><th scope="row">Beside it: <code>composer reinstall</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>7 of 10 rounds bad</span></td><td>See Composer.</td></tr>
+</tbody></table></div>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.phpunit.cache</code> in the project.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The run history is written under a file lock (<code>src/Runner/TestRunHistory/DefaultTestRunHistory.php</code>). Older versions were not tried.</li>
+</ul>
+<p><strong>Tried a second time:</strong> 3 rounds in one folder: right.</p>
+<p><strong>Documentation and source:</strong> <a href="https://docs.phpunit.de/en/13.0/configuration.html">docs.phpunit.de/en/13.0/configuration.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/scripts-together.py">scripts-together.py</a>.</p>
+</details>
+
+<h2 id="mix-elixir">Mix (Elixir)</h2>
+<p class="meta"><code>mix compile</code>, version 1.20.5 (OTP 29)</p>
+<p><strong>What to do.</strong> Use a worktree per session; in one folder give all shells the same <code>TMPDIR</code>, or the second one its own <code>MIX_BUILD_PATH</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Nothing waits, both build; <code>mix deps.get</code> with an empty <code>~/.hex</code> was safe too (another 10 rounds).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>The second says so, waits, and then has nothing to compile. <code>mix deps.get</code> does the same for deps/.</td></tr>
+<tr><th scope="row">Beside it: <code>mix compile</code> from a shell with another <code>TMPDIR</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>4 of 10 rounds bad</span></td><td>The lock lies in the temporary folder, so there is none between the two: both compile into _build, and one failed. The next run worked every time.</td></tr>
+<tr><th scope="row">Beside it: <code>mix test</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No waiting: dev and test have their own folders below _build, so everything is compiled twice.</td></tr>
+<tr><th scope="row">Beside it: <code>mix test</code>, two different files at the same time</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>The results are right, but <code>mix test --failed</code> afterwards knows only the failures of the run that ended last.</td></tr>
+<tr><th scope="row">Beside it: <code>mix test</code>, while files change and a second <code>mix test</code> compiles them</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>5 of 10 rounds bad</span></td><td>The first run loads modules when it needs them, so it can test the changed code and fail with it.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Waiting for lock on the build directory (held by process 12345)</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>MIX_BUILD_PATH</code> for the second shell: failed rounds 0 of 10 instead of 4 of 10 (4.1 s for both; both compile everything). <code>MIX_OS_CONCURRENCY_LOCK=0</code> switches the lock off, do not set it.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>~/.mix</code>; <code>~/.hex</code>; _build and deps in the same folder; lock files in <code>$TMPDIR/mix_lock_user&lt;id&gt;</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>In Elixir’s main branch the list of failures is read again at the end of a run (<code>lib/ex_unit/lib/ex_unit/failures_manifest.ex</code>), so the loss for <code>mix test --failed</code> should be gone in the next version.</li>
+<li>The lock files still lie in the temporary folder there.</li>
+</ul>
+<p><strong>Tried a second time:</strong> Another <code>TMPDIR</code>: 3 of 5 rounds failed; code changed during <code>mix test</code>: 2 of 5; <code>mix test --failed</code>: 3 of 3.</p>
+<p><strong>Documentation and source:</strong> <a href="https://mix.hexdocs.pm/Mix.html">mix.hexdocs.pm/Mix.html</a>, <a href="https://mix.hexdocs.pm/Mix.Tasks.Test.html">mix.hexdocs.pm/Mix.Tasks.Test.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/scripts-together.py">scripts-together.py</a>.</p>
+</details>
+
+<h2 id="deno">Deno</h2>
+<p class="meta"><code>deno test / deno install</code>, version 2.9.10</p>
+<p><strong>What to do.</strong> Add all packages with one command (<code>deno add npm:a npm:b</code>), and give each run its own <code>--coverage=folder</code> and <code class="flag">--port</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td><code>deno test</code> with an empty shared <code>DENO_DIR</code>: right results; <code>deno install</code> with <code>node_modules</code> was safe too (another 10 rounds).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td><code>deno install</code> with <code>node_modules</code>: the second waits for the folder and says so; everything worked afterwards.</td></tr>
+<tr><th scope="row">Beside it: <code>deno add</code>, another package at the same time</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>98 of 100 rounds bad</span></td><td>Both print 'Add ...' and end with 0, but one of the two packages is missing in <code>deno.json</code>. In one round <code>deno.json</code> was left as broken JSON and both ended with 1.</td></tr>
+<tr><th scope="row">Beside it: <code>deno test --coverage</code>, another file at the same time</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Both write into coverage/, and each report also shows files that only the other run loaded.</td></tr>
+<tr><th scope="row">Beside it: <code>deno serve</code> on the same port</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The second ends at once with AddrInUse; it does not look for another port.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Blocking waiting for file lock on node_modules directory</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>--coverage=cov_a</code> and <code>--coverage=cov_b</code>: reports with foreign files 0 of 10 instead of 10 of 10.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>DENO_DIR</code> (<code>~/Library/Caches/deno</code> or <code>~/.cache/deno</code>); <code>node_modules</code>, <code>deno.json</code>, <code>deno.lock</code> and coverage/ in the same folder; port 8000 (<code>deno serve</code>).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>Port 8000 is the documented default of <code>deno serve</code>; measured with <code class="flag">--port</code> 8820.</li>
+</ul>
+<p><strong>Tried a second time:</strong> <code>deno add</code> twice: 9 of 10 rounds in the script, 70 of 70 with the loop of the issue (all counted in the 100 above); coverage: 3 of 3.</p>
+<p><strong>Documentation and source:</strong> <a href="https://docs.deno.com/runtime/reference/cli/add/">docs.deno.com/runtime/reference/cli/add</a>, <a href="https://docs.deno.com/runtime/reference/cli/serve/">docs.deno.com/runtime/reference/cli/serve</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/scripts-together.py">scripts-together.py</a>.</p>
+</details>
+
+<h2 id="zig">Zig</h2>
+<p class="meta"><code>zig build</code>, version 0.17.1</p>
+<p><strong>What to do.</strong> Give builds with other options their own <code class="flag">--prefix</code>, and let one build fill the global cache before you start several.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Right programs every time. With an empty global cache both compile everything themselves: 49 s for both at once, against 50 s and then 4 s one after the other.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Right program every time, no message.</td></tr>
+<tr><th scope="row">Beside it: <code>zig build -Doptimize=ReleaseFast</code> in the same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Both write <code>zig-out/bin</code>; the one that ends last wins, so after plain <code>zig build</code> the fast program lay there every time, without a message.</td></tr>
+<tr><th scope="row">Beside it: <code>zig build test</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure.</td></tr>
+</tbody></table></div>
+<h3>What helped, tried by us</h3>
+<p><code>--prefix zig-out-fast</code> for the second: the debug program was in zig-out in 10 of 10 rounds, 8.3 s for both.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the global cache (<code>ZIG_GLOBAL_CACHE_DIR</code>, <code>~/.cache/zig</code>); <code>.zig-cache</code> and zig-out in the same folder.</p>
+<p><strong>Tried a second time:</strong> Two modes in one folder: 3 of 3, with <code class="flag">--prefix</code> 0 of 3.</p>
+<p><strong>Documentation and source:</strong> <a href="https://ziglang.org/learn/build-system/">ziglang.org/learn/build-system</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/scripts-together.py">scripts-together.py</a>.</p>
+</details>
+
+<h2 id="how-to-read">How to read this</h2>
+<p>Each round started two commands at the same moment or shortly after each other, on one Mac that was busy with other work, with small projects. We compared exit codes and results with a run alone. “None of 10 rounds bad” means that we didn’t see it fail. It is no promise: a fault that shows in one of ten pairs stays hidden in 10 rounds one time in three. Nothing here was tried on Linux or Windows.</p>
+<p><a href="/loadcap/run-two-at-once/">All tools in one table</a>, with <a href="/loadcap/run-two-at-once/#how-we-measured">how we measured and what we didn’t</a>. The numbers of this page are in <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/bundler-composer-mix-deno-zig.json">bundler-composer-mix-deno-zig.json</a>. If one is wrong, or your version behaves differently, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">change it there</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Mostly you don’t need it here: a folder, a port or an output of its own solves the problem. If two commands must share a folder, <a href="/loadcap/run-two-at-once/#loadcap">loadcap can make them take turns</a>, and so can a lock file. It doesn’t know what a tool shares, and it can’t hold back a command that was started without it.</p>
+</section>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

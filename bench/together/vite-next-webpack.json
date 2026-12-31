@@ -1,0 +1,411 @@
+{
+ "name": "Vite, Next.js, webpack, tsup",
+ "title": "Two vite build, next build or webpack runs at once, measured",
+ "heading": "Can two Vite, Next.js or webpack builds run at once?",
+ "description": "In two folders, yes. In one folder Vite stops the second build, and next build can report success while its pages are already deleted.",
+ "answer": [
+  "Builds in separate folders never disturbed each other. In one folder they do: Vite usually stops the second build, and `next build` or tsup can report success while their files are already deleted. webpack was right in 20 of 20 rounds, as long as both runs used the same mode.",
+  "The dev servers of Vite and Next.js take another port when theirs is in use. Read the address each one prints, or you look at the other folder’s page."
+ ],
+ "related": [
+  "next-build-out-of-memory",
+  "address-already-in-use-parallel-tests"
+ ],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "Vite",
+   "version": "8.4.6",
+   "command": "vite build",
+   "do": "Give each build of the same folder its own `outDir`, and add `--bypass-lock` when command, config file and mode are the same.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both builds finish with their own complete result; 1.17 s for both together, 2.10 s one after the other.",
+    "rounds": 20,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "Since 8.4.0 the second build usually stops at once with an error (14 of 20 rounds); in the other 6 both ran and the result was right. It does not wait.",
+    "rounds": 20,
+    "bad": 14
+   },
+   "beside": [
+    {
+     "with": "`vite build --mode staging`, same folder",
+     "verdict": "wrong-result",
+     "says": "The lock compares the mode too, so both run and both say success; in 8 of 30 rounds a build's files were missing or belonged to the other mode when it ended, and in 15 of 30 files of both modes were left in dist.",
+     "rounds": 30,
+     "bad": 8
+    },
+    {
+     "with": "`vite build` with another `outDir`, same folder and mode",
+     "verdict": "breaks",
+     "says": "Also stopped by the lock, although the two write to different folders.",
+     "rounds": 13,
+     "bad": 10
+    },
+    {
+     "with": "vite (dev server), same folder",
+     "verdict": "safe",
+     "says": "The dev server kept serving and every build was complete.",
+     "rounds": 13,
+     "bad": 0
+    },
+    {
+     "with": "`vite preview`, same folder",
+     "verdict": "breaks",
+     "says": "While the build runs, preview answers 404 or the start page instead of the script files; afterwards it works again.",
+     "rounds": 13,
+     "bad": 13
+    }
+   ],
+   "messages": [
+    "Error: Found another Vite build process for this project (PID 59295).\nPass --bypass-lock to bypass this check."
+   ],
+   "tried": "Own `outDir` with two modes: 0 of 10 rounds wrong. Second build with `--bypass-lock` into the same dist, same mode: 0 of 20 wrong. Own `outDir` together with `--bypass-lock` was not tried.",
+   "shares": [
+    "`node_modules/.vite/lock` (lock files, since 8.4.0)",
+    "dist (emptied by every build)"
+   ],
+   "read": [
+    "The docs describe the lock: same command, project root, config file and mode.",
+    "The option `--bypass-lock` is not in the published files of 8.3.5 and is in 8.4.0.",
+    "Open pull requests vitejs/vite#24238 (parallel builds into different outDirs) and #24422 (two starts at the same moment)."
+   ],
+   "notes": [
+    "Times were taken on a busy computer (load 26 to 82 on 18 cores) with each tool limited to 2 threads: compare them only with each other."
+   ],
+   "docs": [
+    "https://vite.dev/guide/cli",
+    "https://vite.dev/config/build-options"
+   ],
+   "scripts": [
+    "scripts/js-build-run.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Vite dev server",
+   "version": "8.4.6",
+   "command": "vite",
+   "do": "Read the address from the server's own output, or give each worktree its own `--port` with `--strictPort`; don't share `node_modules` by a link without an own `cacheDir`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "The second server takes the next port and says so; both serve their own project. Whoever opens the usual port sees whichever server got it first (the second folder in 1 of 12 rounds).",
+    "rounds": 12,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "The second server stops and names the address of the first (9 of 12 rounds); when both start at the same moment, both can run, on two ports.",
+    "rounds": 12,
+    "bad": 9
+   },
+   "beside": [
+    {
+     "with": "a second worktree whose `node_modules` is a link to the first one's, with other imports",
+     "verdict": "breaks",
+     "says": "When both started at the same moment with an empty cache, one server answered 504 for its packages, still 10 seconds later (7 of 7 such rounds); started one after the other: 0 of 14.",
+     "rounds": 21,
+     "bad": 7
+    },
+    {
+     "with": "a second folder with the same `--port` and `--strictPort`",
+     "verdict": "breaks",
+     "says": "The second server stops.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`vite build`, same folder",
+     "verdict": "safe",
+     "says": "See `vite build`.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "Error: Found another Vite dev process for this project at http://localhost:5173/ (PID 1234).\nPass --bypass-lock to bypass this check.",
+    "Error: Found another Vite dev process for this project (PID 1234).\nPass --bypass-lock to bypass this check.",
+    "Port 5173 is in use, trying another one...",
+    "Error: Port 5173 is already in use"
+   ],
+   "tried": "Own `cacheDir` for the worktree with linked `node_modules`: 0 of 10 rounds wrong, against 7 of 21.",
+   "shares": [
+    "port 5173 and the ones after it",
+    "`node_modules/.vite/deps` (prepared packages)",
+    "`node_modules/.vite/lock`"
+   ],
+   "read": [
+    "The default port is 5173; measured with 8710 as `server.port`, without strictPort.",
+    "The messages were seen with port 8710 and are shown with the usual port."
+   ],
+   "notes": [
+    "Two servers in two separate macOS sandboxes that forbid `ps` and signals to other processes: the lock didn't hold, the second server started in 5 of 5 tries and the first one's lock file was gone."
+   ],
+   "docs": [
+    "https://vite.dev/config/server-options",
+    "https://vite.dev/config/shared-options",
+    "https://vite.dev/guide/cli"
+   ],
+   "scripts": [
+    "scripts/js-build-run.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Next.js",
+   "version": "16.5.3",
+   "command": "next build",
+   "do": "Don't start a second build in the same folder; if you need two, give each its own `distDir`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both builds finish with their own pages; 1.58 s for both together, 2.55 s one after the other.",
+    "rounds": 22,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "wrong-result",
+    "says": "One of the two waits up to one second for the lock and then stops with an error (4 of 22 rounds). If the other ends within that second, it starts over in the same `.next`: in 13 of 22 rounds the first said success while its pages were already deleted. After the second one ended, everything was there.",
+    "rounds": 22,
+    "bad": 17
+   },
+   "beside": [
+    {
+     "with": "`next dev`, same folder",
+     "verdict": "safe",
+     "says": "The dev server kept serving and every build was complete.",
+     "rounds": 13,
+     "bad": 0
+    },
+    {
+     "with": "`next start`, same folder",
+     "verdict": "breaks",
+     "says": "While the build runs, the running server answers 500 for script files; after the build the same pages loaded again.",
+     "rounds": 13,
+     "bad": 13
+    }
+   ],
+   "messages": [
+    "⨯ Another next build process is already running."
+   ],
+   "tried": "Own `distDir` for the second build: 0 of 10 rounds wrong, against 17 of 22.",
+   "shares": [
+    "`.next/lock`",
+    "`.next` (rewritten by every build)"
+   ],
+   "read": [
+    "The one second is `MAX_RETRY_MS` in `next/dist/build/lockfile.js`.",
+    "The 'success but files gone' case needs the first build to end within about a second of the second start; our test build is short, so it happens more often here than with a long one."
+   ],
+   "notes": [
+    "Times were taken on a busy computer (load 26 to 82 on 18 cores) with each tool limited to 2 threads: compare them only with each other. Compared were `BUILD_ID` and the finished HTML pages, not all of `.next`."
+   ],
+   "docs": [
+    "https://nextjs.org/docs/app/api-reference/cli/next",
+    "https://nextjs.org/docs/app/guides/upgrading/version-16"
+   ],
+   "scripts": [
+    "scripts/js-build-run.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Next.js dev server",
+   "version": "16.5.3",
+   "command": "next dev",
+   "do": "One dev server per folder: use the running one; in several worktrees leave `-p` away or give each its own port.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "The second server takes the next port and says so; both serve their own project. The usual port showed the second folder in 3 of 21 rounds.",
+    "rounds": 21,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "The second server prints an address and 'Ready', and then stops because another one is running; the message names the first one's address.",
+    "rounds": 21,
+    "bad": 21
+   },
+   "beside": [
+    {
+     "with": "a second folder with the same `-p`",
+     "verdict": "breaks",
+     "says": "With a port given, by `-p`, Next.js doesn't look for another one and stops.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`next build`, same folder",
+     "verdict": "safe",
+     "says": "See `next build`.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "⨯ Another next dev server is already running.\n\n- Local:        http://localhost:3000\n- PID:          1234\n- Dir:          /path/to/project\n- Log:          .next/dev/logs/next-development.log",
+    "⚠ Port 3000 is in use by process 1234, using available port 3001 instead.",
+    "⨯ Failed to start server\nError: listen EADDRINUSE: address already in use :::3000"
+   ],
+   "tried": "No `-p` in two folders: 0 of 12 rounds wrong, against 10 of 10 with the same `-p`.",
+   "shares": [
+    "port 3000 and the ones after it",
+    "`.next/dev/lock`"
+   ],
+   "read": [
+    "A port from the variable PORT counts as given, like `-p`.",
+    "It gives up after 10 further ports."
+   ],
+   "notes": [
+    "For the test the default port 3000 was replaced by 8710 in the installed copy of Next.js; the messages above are shown with the usual ports."
+   ],
+   "docs": [
+    "https://nextjs.org/docs/app/api-reference/cli/next",
+    "https://nextjs.org/docs/app/guides/upgrading/version-16"
+   ],
+   "scripts": [
+    "scripts/js-build-run.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "webpack",
+   "version": "5.114.5 (webpack-cli 8.0.0)",
+   "command": "webpack --mode production",
+   "do": "Give each mode its own `output.path` when `output.clean` is on.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both builds finish with their own complete result; 1.04 s for both together, 1.79 s one after the other.",
+    "rounds": 20,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Not one wrong result in 20 rounds with the same mode, `output.clean` and the file cache; there is no lock and no message.",
+    "rounds": 20,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`webpack --mode development`, same folder",
+     "verdict": "wrong-result",
+     "says": "With `output.clean: true` one build can delete the other's files: in 2 of 20 rounds a build said success although all its files were gone.",
+     "rounds": 20,
+     "bad": 2
+    },
+    {
+     "with": "`webpack serve`, same folder",
+     "verdict": "safe",
+     "says": "The dev server kept serving and every build was complete.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "tried": "Own `output.path` per mode: 0 of 10 rounds wrong. (With only 2 of 20 wrong before, 10 good rounds alone prove little; the two no longer share a folder.)",
+   "shares": [
+    "`output.path`",
+    "`node_modules/.cache/webpack`"
+   ],
+   "read": [
+    "The docs: the cache's name contains the mode by default, so two modes don't share one cache."
+   ],
+   "notes": [
+    "Times were taken on a busy computer (load 26 to 82 on 18 cores) with each tool limited to 2 threads: compare them only with each other."
+   ],
+   "docs": [
+    "https://webpack.js.org/configuration/output/",
+    "https://webpack.js.org/configuration/cache/"
+   ],
+   "scripts": [
+    "scripts/js-build-run.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "webpack-dev-server",
+   "version": "6.4.1",
+   "command": "webpack serve",
+   "do": "Give each worktree its own `--port`, or its own `WEBPACK_DEV_SERVER_BASE_PORT`.",
+   "two_folders": {
+    "verdict": "breaks",
+    "says": "Started one after the other, the second takes the next port. Started at the same moment, both can find the same port free, and one stops with `EADDRINUSE` (3 of 4 such rounds on a busy computer, 0 of 3 on a quieter one; 0 of 14 otherwise).",
+    "rounds": 21,
+    "bad": 3
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Two servers on two ports, both complete, in all 21 rounds; the crash on simultaneous start didn't show here but can't be excluded.",
+    "rounds": 21,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "a second folder with the same `--port`",
+     "verdict": "breaks",
+     "says": "The second server stops.",
+     "rounds": 10,
+     "bad": 10
+    }
+   ],
+   "messages": [
+    "[webpack-cli] ✖ Error: listen EADDRINUSE: address already in use :::8080"
+   ],
+   "tried": "Own `WEBPACK_DEV_SERVER_BASE_PORT`: 0 of 12 rounds wrong, against 3 of 12 in the same series. A second small script with two bare servers lost one in 34 of 60 starts at the same moment, and in 20 of 20 when the second started 30 ms later.",
+   "shares": [
+    "port 8080 and the ones after it"
+   ],
+   "read": [
+    "The default 8080; measured with `WEBPACK_DEV_SERVER_BASE_PORT=8710`.",
+    "`WEBPACK_DEV_SERVER_BASE_PORT` was found in the source; we did not find it on the docs page above."
+   ],
+   "docs": [
+    "https://webpack.js.org/configuration/dev-server/"
+   ],
+   "scripts": [
+    "scripts/js-build-run.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "tsup",
+   "version": "9.0.0 (esbuild 0.28.2)",
+   "command": "tsup (clean, dts, esm and cjs)",
+   "do": "Never build the same package twice at once with clean on; give the second build its own `outDir`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both builds finish with their own complete result; 1.02 s for both together, 2.04 s one after the other.",
+    "rounds": 30,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "wrong-result",
+    "says": "With `clean: true` they delete each other's files: in 6 of 30 rounds the first said success although files were missing at that moment, in 6 one stopped with `ENOENT` (one round had both).",
+    "rounds": 30,
+    "bad": 11
+   },
+   "messages": [
+    "Error: ENOENT: no such file or directory, unlink '/path/to/project/dist/e11.js'"
+   ],
+   "tried": "Own `outDir`: 0 of 10 rounds wrong, against 11 of 30.",
+   "shares": [
+    "dist"
+   ],
+   "read": [
+    "esbuild alone (its command line and its server) was not measured."
+   ],
+   "notes": [
+    "Times were taken on a busy computer (load 26 to 82 on 18 cores) with each tool limited to 2 threads: compare them only with each other."
+   ],
+   "docs": [
+    "https://tsup.egoist.dev/"
+   ],
+   "scripts": [
+    "scripts/js-build-run.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  }
+ ]
+}

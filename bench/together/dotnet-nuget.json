@@ -1,0 +1,285 @@
+{
+ "name": "dotnet build, test, restore, run, NuGet",
+ "title": "Two dotnet build, test or restore runs at once, measured",
+ "heading": "Can two dotnet commands run at the same time?",
+ "description": "Yes in two folders, and nearly always in one. What breaks: one port in launchSettings.json, one package version from two worktrees, a deleted TMPDIR.",
+ "answer": [
+  "Yes. Two folders went well with `dotnet build`, `dotnet test` and `dotnet restore`, and in one folder 1 of 60 double builds failed.",
+  "What breaks is what worktrees have in common: the port in `launchSettings.json`, a package of your own that both pack with the same version, and a `TMPDIR` that somebody deletes afterwards."
+ ],
+ "related": [],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "dotnet build",
+   "version": "11.0.101 (.NET 11)",
+   "command": "dotnet build",
+   "do": "Two folders are fine; in one folder let one build finish first, and after a file was saved during a build run `dotnet build --no-incremental` once.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both programs were right in every round. Together 13.7 s against 11.9 s one after the other, each build limited to 2 cores: no time won on this busy computer.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "Usually both succeed, even with everything deleted before. One of 60 rounds failed: error MSB3030, the file `obj/Debug/net11.0/apphost` was not found. The `next build` alone worked each time.",
+    "rounds": 60,
+    "bad": 1
+   },
+   "beside": [
+    {
+     "with": "`dotnet build -c Release`, same folder",
+     "verdict": "safe",
+     "says": "Debug and Release at once, everything deleted before: both succeeded.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`dotnet build`, same folder, one file changed before",
+     "verdict": "slower",
+     "says": "Both succeeded; in some rounds one waited with warning MSB3026 (file in use, retry after 1 second).",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`dotnet test --no-build`, same folder",
+     "verdict": "safe",
+     "says": "A build that started 0.5 to 3 seconds after the tests disturbed neither; all 13 tests ran.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "a source file saved while the build runs",
+     "verdict": "wrong-result",
+     "says": "The next `dotnet build` says it succeeded and keeps the old program, because the output is newer than the change; so does the one after it. 9 of 45 with one build at a time, 2 of 20 when a second build started right after the change. `dotnet build --no-incremental` repaired it (9 of 9).",
+     "rounds": 65,
+     "bad": 11
+    },
+    {
+     "with": "`dotnet build-server shutdown` in another folder",
+     "verdict": "safe",
+     "says": "No build failed when the servers were told to stop 1 to 5 seconds after it began.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "an earlier build whose `TMPDIR` was deleted since",
+     "verdict": "breaks",
+     "says": "The next `dotnet restore` in another folder ended with exit code 1 and printed nothing; the command after it worked.",
+     "rounds": 15,
+     "bad": 15
+    }
+   ],
+   "messages": [
+    "MSBuild server unavailable: could not connect to the server within the timeout window; the server may have failed to start. Falling back to an in-process build."
+   ],
+   "tried": "`--artifacts-path` with a folder for each build: 10 of 10 rounds fine in the same source folder, and no bin or obj left there. The message above came in 9 of 10 rounds of two folders; it is harmless but costs about a second (2.0 s with it, 0.8 s with `DOTNET_CLI_USE_MSBUILD_SERVER=false`, which never showed it). For a `TMPDIR` that will be deleted: `DOTNET_CLI_USE_MSBUILD_SERVER=false` (15 of 15 fine), or `MSBUILDNODEHANDSHAKESALT` set to a value of the session's own (14 of 14 fine, but every session then leaves an MSBuild server of its own behind, which a plain `dotnet build-server shutdown` doesn't find: 10 were left after 10 rounds).",
+   "shares": [
+    "MSBuild server, one for each SDK and user (new as the default in SDK 11)",
+    "C# compiler server (VBCSCompiler), one for each SDK and user",
+    "`~/.nuget/packages`",
+    "bin/ and obj/ of the folder"
+   ],
+   "read": [
+    "The MSBuild server is on by default since SDK 11 and serves one build at a time; a second one runs in its own process (MSBuild's documentation).",
+    "On Windows a running program locks its file, so a build beside `dotnet run` can fail there; only macOS was measured."
+   ],
+   "notes": [
+    "Measured with `-m:2` and `DOTNET_PROCESSOR_COUNT=2` on a busy computer; with all cores a race may show more often.",
+    "After the builds two servers stay, about 690 MB together, no matter whether two folders built one after the other or at once. With `--disable-build-servers` together 25.9 s instead of 34.4 s one after the other, so about twice as slow as with servers."
+   ],
+   "again": "the silent exit 1 after a deleted `TMPDIR` 5 of 5, without the server 0 of 5, with a salt 0 of 10; the old program kept in 0 of 10, 4 of 20 and 2 of 5 rounds. Two builds in one folder: 0 of 20 failed, but in 10 of these rounds each build took about 35 seconds instead of 2 to 4; that didn't come back in 10 more rounds and we don't know why.",
+   "docs": [
+    "https://learn.microsoft.com/dotnet/core/whats-new/dotnet-11/sdk",
+    "https://learn.microsoft.com/dotnet/core/tools/dotnet-build",
+    "https://learn.microsoft.com/dotnet/core/tools/dotnet-build-server",
+    "https://learn.microsoft.com/dotnet/core/sdk/artifacts-output",
+    "https://github.com/dotnet/msbuild/issues/13594"
+   ],
+   "scripts": [
+    "scripts/dotnet-together.py",
+    "scripts/dotnet-server-lost-tmpdir.sh"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "dotnet test",
+   "version": "11.0.101 (.NET 11), xunit 2.9.3, Microsoft.NET.Test.Sdk 17.14.1",
+   "command": "dotnet test",
+   "do": "Build once, then run several `dotnet test --no-build`; never clean beside it, and let tests ask for port 0.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "All 13 tests ran in both folders in every round; 6.1 s together against 12.4 s one after the other.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "With `--no-build` and also after a source change: both ran all 13 tests. After a change some runs waited with warning MSB3026 (file in use, retry after 1 second).",
+    "rounds": 20,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`dotnet clean`, same folder",
+     "verdict": "breaks",
+     "says": "The test run fails with CS0006 (Metadata file could not be found) or with tests that can't load their library.",
+     "rounds": 15,
+     "bad": 8
+    },
+    {
+     "with": "tests that open a fixed port, two folders",
+     "verdict": "breaks",
+     "says": "One of the two fails with SocketException: Address already in use.",
+     "rounds": 10,
+     "bad": 7
+    }
+   ],
+   "messages": [
+    "System.Net.Sockets.SocketException : Address already in use"
+   ],
+   "tried": "`--no-build`: 10 of 10 rounds fine in the same folder. Port 0 was not tried.",
+   "shares": [
+    "bin/ and obj/ of the folder",
+    "ports that the tests open"
+   ],
+   "notes": [
+    "Measured with `-m:2` and `DOTNET_PROCESSOR_COUNT=2` on a busy computer; with all cores a race may show more often."
+   ],
+   "again": "`dotnet clean` beside the tests broke them in 1 of 5 rounds.",
+   "docs": [
+    "https://learn.microsoft.com/dotnet/core/tools/dotnet-test",
+    "https://learn.microsoft.com/dotnet/core/tools/dotnet-test-vstest"
+   ],
+   "scripts": [
+    "scripts/dotnet-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "dotnet restore (NuGet)",
+   "version": "11.0.101 (.NET 11)",
+   "command": "dotnet restore",
+   "do": "If sessions have a `TMPDIR` of their own, set `NUGET_SCRATCH` to one folder for all; if you test packages you packed yourself, give each worktree its own `NUGET_PACKAGES` or version.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Also with an empty package folder, when both download the same packages: no failure, and the builds after it worked.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "No failure in 10 rounds. NuGet's documentation warns against it: it doesn't lock a project.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`dotnet restore` with another `TMPDIR`, empty package folder",
+     "verdict": "breaks",
+     "says": "NuGet keeps its locks in the temporary folder. With a `TMPDIR` for each run they don't see each other: errors such as Could not find file, Directory not empty or being used by another process. The next run alone worked.",
+     "rounds": 15,
+     "bad": 5
+    },
+    {
+     "with": "`dotnet nuget locals all --clear` in another folder",
+     "verdict": "breaks",
+     "says": "The build in the first folder fails with NETSDK1064 (package was not found) or CS0006; the `next build` alone works.",
+     "rounds": 15,
+     "bad": 8
+    },
+    {
+     "with": "the same package version packed in two worktrees",
+     "verdict": "wrong-result",
+     "says": "Both pack Lib 1.0.0 into feeds of their own; one of the two programs then silently runs the other worktree's library, because `~/.nuget/packages` holds one copy for each version.",
+     "rounds": 15,
+     "bad": 15
+    }
+   ],
+   "messages": [
+    "error NETSDK1064: Package Newtonsoft.Json, version 13.0.3 was not found. It might have been deleted since NuGet restore."
+   ],
+   "tried": "`NUGET_SCRATCH` the same for both: 0 of 15 rounds failed instead of 5 of 15. `NUGET_PACKAGES` for each worktree: 0 of 15 wrong programs instead of 15 of 15.",
+   "shares": [
+    "`~/.nuget/packages`",
+    "the HTTP cache of NuGet",
+    "`$TMPDIR/NuGetScratch` (the locks)"
+   ],
+   "read": [
+    "NuGet's documentation: all processes must share the same temp (NuGetScratch) directory, and two processes that restore the same project at the same time can have problems even then."
+   ],
+   "notes": [
+    "Measured with `-m:2` and `DOTNET_PROCESSOR_COUNT=2` on a busy computer; with all cores a race may show more often."
+   ],
+   "again": "another `TMPDIR` 0 of 5 rounds failed (first run 5 of 10), cache cleared beside a build 2 of 5, the other worktree's library 5 of 5.",
+   "docs": [
+    "https://learn.microsoft.com/nuget/consume-packages/managing-the-global-packages-and-cache-folders"
+   ],
+   "scripts": [
+    "scripts/dotnet-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "dotnet run (ASP.NET Core)",
+   "version": "11.0.101 (.NET 11)",
+   "command": "dotnet run",
+   "do": "`dotnet run -- --urls http://127.0.0.1:<another port>`",
+   "two_folders": {
+    "verdict": "breaks",
+    "says": "The port stands in `Properties/launchSettings.json`, which every worktree has: the second one ends with exit code 134, and its address shows the first worktree's program.",
+    "rounds": 15,
+    "bad": 15
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Not measured; the port is the same, so the same is to be expected."
+   },
+   "messages": [
+    "Failed to bind to address http://127.0.0.1:8810: address already in use."
+   ],
+   "tried": "`-- --urls`: 15 of 15 fine. `--no-launch-profile` with `ASPNETCORE_URLS`: 15 of 15 fine. `ASPNETCORE_URLS` alone does not help (0 of 15): the launch profile overrides it.",
+   "shares": [
+    "the port in `Properties/launchSettings.json`"
+   ],
+   "again": "the same in 5 of 5 rounds for each of the four ways.",
+   "docs": [
+    "https://learn.microsoft.com/dotnet/core/tools/dotnet-run"
+   ],
+   "scripts": [
+    "scripts/dotnet-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "dotnet tool install --global",
+   "version": "11.0.101 (.NET 11)",
+   "command": "dotnet tool install --global <tool>",
+   "do": "Nothing to do.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Two different tools at the same time: both were installed and listed.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "The same tool twice at the same time: both commands succeeded and the tool was listed.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "shares": [
+    "`~/.dotnet/tools`"
+   ],
+   "docs": [
+    "https://learn.microsoft.com/dotnet/core/tools/dotnet-tool-install"
+   ],
+   "scripts": [
+    "scripts/dotnet-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  }
+ ]
+}

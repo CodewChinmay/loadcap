@@ -1,0 +1,227 @@
+<!doctype html>
+<!-- made by scripts/together.py from bench/together/: change it there -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two go build or go test runs at once, and golangci-lint</title>
+<meta name="description" content="go build, go test and gopls share their cache safely. Two runs with one -coverprofile file damage it, and golangci-lint gives up after 5 seconds.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/run-two-at-once/go-golangci-lint/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/go-golangci-lint/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Two go build or go test runs at once, and golangci-lint">
+<meta property="og:description" content="go build, go test and gopls share their cache safely. Two runs with one -coverprofile file damage it, and golangci-lint gives up after 5 seconds.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Can I run two of these at the same time? Measured for npm, cargo, pytest, git and more: works, waits, fails or a wrong result.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Can two Go commands run at the same time?",
+  "description": "go build, go test and gopls share their cache safely. Two runs with one -coverprofile file damage it, and golangci-lint gives up after 5 seconds.",
+  "url": "https://ibrahem-al.github.io/loadcap/run-two-at-once/go-golangci-lint/",
+  "image": "https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Can two Go commands run at the same time?</h1>
+<div class="answer">
+<p>Yes: <code>go build</code>, <code>go test</code>, <code>go vet</code> and gopls gave right results in two worktrees and in one folder.</p>
+<p>Two exceptions. Runs of different packages that write one <code class="flag">-coverprofile</code> file damage it and still say ok. And golangci-lint has one lock for all your projects: a second run gives up after about 5 seconds, in another worktree too.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#go-build">go build</a></li>
+<li><a href="#go-test">go test</a></li>
+<li><a href="#go-get-go-mod-tidy">go get, go mod tidy</a></li>
+<li><a href="#golangci-lint">golangci-lint</a></li>
+<li><a href="#gopls">gopls</a></li>
+<li><a href="#how-to-read">How to read this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="go-build">go build</h2>
+<p class="meta"><code>go build -o shop ./cmd/shop</code>, version 1.27.5</p>
+<p><strong>What to do.</strong> Just run them; add <code class="flag">-trimpath</code> if you build the same code in many worktrees, so that they can reuse each other’s packages.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Two git worktrees with one shared build cache build at the same time without waiting; both programs were always the same as from a build alone.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Both succeed; when the two builds write different versions to the same output file, the last one wins (5 of 10 each) and the file was a whole, working program each time.</td></tr>
+<tr><th scope="row">Beside it: <code>go generate</code> (stringer)</th><td data-l="Verdict"><b class="v safe">Works</b></td><td>0 of 30 builds failed beside 10 runs of <code>go generate</code> that rewrote a file of the package; stringer writes the file directly, so a build could in principle meet a half-written one.</td></tr>
+<tr><th scope="row">Beside it: <code>go test</code> and <code>go vet</code>, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>All three succeeded in every round; together 4.62 s instead of 8.30 s one after the other.</td></tr>
+<tr><th scope="row">Beside it: <code>go clean -cache</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>8 of 10 rounds bad</span></td><td>The build fails because cached packages disappear under it; the <code>next build</code> alone works.</td></tr>
+<tr><th scope="row">Beside it: <code>go clean -modcache</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The build fails because the modules' source disappears; the <code>next build</code> alone works once the modules are there again. Once <code>go clean</code> itself failed with 'directory not empty'.</td></tr>
+</tbody></table></div>
+<h3>What helped, tried by us</h3>
+<p><code>-trimpath -buildvcs=false</code>: a second worktree built after the first needed 0.40 instead of 1.66 processor seconds and gave the same binary; started at exactly the same moment it saves little (3.33 against 3.78 processor seconds for both), because neither finds the other’s results yet.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>GOCACHE</code> (build cache); <code>GOMODCACHE</code> (module cache).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation says: "The cache is safe for concurrent invocations of the go command."</li>
+<li>The standard library was already in the build cache in every round.</li>
+</ul>
+<p><strong>About the measurement:</strong> Each command was held to one core (<code>GOMAXPROCS=1</code>, <code>-p=1</code>), on a computer busy with other work: compare the seconds with each other only. After the last round <code>GODEBUG=gocacheverify=1</code> rebuilt everything and found the cache right.</p>
+<p><strong>Documentation and source:</strong> <a href="https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching">pkg.go.dev/cmd/go#hdr-Build_and_test_caching</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/go-twice.py">go-twice.py</a>.</p>
+</details>
+
+<h2 id="go-test">go test</h2>
+<p class="meta"><code>go test -coverprofile=cover.out ./...</code>, version 1.27.5</p>
+<p><strong>What to do.</strong> Give every run its own profile file, and let tests listen on port 0 and write to <code>t.TempDir()</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td><code>go test ./...</code> in two worktrees: every run passed; together 16.5 s instead of 26.5 s one after the other. Tests that use a fixed port are another case, see below.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>11 of 20 rounds bad</span></td><td>With the same <code class="flag">-coverprofile</code> file and different packages, both say ok (exit 0) and the profile was damaged every time; with the same packages in both runs, 1 time in 10.</td></tr>
+<tr><th scope="row">Beside it: <code>go test</code> with another <code class="flag">-coverprofile</code> file, same folder</th><td data-l="Verdict"><b class="v safe">Works</b></td><td>0 of 10 rounds bad, both profiles right.</td></tr>
+<tr><th scope="row">Beside it: <code>go test ./...</code> in the same folder, without <code class="flag">-coverprofile</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both passed every time, but started together both do the work: 25 processor seconds instead of 12 one after the other.</td></tr>
+<tr><th scope="row">Beside it: <code>go test</code> in a second worktree, a test listens on a fixed port</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The test’s own fault: one of the two failed every time with 'address already in use'; with port 0 none did (0 of 10).</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>cover: line "1 0" doesn't match expected format: couldn't find a before NumStmt</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Two different <code class="flag">-coverprofile</code> files: 0 of 10 bad instead of 10 of 10. Port 0 instead of a fixed port: 0 of 10 bad instead of 10 of 10.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the <code class="flag">-coverprofile</code> file; <code>GOCACHE</code> (build and test results); every port and path your tests fix.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation of <code class="flag">-coverprofile</code> doesn’t mention two runs with one file.</li>
+<li><a href="https://github.com/golang/go/issues/70441">golang/go#70441</a> (closed): somebody had a stray line in the profile now and then; the cause was two builds at once with one output folder.</li>
+</ul>
+<p><strong>About the measurement:</strong> The message comes later, from <code>go tool cover</code>, and its wording depends on where the lines were cut. In a smaller example (24 rounds with default settings) the profile was mixed in 12; in 6 of those <code>go tool cover</code> accepted it and printed a total although blocks were missing. With a fixed port the message is: listen tcp 127.0.0.1:8760: bind: address already in use. Each command was held to one core (<code>GOMAXPROCS=1</code>, <code>-p=1</code>), on a computer busy with other work: compare the seconds with each other only.</p>
+<p><strong>Documentation and source:</strong> <a href="https://pkg.go.dev/cmd/go#hdr-Testing_flags">pkg.go.dev/cmd/go#hdr-Testing_flags</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/go-twice.py">go-twice.py</a>.</p>
+</details>
+
+<h2 id="go-get-go-mod-tidy">go get, go mod tidy</h2>
+<p class="meta"><code>go get github.com/google/uuid@v1.6.0</code>, version 1.27.5</p>
+<p><strong>What to do.</strong> Run the failed command again, or name all modules in one <code>go get</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td><code>go get</code> itself was not tried in two folders; each has its own <code>go.mod</code>, only the module cache is shared (see <code>go mod download</code> below).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>9 of 10 rounds bad</span></td><td>Two <code>go get</code> at once: in 9 of 10 rounds one stopped with an error and its module was not added; nothing was ever lost without an error.</td></tr>
+<tr><th scope="row">Beside it: <code>go mod tidy</code></th><td data-l="Verdict"><b class="v breaks">Fails</b></td><td>One of the two stopped with the same error in 10 of 10 rounds.</td></tr>
+<tr><th scope="row">Beside it: <code>go mod download</code> from a second folder, one empty module cache</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Two <code>go mod download</code> of six modules at once, from a local proxy: no failure, and the cache was complete.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>go: updating go.mod: existing contents have changed since last read</code></pre>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>go.mod</code>; <code>go.sum</code>; <code>GOMODCACHE</code> (module cache).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The source of the go command explains it as a choice: it fails instead of merging the two changes (<code>src/cmd/go/internal/modload/init.go</code>).</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://go.dev/ref/mod#go-get">go.dev/ref/mod#go-get</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/go-twice.py">go-twice.py</a>.</p>
+</details>
+
+<h2 id="golangci-lint">golangci-lint</h2>
+<p class="meta"><code>golangci-lint run ./...</code>, version 2.16.0</p>
+<p><strong>What to do.</strong> Set <code>run.allow-serial-runners: true</code> (they take turns) or <code>run.allow-parallel-runners: true</code> (both work at once) in <code>.golangci.yml</code>, or use the flags of the same name.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The lock is one file in the temporary folder for all projects of the user: the second run waits about 5 seconds and gives up with exit code 3, also in another worktree. A run that ends within these 5 seconds isn’t noticed.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The same: one of the two gave up after about 5 seconds each time.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Error: parallel golangci-lint is running</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code class="flag">--allow-serial-runners</code>: 0 of 10 rounds bad, 16.5 s for both; <code class="flag">--allow-parallel-runners</code>: 0 of 10 bad in two worktrees (9.8 s) and 0 of 10 in one folder (14.5 s); every finding was reported each time. One run alone took 12.7 s. Both entries in <code>.golangci.yml</code> were tried too, with the lock file held by another program: <code>allow-serial-runners</code> waited (more than 9 s) until it was free, <code>allow-parallel-runners</code> started at once.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>$TMPDIR/golangci-lint.lock</code>; <code>GOLANGCI_LINT_CACHE</code>; <code>GOCACHE</code> (build cache).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>An open report from 2021 (issue 1769) says "Failed to get persisted facts" with <code class="flag">--allow-parallel-runners</code>; not seen in 20 rounds here.</li>
+</ul>
+<p><strong>About the measurement:</strong> Measured twice, 10 rounds each, once with a project without findings and once with 40; both gave the same picture, the seconds are those of the second. Each command was held to one core (<code>GOMAXPROCS=1</code>, <code>-p=1</code>), on a computer busy with other work: compare the seconds with each other only.</p>
+<p><strong>Documentation and source:</strong> <a href="https://golangci-lint.run/docs/configuration/file/">golangci-lint.run/docs/configuration/file</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/go-twice.py">go-twice.py</a>.</p>
+</details>
+
+<h2 id="gopls">gopls</h2>
+<p class="meta"><code>gopls (one per editor)</code>, version 0.25.0</p>
+<p><strong>What to do.</strong> Just open both; the memory adds up, about 370 MB each for this small project.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>One gopls for each of two worktrees: all answers were right; 729 MB for both together against 390 MB for one.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Two gopls in one folder: all answers were right, 721 MB together.</td></tr>
+<tr><th scope="row">Beside it: <code>go build</code> and <code>go test</code> in the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Builds and tests passed and gopls answered correctly.</td></tr>
+<tr><th scope="row">Beside it: two editors on one shared daemon (<code>-remote=unix;...</code>)</th><td data-l="Verdict"><b class="v unknown">Unclear</b> <span>1 of 10 rounds bad</span></td><td>593 MB together instead of 729 MB. In 1 of 10 rounds the editors got no answer at all; the trial may have connected before the daemon was ready, so this is not shown to be a fault of gopls.</td></tr>
+</tbody></table></div>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>GOCACHE</code> (build cache); gopls' own cache folder.</p>
+<p><strong>About the measurement:</strong> Driven by a small script that speaks the editor protocol, not by a real editor. Each gopls was held to one core (<code>GOMAXPROCS=1</code>).</p>
+<p><strong>Documentation and source:</strong> <a href="https://go.dev/gopls/daemon">go.dev/gopls/daemon</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/go-twice.py">go-twice.py</a>.</p>
+</details>
+
+<h2 id="how-to-read">How to read this</h2>
+<p>Each round started two commands at the same moment or shortly after each other, on one Mac that was busy with other work, with small projects. We compared exit codes and results with a run alone. “None of 10 rounds bad” means that we didn’t see it fail. It is no promise: a fault that shows in one of ten pairs stays hidden in 10 rounds one time in three. Nothing here was tried on Linux or Windows.</p>
+<p><a href="/loadcap/run-two-at-once/">All tools in one table</a>, with <a href="/loadcap/run-two-at-once/#how-we-measured">how we measured and what we didn’t</a>. The numbers of this page are in <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/go-golangci-lint.json">go-golangci-lint.json</a>. If one is wrong, or your version behaves differently, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">change it there</a>.</p>
+
+<p>More on this: <a href="/loadcap/go-test-parallel-packages/">Why go test <span class="flag">-parallel 1</span> still runs packages in parallel</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Mostly you don’t need it here: a folder, a port or an output of its own solves the problem. If two commands must share a folder, <a href="/loadcap/run-two-at-once/#loadcap">loadcap can make them take turns</a>, and so can a lock file. It doesn’t know what a tool shares, and it can’t hold back a command that was started without it.</p>
+</section>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>
