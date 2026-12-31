@@ -496,6 +496,10 @@ class JobsMixin(object):
                                  source=src_)
             self.schedule()     # (those behind it move up)
             return self.control(j)
+        if self.plain_run(j) and not (j["exited"] or j["released"] or jid in self._stops) and self._proc_stopped(j):
+            # The command of a `loadcap run` has just ended by itself. How, is told in a moment, or check_jobs sees to it: marked paused,
+            # it would be taken for one that somebody stopped, and a Resume would run it a second time.
+            return self.control(j)
         if self._proc_stopped(j) or (j["exited"] and not self._lingering(j)) or j["released"]:
             # nothing is running that could confirm (process gone, or a cloud runtime that was released
             # and is only now being relaunched)
