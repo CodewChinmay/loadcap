@@ -16,7 +16,7 @@ look: start and change nothing. If they say no, stop, and say that commands go o
 uname -s; which loadcap brew pipx uv
 ```
 
-What isn't found may still be in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`: look there too, and use the full path.
+What isn't found may still be in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` or `/opt/local/bin`: look there too, and use the full path.
 
 - **Not macOS or Linux, or a cloud session:** stop. The plugin's hook doesn't work on Windows, and in the cloud there is
   nothing to share.

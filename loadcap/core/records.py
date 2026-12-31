@@ -8,9 +8,6 @@ from .validate import (ApiError, as_list, clean_baseline, clean_health_item, cle
 
 
 class RecordsMixin(object):
-    """Research records a session posts: tabs, idea, plan, health, facts, recaps, decisions, events,
-    metrics, versions, baselines and panels."""
-
     # ------------------------------------------------------------------ tabs
     def create_tab(self, b):
         sid = b.get("session_id")
@@ -44,15 +41,21 @@ class RecordsMixin(object):
 
     # A list can be sent as it is or inside an object: {"plan": [...]} or {"steps": [...]} for the plan,
     # {"health": [...]} or {"rows": [...]} for health, and {"facts": [...]} for facts (recaps read
-    # {"items": [...]}). "private": true on that object holds for every item in it (it used to be dropped,
-    # and the items were published).
+    # {"items": [...]}). "private": true on that object holds for every item in it. An object without the
+    # list is an error: taken as an empty list, it would delete what is stored.
+    @staticmethod
+    def _unwrapped(b, *names):
+        """-> (the list, does "private": true hold for all of it?)"""
+        if not isinstance(b, dict):
+            return as_list(b, names[0]), False
+        if not any(n in b for n in names):
+            raise ApiError(400, 'expected a list, or {"%s": [...]}' % names[0])
+        return as_list(next((b[n] for n in names if b.get(n)), []), names[0]), bool(b.get("private"))
+
     def set_plan(self, tid, b):
-        wrap = False
-        if isinstance(b, dict):
-            wrap = bool(b.get("private"))
-            b = b.get("plan") or b.get("steps") or []
+        b, wrap = self._unwrapped(b, "plan", "steps")
         steps = []
-        for s in as_list(b, "plan"):
+        for s in b:
             if isinstance(s, str):
                 s = {"step": s}
             if not isinstance(s, dict):
@@ -61,26 +64,20 @@ class RecordsMixin(object):
         return self.tab_set(tid, "plan", steps)
 
     def set_health(self, tid, b):
-        wrap = False
-        if isinstance(b, dict):
-            wrap = bool(b.get("private"))
-            b = b.get("health") or b.get("rows") or []
+        b, wrap = self._unwrapped(b, "health", "rows")
         rows = []
         t = now()
-        for r in as_list(b, "health"):
+        for r in b:
             if not isinstance(r, dict):
                 raise ApiError(400, "each health row must be an object")
             rows.append(clean_health_item(dict(r, checked_at=t, private=wrap or r.get("private"))))
         return self.tab_set(tid, "health", rows)
 
     def set_facts(self, tid, b):
-        wrap = False
-        if isinstance(b, dict):
-            wrap = bool(b.get("private"))
-            b = b.get("facts") or []
+        b, wrap = self._unwrapped(b, "facts")
         return self.tab_set(tid, "facts", [{"label": text(f.get("label"), 300), "value": scalar(f.get("value")),
                                             "source": src(f.get("source")), "private": wrap or bool(f.get("private"))}
-                                           for f in as_list(b, "facts") if isinstance(f, dict)])
+                                           for f in b if isinstance(f, dict)])
 
     def add_recap(self, tid, b):
         self.tab(tid)
@@ -124,7 +121,7 @@ class RecordsMixin(object):
         if isinstance(b, dict):
             # {private: true, metrics: [...]}: what holds for the envelope holds for every metric in it,
             # and so does the envelope's owner (session_id, tab_id, job_id) for a metric that names none:
-            # it used to be dropped, and a batch of a private session was stored as nobody's, in public
+            # stored as nobody's, a batch of a private session would be public
             if isinstance(b.get("metrics"), list):
                 private = bool(b.get("private"))
                 owner = {k: b[k] for k in ("session_id", "tab_id", "job_id") if b.get(k)}
@@ -132,6 +129,8 @@ class RecordsMixin(object):
         items = as_list(b, "metrics")
         if any(not isinstance(m, dict) for m in items):
             raise ApiError(400, "each metric must be an object")
+        if items and all(m.get("name") is None for m in items):
+            raise ApiError(400, 'each metric needs a name: {"name": "loss", "value": 0.5}, or a list of them')
         n = 0
         for m in items:
             if m.get("name") is None:

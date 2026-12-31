@@ -1,8 +1,8 @@
 """Cheap system sampling.
 
-macOS: swap and memory pressure via sysctlbyname (no fork), Apple GPU utilisation via ioreg (sampled less
-often). Linux: swap via psutil, memory pressure from PSI (/proc/pressure/memory) when the kernel has it,
-AMD GPU utilisation from sysfs, NVIDIA from nvidia-smi.
+macOS: swap and memory pressure via sysctlbyname, GPU utilisation from the I/O registry (no fork for either).
+Linux: swap via psutil, memory pressure from PSI (/proc/pressure/memory) when the kernel has it, AMD GPU utilisation
+from sysfs, NVIDIA from nvidia-smi.
 Windows: its low-memory notification.
 RAM and CPU via psutil everywhere.
 """
@@ -12,12 +12,13 @@ import os
 import platform
 import re
 import subprocess
+import threading
 import time
 from pathlib import Path
 
 import psutil
 
-from . import system
+from . import job_cgroup, job_memory, system
 
 MAC = platform.system() == "Darwin"
 LINUX = platform.system() == "Linux"
@@ -63,9 +64,9 @@ PSI_WARN_SOME = 10.0
 PSI_CRITICAL_FULL = 10.0
 
 
-def _psi_memory(path="/proc/pressure/memory"):
+def _psi_memory():
     out = {}
-    with open(path) as f:
+    with open("/proc/pressure/memory") as f:
         for line in f:
             kind, _, rest = line.partition(" ")
             m = re.search(r"avg10=([\d.]+)", rest)
@@ -89,6 +90,54 @@ def pressure_level():
     if system.pressure is not None:
         return system.pressure()
     raise OSError("no memory pressure source on this platform")
+
+
+_gpu = None             # what _gpu_registry needs, once it is loaded
+
+
+def _gpu_open():
+    ref, port = ctypes.c_void_p, ctypes.c_uint32
+    io = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    for f, result, args in (
+            (io.IOServiceMatching, ref, [ctypes.c_char_p]),
+            (io.IOServiceGetMatchingServices, ctypes.c_int, [port, ref, ctypes.POINTER(port)]),
+            (io.IOIteratorNext, port, [port]),
+            (io.IOObjectRelease, ctypes.c_int, [port]),
+            (io.IORegistryEntryCreateCFProperty, ref, [port, ref, ref, port]),
+            (cf.CFStringCreateWithCString, ref, [ref, ctypes.c_char_p, port]),
+            (cf.CFDictionaryGetValue, ref, [ref, ref]),
+            (cf.CFNumberGetValue, ctypes.c_ubyte, [ref, ctypes.c_long, ref]),
+            (cf.CFRelease, None, [ref])):
+        f.restype, f.argtypes = result, args
+    words = [cf.CFStringCreateWithCString(None, w, 0x08000100) for w in (b"PerformanceStatistics", b"Device Utilization %")]
+    return io, cf, words
+
+
+def _gpu_registry():
+    """What `ioreg -c IOAccelerator` says, asked in this process: a program every 6 seconds cost more than all the rest
+    of an idle coordinator. None: no GPU says how busy it is. OSError, AttributeError: this can't be asked here."""
+    global _gpu
+    if _gpu is None:
+        _gpu = _gpu_open()
+    io, cf, (stats, busy) = _gpu
+    found = ctypes.c_uint32()
+    if io.IOServiceGetMatchingServices(0, io.IOServiceMatching(b"IOAccelerator"), ctypes.byref(found)):
+        raise OSError("the I/O registry doesn't answer")
+    value = None
+    while True:
+        gpu = io.IOIteratorNext(found)
+        if not gpu:
+            break
+        entry = io.IORegistryEntryCreateCFProperty(gpu, stats, None, 0) if value is None else None
+        if entry:
+            number, got = cf.CFDictionaryGetValue(entry, busy), ctypes.c_int64()
+            if number and cf.CFNumberGetValue(number, 4, ctypes.byref(got)):        # 4: kCFNumberSInt64Type
+                value = got.value
+            cf.CFRelease(entry)
+        io.IOObjectRelease(gpu)
+    io.IOObjectRelease(found)
+    return value
 
 
 _GPU_RE = re.compile(rb'"Device Utilization %"=(\d+)')
@@ -141,14 +190,20 @@ def _linux_nvidia_gpu_pct():
     return max((v for v in values if v <= 100), default=None)
 
 
-def gpu_pct(max_age=6.0):
-    """Apple GPU utilisation (macOS) or the busiest AMD or NVIDIA GPU (Linux); None if unavailable."""
+def gpu_pct():
+    """Apple GPU utilisation (macOS) or the busiest AMD or NVIDIA GPU (Linux), read every 6 seconds; None if unavailable."""
     if not (MAC or LINUX):
         return None
     now = time.time()
-    if now - _gpu_cache["t"] < max_age:
+    if now - _gpu_cache["t"] < 6.0:
         return _gpu_cache["v"]
     _gpu_cache["t"] = now
+    if MAC:
+        try:
+            _gpu_cache["v"] = _gpu_registry()
+            return _gpu_cache["v"]
+        except (OSError, AttributeError, ValueError):
+            pass
     try:
         if MAC:
             out = subprocess.run(["/usr/sbin/ioreg", "-r", "-d", "1", "-c", "IOAccelerator"],
@@ -160,6 +215,29 @@ def gpu_pct(max_age=6.0):
             _gpu_cache["v"] = max((v for v in readings if v is not None), default=None)
     except Exception:
         _gpu_cache["v"] = None
+    return _gpu_cache["v"]
+
+
+_gpu_asked = None       # the thread that asks on Linux
+
+
+def _gpu_without_waiting():
+    """gpu_pct() for the loop that also guards the memory. nvidia-smi can take seconds, so on Linux a thread of its own
+    asks, and the last value counts meanwhile; none when no answer has come for 15 seconds."""
+    global _gpu_asked
+    if not LINUX:
+        return gpu_pct()
+    age = time.time() - _gpu_cache["t"]
+    if _gpu_asked is None or not _gpu_asked.is_alive():
+        if age >= 6.0:
+            asks = threading.Thread(target=gpu_pct, daemon=True)
+            try:
+                asks.start()
+            except RuntimeError:        # no more threads allowed or no memory: just then the guard needs the rest of the sample
+                return None
+            _gpu_asked = asks
+    elif age > 15.0:
+        return None
     return _gpu_cache["v"]
 
 
@@ -191,12 +269,11 @@ class _VMStatistics64(ctypes.Structure):         # <mach/vm_statistics.h>
 _host = None
 
 
-def _ram_kinds():
-    """macOS: {ram_free_gb: nobody uses it, ram_file_gb: file cache, ram_app_gb: memory of programs, without what is
-    compressed or wired}, for admission (Core._ram_free). {} elsewhere, and when it cannot be read."""
+def _vm_pages():
+    """macOS: its counts of pages, or None when they cannot be read."""
     global _host
     if not MAC or _libc is None:
-        return {}
+        return None
     try:
         if _host is None:
             _libc.mach_host_self.restype = ctypes.c_uint32
@@ -204,22 +281,51 @@ def _ram_kinds():
         s = _VMStatistics64()
         n = ctypes.c_uint32(ctypes.sizeof(s) // 4)
         if _libc.host_statistics64(_host, 4, ctypes.byref(s), ctypes.byref(n)):         # 4: HOST_VM_INFO64
-            return {}
-        gb = os.sysconf("SC_PAGE_SIZE") / 1073741824.0
-        # (speculative pages, read ahead from files, are counted as free and as file cache)
-        return {"ram_free_gb": round(max(0, s.free - s.speculative) * gb, 2), "ram_file_gb": round(s.external * gb, 2),
-                "ram_app_gb": round(s.internal * gb, 2)}
+            return None
+        return s
     except (OSError, AttributeError, ValueError):
+        return None
+
+
+def _ram_kinds():
+    """macOS: {ram_free_gb: nobody uses it, ram_file_gb: file cache, ram_app_gb: memory of programs, without what is
+    compressed or wired}, for admission (Core._ram_free). {} elsewhere, and when it cannot be read."""
+    s = _vm_pages()
+    if s is None:
         return {}
+    gb = job_memory.kernel_page() / 1073741824.0
+    # (speculative pages, read ahead from files, are counted as free and as file cache)
+    return {"ram_free_gb": round(max(0, s.free - s.speculative) * gb, 2), "ram_file_gb": round(s.external * gb, 2),
+            "ram_app_gb": round(s.internal * gb, 2)}
+
+
+def _memory():
+    """(all, available) in bytes. psutil's 'available': macOS free + inactive, which includes memory of running jobs; Linux
+    MemAvailable. In a Linux container that is the whole machine's, so where its own limit leaves less, that counts."""
+    vm = psutil.virtual_memory()
+    if LINUX:
+        try:                # (outside of a container there is no such file here, and "max" is no limit)
+            limit = int(job_cgroup.read(job_cgroup.ROOT, "memory.max"))
+            stat = dict(line.split() for line in job_cgroup.read(job_cgroup.ROOT, "memory.stat").splitlines())
+            used = int(job_cgroup.read(job_cgroup.ROOT, "memory.current")) - sum(
+                int(stat.get(k, 0)) for k in ("active_file", "inactive_file", "slab_reclaimable"))      # (the kernel gives these back)
+            return min(vm.total, limit), min(vm.available, max(0, limit - used))
+        except (OSError, ValueError):
+            pass
+    if MAC and job_memory.kernel_page() != os.sysconf("SC_PAGE_SIZE"):      # (an Intel Python on an Apple chip: psutil finds a quarter)
+        s = _vm_pages()
+        if s is not None:
+            return vm.total, (s.free + s.inactive) * job_memory.kernel_page()
+    return vm.total, vm.available
 
 
 def ram():
     """The free memory in sample(), as it is now."""
-    return dict(_ram_kinds(), ram_available_gb=round(psutil.virtual_memory().available / 1073741824.0, 2))
+    return dict(_ram_kinds(), ram_available_gb=round(_memory()[1] / 1073741824.0, 2))
 
 
 def sample():
-    vm = psutil.virtual_memory()
+    total, available = _memory()
     try:
         swap_total, swap_used = swap_usage_mb()
     except Exception:
@@ -236,13 +342,12 @@ def sample():
         "cpu_pct": cpu_pct(),
         "cores": psutil.cpu_count(logical=True),
         **_ram_kinds(),
-        "ram_total_gb": round(vm.total / 1073741824.0, 2),
-        # psutil 'available': macOS free + inactive, which includes memory of running jobs; Linux MemAvailable
-        "ram_available_gb": round(vm.available / 1073741824.0, 2),
-        "ram_used_pct": round(vm.percent, 1),
+        "ram_total_gb": round(total / 1073741824.0, 2),
+        "ram_available_gb": round(available / 1073741824.0, 2),
+        "ram_used_pct": round(100.0 * (total - available) / total, 1),
         "pressure": pressure,
         "swap_used_mb": round(swap_used, 1),
         "swap_total_mb": round(swap_total, 1),
-        "gpu_pct": gpu_pct(),
+        "gpu_pct": _gpu_without_waiting(),
         "ts": time.time(),
     }

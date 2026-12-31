@@ -7,6 +7,7 @@ same run and a failing one can be shrunk by leaving operations out.
 
     python tests/unit/liveness_sim.py --seeds 0:200 --ticks 400       # search
     python tests/unit/liveness_sim.py --seeds 17 --shrink --log       # one seed, made small, with its log
+    python tests/unit/liveness_sim.py --queue --ticks 120             # the queue: slots, disk, turns, rules, kept places (QueueSim)
 
 What is checked after every tick is in Sim.check, what must hold once everything has calmed down in Sim.settle.
 """
@@ -19,17 +20,23 @@ import shutil
 import signal
 import sys
 import tempfile
+import threading
 import traceback
 
-if __name__ == "__main__":
-    _TMP = tempfile.mkdtemp(prefix="loadcap-sim-")
-    os.environ.update(LOADCAP_HOME=os.path.join(_TMP, "home"), LOADCAP_PORT="7909")
+# Also when another program imports this: made-up jobs leave logs, and those must not land in the user's own ~/.loadcap
+if __name__ == "__main__" or not os.environ.get("LOADCAP_HOME"):
+    _TMP = tempfile.TemporaryDirectory(prefix="loadcap-sim-")
+    os.environ.update(LOADCAP_HOME=os.path.join(_TMP.name, "home"), LOADCAP_PORT="7909")
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 import psutil  # noqa: E402
 
 import loadcap.core as core_mod  # noqa: E402
+from loadcap import run_limits  # noqa: E402
 from loadcap.db import DB  # noqa: E402
+
+if os.path.realpath(core_mod.config.DATA) == os.path.realpath(core_mod.config.DEFAULT_DATA):
+    raise SystemExit("liveness_sim: set LOADCAP_HOME to a temporary folder; made-up jobs don't belong in ~/.loadcap")
 
 TICK = 2.0
 ME, PARENT = 900, 899               # the coordinator's own pid (and group) and its parent's
@@ -60,6 +67,9 @@ class World(object):
         self.wrappers, self.n_wrappers = set(), 0           # the `loadcap run` processes (not in procs: nobody signals them), by number
         self.signals = []
         self.wild = []                  # signals that went to a process that is not a job's
+        self.clock, self.sensors = "12:00", {"active": False, "battery": False}         # for the rules by situation
+        self.mute = False               # the coordinator died in the middle of a slice: what the rest of that code signals goes nowhere
+        self.launched = lambda jid, cmd: None               # (the coordinator starts a resume_cmd)
 
     def spawn(self, owner, ram=0.0, pgid=None, ppid=1, stubborn=False, reuse=False):
         if reuse and self.free_pids and pgid is None:
@@ -83,6 +93,13 @@ class World(object):
 
     def group(self, pgid):
         return [p for p in self.procs.values() if p.pgid == pgid]
+
+    def others(self, pgid):
+        """procs.group_others"""
+        todo = [p.pid for p in self.group(pgid)]
+        for pid in todo:
+            todo += [p.pid for p in self.procs.values() if p.ppid == pid and p.pid not in todo]
+        return [(p, self.procs[p].started) for p in todo if self.procs[p].pgid != pgid]
 
     def deliver(self, p, sig):
         self.signals.append((self.t, p.pid, int(sig), p.owner))
@@ -189,12 +206,16 @@ class FakeOs(object):
         return p.pgid
 
     def kill(self, pid, sig):
+        if self.w.mute:
+            return
         p = self.w.procs.get(int(pid))
         if p is None:
             raise ProcessLookupError(pid)
         self.w.deliver(p, sig)
 
     def killpg(self, pgid, sig):
+        if self.w.mute:
+            return
         ps = self.w.group(int(pgid))
         if not ps:
             raise ProcessLookupError(pgid)
@@ -205,6 +226,36 @@ class FakeOs(object):
 class FakeTime(object):
     def __init__(self, w):
         self.time, self.monotonic, self.sleep = (lambda: w.t), (lambda: w.mono), (lambda s: None)
+        self.perf_counter = lambda: w.mono
+        self.strftime = lambda fmt: w.clock
+
+
+class FakeJob(object):
+    """job_memory.Job, for the limits of one job: its processes and what they hold."""
+
+    def __init__(self, w, pid):
+        self.w, self.pid, self.members, self.ids = w, pid, {}, set()
+
+    def look(self):
+        self.members = {p.pid: p.started for p in self.w.group(self.pid)}
+
+    def used(self, limit):
+        return (int(sum(self.w.procs[p].ram for p in self.members if p in self.w.procs) * 1073741824),)
+
+
+class NoThreads(object):
+    """threading for job_limits.py: the simulation makes the slices of a job with a CPU limit itself (Sim.limit_slices)."""
+    Lock = staticmethod(threading.Lock)
+
+    class Thread(object):
+        def __init__(self, **_kw):
+            pass
+
+        def start(self):
+            pass
+
+        def is_alive(self):
+            return True
 
 
 class Child(object):
@@ -282,6 +333,7 @@ def installed(w, relaunch):
         @staticmethod
         def Popen(cmd, **kw):
             jid = kw["env"]["LOADCAP_JOB_ID"]
+            w.launched(jid, cmd)
             return Child(w, w.spawn(jid, ram=0.5))
 
         @staticmethod
@@ -294,13 +346,24 @@ def installed(w, relaunch):
             return type("R", (), {"returncode": 0 if p else 1})
 
     fakes = {"psutil": FakePsutil(w), "os": FakeOs(w), "time": FakeTime(w), "subprocess": Sub, "now": lambda: w.t,
+             "_group_pids": lambda pgid: None,         # (the kernel knows nothing of these processes)
+             "group_others": w.others, "shared_servers": lambda pgid: [],
              "proc_backgrounded": lambda pid: w.procs[pid].bg if pid in w.procs else None,
              "proc_footprint": lambda pid: int(w.procs[pid].ram * 1073741824) if pid in w.procs else None,
+             "cpu_times": lambda pid: ((w.t - w.procs[pid].started) * (pid % 4), 0.0) if pid in w.procs else None,
              "sysmon": type("S", (), {"sample": staticmethod(w.sample)}), "ALLOW_RELAUNCH": relaunch,
              "waiter_known": lambda who: (who, 1.0) if who in w.wrappers else (None, None),
              "waiter_gone": lambda pid, _born: pid not in w.wrappers,
-             "new_id": lambda prefix: "%s_%06d" % (prefix, next(ids))}
-    saved = [(m, k, vars(m)[k]) for m in core_mod._SUBMODULES + (core_mod,) for k in fakes if k in vars(m)]
+             "new_id": lambda prefix: "%s_%06d" % (prefix, next(ids)),
+             "RULE_PATIENCE_S": 60, "GUESS_PATIENCE_S": 180,        # (10 and 30 minutes: longer than anything lasts here)
+             "somebody": lambda: w.sensors["active"], "battery": lambda: w.sensors["battery"], "the_job": lambda pid: FakeJob(w, pid),
+             "job_cgroup": type("G", (), {"of": staticmethod(lambda pid: None)}),
+             "process_id": type("I", (), {"ancestors": staticmethod(lambda pid: []), "birth": staticmethod(lambda pid: None),
+                                          "terminal": staticmethod(lambda p: None),
+                                          "is_gone": staticmethod(lambda pid, _born: pid not in w.wrappers)})}
+    saved = [(m, k, vars(m)[k]) for m in core_mod._SUBMODULES + (core_mod.paused, core_mod) for k in fakes if k in vars(m)]
+    saved.append((core_mod.job_limits, "threading", threading))
+    fakes["threading"] = NoThreads
     spawn = core_mod.Core._watchdog_spawn
     try:
         for m, k, _v in saved:
@@ -319,7 +382,10 @@ class Client(object):
     reports its own pid, polls and obeys. "hand": a session that runs a job by hand and registers no pid."""
 
     def __init__(self, sim, kind, cores=1, ram=1.0, gpu=False, prio=2, life=10 ** 6, grow=0.5, stubborn=False, kids=0,
-                 guessed=None, size_keys=None):
+                 guessed=None, slots=(), claims=True, delay=0, max_cpu=None, max_ram=None, **lease):
+        """claims=False: an older `loadcap run`, which starts its command without a claim. delay: so many ticks pass between the
+        moment it knows that it may start and the first word about its command. lease: more fields of its request."""
+        self.claims, self.delay, self.max_ram, self.prio = claims, delay, max_ram, prio
         self.sim, self.kind, self.cores, self.ram, self.gpu, self.life = sim, kind, cores, ram, gpu, life
         self.grow, self.stubborn, self.kids = grow, stubborn, kids
         self.gone, self.pid, self.lid, self.stage, self.proc = False, None, None, "queued", None
@@ -331,10 +397,13 @@ class Client(object):
             self.wrapper = sim.w.n_wrappers
             sim.w.wrappers.add(self.wrapper)
         self.jid = c.create_job({"session_id": self.sid, "backend": "mac", "label": kind, "cwd": "/", "resume_cmd": "x",
-                                 "waiter": self.wrapper, "size_keys": size_keys})["job_id"]
-        r = c.request_lease({"session_id": self.sid, "job_id": self.jid, "cpu_cores": cores, "ram_gb": ram, "gpu": gpu,
-                             "guessed": guessed})
-        self.lid = r["lease_id"]
+                                 "waiter": self.wrapper, "claims": claims, "max_cpu": max_cpu, "max_ram": max_ram,
+                                 "limits_dir": core_mod.job_limits.LIMITS_DIR if kind == "run" else None,
+                                 "resume_parts": ["loadcap run -q", "x"] if kind == "run" else None})["job_id"]
+        sim.limits[self.jid], sim.at_first[self.jid] = {"max_cpu": max_cpu, "max_ram": max_ram}, max_ram
+        r = c.request_lease(dict({"session_id": self.sid, "job_id": self.jid, "cpu_cores": cores, "ram_gb": ram, "gpu": gpu,
+                                  "guessed": guessed, "slots": list(slots)}, **lease))
+        self.lid, self.slots, self.disk_gb = r["lease_id"], set(slots), lease.get("disk_gb") or 0
         self.status = r["status"]
         self.beat = sim.w.t
         self.paused = False
@@ -379,6 +448,18 @@ class Client(object):
             if l is None:
                 return self.end(state="finished", exited=True, end_reason="cancelled")
             if l["status"] == "granted":
+                if self.kind == "run" and self.claims:
+                    r = c.claim(self.jid)
+                    if r["over"]:
+                        return self.end(state="finished", exited=True, end_reason="cancelled")
+                    if not r["claimed"]:
+                        return
+                self.stage = "starting"
+        if self.stage == "queued":
+            return
+        if self.stage == "starting":
+            self.delay -= 1
+            if self.delay < 0:
                 self.start()
             return
         getattr(self, "tick_" + self.kind)()
@@ -396,6 +477,13 @@ class Client(object):
             c.report_state(self.jid, {"state": "running", "pid": self.pid, "self_pid": True})
 
     def tick_run(self):
+        # (what `loadcap run` does about --max-ram: run_memory.py, and run_limits.Follow for one that was changed)
+        new = run_limits.look(core_mod.job_limits.LIMITS_DIR, self.jid)
+        self.max_ram = new[0] if new else self.max_ram
+        if self.running() and self.max_ram and sum(p.ram for p in self.sim.w.group(self.pid)) > self.max_ram:
+            for p in self.sim.w.group(self.pid):
+                self.sim.w.kill(p.pid)
+            return self.end(state="finished", exited=True, wrapper=True, end_reason="failed", memory_limit_gb=self.max_ram)
         if not self.running():
             self.end(state="finished", exited=True, wrapper=True, end_reason="done")
 
@@ -439,19 +527,22 @@ class Client(object):
 OPS = {"run": 14, "train": 6, "hand": 4, "vanish": 3, "kill": 3, "kill_leader": 1, "stranger": 3, "other_stop": 1, "fork": 8, "user_bg": 1,
        "pause": 5, "resume": 5, "stop": 3, "cancel": 3, "pause_all": 1, "resume_all": 2, "after_save": 1, "priority": 1,
        "cap_cores": 2, "cap_ram": 2, "cap_jobs": 2, "headroom": 1, "gpu_slots": 1, "cpu_cap": 2, "fan_limit": 2,
-       "guard_mode": 1, "fans": 4, "ram": 5, "swap": 4, "swap_down": 2, "pressure": 2, "sleep": 1, "restart": 1, "crash": 1,
+       "jobs_cap": 2, "rule": 2, "situation": 2, "limit": 5,
+       "guard_mode": 1, "fans": 4, "ram": 5, "swap": 4, "swap_down": 2, "pressure": 2, "sleep": 1, "restart": 1, "crash": 2,
        "none": 40}
 
 
-def plan(seed, ticks):
+def plan(seed, ticks, ops=OPS):
     """The operations of a run: per tick [(name, three numbers in 0..1, where)], where: before the tick, or in
     the middle of a slice (jobs stopped)."""
     r = random.Random(seed)
-    names, weights = list(OPS), list(OPS.values())
+    names, weights = list(ops), list(ops.values())
     return [(n, r.choices(names, weights)[0], r.random(), r.random(), r.random(), r.random() < 0.15) for n in range(ticks)]
 
 
 class Sim(object):
+    ops, settle_ticks, left_alone = OPS, 1500, 150      # (left_alone: how long a process runs that no client looks after)
+
     def __init__(self, seed, ticks, folder, log=None):
         self.seed, self.ticks, self.log = seed, ticks, log
         self.w = World()
@@ -460,7 +551,13 @@ class Sim(object):
         self.clients, self.n, self.core = [], 0, None
         self.since = {}                 # what looks wrong -> the tick it was first seen
         self.granted = set()
+        self.quiet_since = 0
+        self.seen = None                # how much had been written to the database at the last look at the leases
         self.mid = None
+        self.limits, self.at_first = {}, {}     # job -> its own limits, as they were asked for or changed since; the memory limit it began with
+        self.steady = 0                 # the tick since which the keyboard, the battery and the clock are as they are
+        self.wrong = []                 # what was seen where an exception would be caught
+        self.w.launched = self.launched
 
     def say(self, *a):
         if self.log is not None:
@@ -473,7 +570,12 @@ class Sim(object):
         c.on_startup()
         c.heat_live = True
         c.peer_on, c.external_cap_path, c.ram_now = False, None, self.w.ram
-        self.loops = 0
+        c.situation.clock = lambda: self.w.mono
+        grant, schedule = c._grant, c.schedule
+        c._grant = lambda l, granted, why: (self.in_order(l, granted), grant(l, granted, why))
+        c.schedule = lambda: (setattr(self, "batch", 0), setattr(self, "idle", not c.db.one(
+            "SELECT 1 AS x FROM leases WHERE status='granted' AND backend='mac'")), schedule())
+        self.loops, self.seen = 0, None
 
     def down(self, crash):
         c = self.core
@@ -493,7 +595,10 @@ class Sim(object):
         c.guard_tick(self.w.sample())
         self.check_grants()             # (the end of a trip grants, before the fans are looked at)
         c.heat_tick()
+        c.limits_tick()
+        c.situation.look(c.settings()["limit_rules"])
         c.schedule()
+        c.use_tick()
         self.loops += 1
         if self.loops % 3 == 0:
             c.check_jobs()
@@ -512,7 +617,10 @@ class Sim(object):
                 return
             cl = Client(self, name, cores=1 + int(x * 6), ram=0.5 + round(y * 7, 1), gpu=z < 0.15, prio=1 + int(z * 100) % 3,
                         life=5 + int(z * 1000) % 60, grow=0.2 + 8 * y ** 4, stubborn=int(x * 1000) % 5 == 0, kids=int(y * 1000) % 3,
-                        guessed=["cpu_cores", "ram_gb"] if name == "run" and int(y * 10000) % 3 == 0 else None)
+                        guessed=["cpu_cores", "ram_gb"] if name == "run" and int(y * 10000) % 3 == 0 else None,
+                        slots=[[], [], [], ["x"], ["y"], ["x", "y"]][int(z * 10000) % 6],
+                        max_cpu=[None, None, 1, 3][int(x * 10000) % 4] if name == "run" else None,
+                        max_ram=[None, None, 2.0, 9.0][int(y * 100000) % 4] if name == "run" else None)
             self.clients.append(cl)
             return self.say(name, cl.jid, cl.status, "cores", cl.cores, "ram", cl.ram, "stubborn" if cl.stubborn else "")
         live = [k for k in self.clients if k.stage != "over" and not k.gone]
@@ -541,6 +649,8 @@ class Sim(object):
                 elif name == "user_bg" and not p.bg:
                     p.bg = p.bg_theirs = True
         elif name == "stranger":
+            # (it can get the number of a process that ended this moment, as on no real system. That nothing of it is ever signalled
+            # must hold all the same; a job that then stays because the number of its group is taken is no bug to look for)
             pid = w.spawn(None, reuse=True)
             self.say("stranger", pid)
         elif name in ("pause", "resume", "stop", "cancel", "after_save"):
@@ -556,6 +666,21 @@ class Sim(object):
             k = self.pick(x, live)
             if k:
                 c.set_priority(k.sid, 1 + int(y * 3))
+        elif name == "situation":
+            if y < 0.5:
+                w.sensors[("active", "battery")[int(x * 2)]] = [True, True, False, None][int(z * 4)]
+            else:
+                w.clock = "%02d:%02d" % (int(x * 24), int(z * 60))
+            self.steady = self.n
+            self.say(name, w.sensors, w.clock)
+        elif name == "limit":
+            j = self.pick(x, [j for j in c.active_jobs() if j["pid"]])
+            if j:
+                new = [{"max_cpu": [None, 0.5, 1, 3][int(z * 4)]}, {"max_ram": [None, 1.0, 4.0, 9.0][int(z * 4)]}][int(y * 2)]
+                self.say(name, j["id"], new)
+                c.limits_set(j["id"], c.limits_check(j["id"], new))
+                self.limits[j["id"]].update(new)
+                c.limits_tick()
         elif name in SETTINGS:
             key, values = SETTINGS[name]
             v = values[int(x * len(values))]
@@ -596,7 +721,7 @@ class Sim(object):
         w.mono += TICK
         self.mid = None
         if op is not None:
-            if op[5] and op[1] not in ("restart", "crash", "sleep"):
+            if (op[5] or (op[1] == "crash" and op[4] < 0.7)) and op[1] != "sleep":
                 self.mid = op
             else:
                 self.do(op)
@@ -606,21 +731,34 @@ class Sim(object):
         for p in list(w.procs.values()):    # (a relaunched resume_cmd, or a worker that lost its leader, runs a while)
             if p.owner and not p.stopped and (p.pgid not in w.procs or not any(k.pid == p.pgid for k in self.clients)):
                 p.alone += 1
-                if p.alone > 150:
+                if p.alone > self.left_alone:
                     w.kill(p.pid)
         if w.rpm is not None:
             self.core.fan_sample({"fans": [{"rpm": w.rpm, "min": 1000, "max": 6000}], "thermal": "nominal", "ok": True})
         self.loop_fast()
         self.check_grants()
-        self.core.throttle_cycle(sleep=self.in_slice)
+        for slices in (self.limit_slices, self.all_slices)[::-1 if self.n % 2 else 1]:
+            slices(self.core)
+            w.mute = False
         if self.mid:
             self.do(self.mid)
         self.check()
 
+    def all_slices(self, c):
+        c.throttle_cycle(sleep=self.in_slice)
+
+    def limit_slices(self, c):
+        """One stretch for each job with a CPU limit of its own (a thread each in real life)."""
+        for rec in list(c._limited.values()):
+            if self.core is c:
+                c.limit_cycle(rec, sleep=self.in_slice, clock=lambda: self.w.mono)
+
     def in_slice(self, _seconds):
         op, self.mid = self.mid, None
         if op:
+            c = self.core
             self.do(op)
+            self.w.mute = self.core is not c        # (that one has died here)
 
     def do(self, op):
         try:
@@ -628,6 +766,91 @@ class Sim(object):
         except core_mod.ApiError as e:
             self.say("   refused:", e.msg)
         self.check_grants()
+
+    def launched(self, jid, cmd):
+        """The coordinator starts a job again: with the memory limit that it has now, and never without a lease."""
+        gb = self.limits[jid]["max_ram"]
+        if cmd != ("loadcap run -q --ram %r --max-ram %r -- x" % (gb, gb) if gb else "x"):
+            self.wrong.append("%s has a memory limit of %s and is started again with %s" % (jid, gb, cmd))
+        if not self.core.db.one("SELECT 1 AS x FROM leases WHERE job_id=? AND status='granted'", (jid,)):
+            self.wrong.append("%s is started again without a lease" % jid)
+
+    # ---- who is next
+    disk = None
+
+    def aside(self, q, granted, sure=False):
+        """Does the waiting lease q wait for something of its own, so that everybody may pass it? (worked out from the rows and the
+        settings, not with the code of the queue; slots: excused). sure: when only a rule keeps it, not if it might lack room or a slot as well."""
+        c, w, j = self.core, self.w, self.core.job(q["job_id"])
+        if self.killed(j):
+            return True
+        st, caps = c.settings(), {k: v for k, (v, _) in c.rule_caps().items()}
+        if j["desired"] == "paused":
+            return True
+        guessed, sizes = (q["guessed"] or "").split(","), {}
+        for cap, k in (("max_cpu_cores", "cpu_cores"), ("max_ram_gb", "ram_gb")):
+            sizes[k] = min(q[k], caps.get(cap, q[k])) if k in guessed else q[k]
+            if sizes[k] > caps.get(cap, sizes[k]):
+                return True
+        ask = q["disk_gb"] or 0
+        if self.disk is not None and (ask or st["keep_disk_gb"]) and \
+                self.disk < st["keep_disk_gb"] + (ask + sum(g["disk_gb"] or 0 for g in granted) if ask else 0):
+            return True
+        # (other programs hold the memory it needs, and none of our jobs ran when this round began: alone.why_not.
+        # A guess is cut to what is free, down to 1 GB, or to 2 when earlier runs used more than there is.)
+        left = w.available() - q["ram_gb"]
+        if "ram_gb" in guessed:
+            least = 1.0 if c.used_before(q["job_id"])[0] + self.reserve(st) <= w.available() else 2.0
+            left = max(left, w.available() - max(least, w.available() - st["ram_headroom_gb"] - 0.3))
+        about = -0.3 if sure else 0.3
+        if self.idle and left < st["ram_headroom_gb"] + about and (
+                left < self.reserve(st) + about or not sure and (w.pressure != "normal" or w.t - c._guard_stopped_at < 600)):
+            return True
+        if q["passed"] and w.t - q["passed"] >= core_mod.when.RULE_PATIENCE_S:
+            return False
+        return (not sure or not q["slots"] and self.room(q, granted, st)) and (len(granted) >= caps.get("max_mac_jobs", 99) or any(
+            cap in caps and sum(g[k] for g in granted) + sizes[k] > caps[cap] - 1e-6 * (k == "ram_gb")
+            for cap, k in (("max_cpu_cores", "cpu_cores"), ("max_ram_gb", "ram_gb"))))
+
+    def killed(self, j):
+        """Its `loadcap run` was killed before the command began. (The coordinator may not know it yet.)"""
+        return j["waiter_pid"] is not None and j["waiter_pid"] not in self.w.wrappers and not j["pid"] and not j["relaunch_wait"]
+
+    def room(self, q, granted, st):
+        """Is there clearly room for it next to the granted ones, with the caps in st?"""
+        promised = sum(max(0.0, g["ram_gb"] - sum(p.ram for p in self.w.procs.values() if p.owner == g["job_id"])) for g in granted)
+        cores, ram = (sum(g[k] for g in granted) + q[k] for k in ("cpu_cores", "ram_gb"))
+        return cores <= min(CORES, st["max_cpu_cores"] or CORES) and ram <= (st["max_ram_gb"] or RAM_GB) - 1e-6 and \
+            len(granted) < (st["max_mac_jobs"] or 99) and self.w.available() - promised - q["ram_gb"] > st["ram_headroom_gb"] + 0.3
+
+    def excused(self, q, granted, others, sure=False):
+        """...or for a slot (or the GPU) that is held, or that one of `others` waits for as well?"""
+        slots, needs = core_mod.slots, core_mod.slots.needs
+        others = [o for o in others if needs(o) and (self.killed(self.core.job(o["job_id"])) or not self.aside(o, granted, sure=True))]
+        return self.aside(q, granted, sure) or any(
+            sum(1 for g in granted if n in needs(g)) + sum(1 for o in others if n in needs(o)) >= slots._places(self.core, n) for n in needs(q))
+
+    def in_order(self, l, granted):
+        """Lease l is about to be granted: nobody who could start stands before it. That is one with a higher priority, an older
+        one of the same agent, or of anybody without turns; nor another agent that has waited longer since its last start
+        (only for the first start of a batch: the others go by the queue as it was shown before, see _schedule_round)."""
+        c, turns = self.core, self.core.settings()["take_turns"]
+        rows = [q for q in c._waiting() if q["backend"] == "mac"]
+        place = [q["id"] for q in rows].index(l["id"])
+        # (a start that a pause took back is none, and has no granted_at)
+        since = lambda who: max(who["created_at"], c.db.one("SELECT MAX(granted_at) AS at FROM leases WHERE agent=? AND grant_priority=?",  # noqa: E731
+                                                            (who["agent"], who["priority"]))["at"] or 0)
+        for n, q in enumerate(rows):
+            if n == place or q["priority"] > l["priority"]:
+                continue
+            if self.excused(q, granted, [o for o in rows if o is not q]):
+                continue
+            if n < place and (q["priority"] < l["priority"] or not turns or q["agent"] == l["agent"]):
+                raise Violation("%s (priority %d) is granted before %s (priority %d), which could start" % (
+                    l["job_id"], l["priority"], q["job_id"], q["priority"]))
+            if self.batch == 0 and q["priority"] == l["priority"] and turns and q["agent"] and l["agent"] and since(q) < since(l):
+                raise Violation("%s is granted before %s, whose agent has waited longer since its last start" % (l["job_id"], q["job_id"]))
+        self.batch += 1
 
     # ---- what must hold
     def bad_since(self, key, wrong, ticks, words):
@@ -638,6 +861,13 @@ class Sim(object):
             raise Violation("%s (for %d ticks)" % (words, self.n - self.since[key]))
 
     def check_grants(self):
+        """(After every step of every client: where nothing was written since the last look, there is nothing new.)"""
+        written = self.core.db.writes()
+        if written != self.seen:
+            self.seen = written
+            self.look_at_grants()
+
+    def look_at_grants(self):
         """Whatever was granted since the last look keeps to the caps, the headroom, the guard and the fan limit."""
         c = self.core
         rows = c.db.q("SELECT * FROM leases WHERE status='granted'")
@@ -646,7 +876,15 @@ class Sim(object):
         if not new:
             return
         st = c.settings()
+        for n in {n for r in new for n in r["slots"] or {}}:
+            held = [r["slots"][n] for r in rows if n in (r["slots"] or {})]
+            named = [v for v in held if v is not None]
+            if len(held) > core_mod.slots.places(st["slots"].get(n) or {}) or len(set(named)) < len(named):
+                raise Violation("too many jobs hold the slot %s: %s" % (n, held))
         cores, ram = sum(r["cpu_cores"] for r in rows), sum(r["ram_gb"] for r in rows)
+        caps = {k: v for k, (v, _) in c.rule_caps().items()}
+        if cores > caps.get("max_cpu_cores", CORES) or ram > caps.get("max_ram_gb", RAM_GB) + 1e-6 or len(rows) > caps.get("max_mac_jobs", 99):
+            raise Violation("granted past a rule: %g cores, %g GB, %d leases with %s" % (cores, ram, len(rows), caps))
         if cores > min(CORES, st["max_cpu_cores"] or CORES) or (st["max_ram_gb"] and ram > st["max_ram_gb"] + 1e-6) or \
                 (st["max_mac_jobs"] and len(rows) > st["max_mac_jobs"]) or \
                 (any(r["gpu"] for r in new) and sum(1 for r in rows if r["gpu"]) > st["mac_gpu_slots"]):
@@ -664,10 +902,16 @@ class Sim(object):
         known = {g["pgid"] for g in c.groups.values()}
         loose = sum(p.ram for p in self.w.procs.values() if p.owner and (
             p.owner not in [r["job_id"] for r in rows] or p.pgid not in known))
-        if left < st["ram_headroom_gb"] - 0.02 - (loose / 2 if self.w.macos else 0):
+        left += loose / 2 if self.w.macos else 0
+        if left < st["ram_headroom_gb"] - 0.02:
             if any(r["alone"] is not None for r in new):
                 return self.check_alone(rows, left, st)
             raise Violation("granted into the headroom: %.2f GB would be left of %g" % (left, st["ram_headroom_gb"]))
+
+    def able(self, waiting):
+        """Those of the waiting jobs that would have all they need besides memory if nothing ran."""
+        caps = {k: v for k, (v, _) in self.core.rule_caps().items()}
+        return [r for r in waiting if r["cpu_cores"] <= caps.get("max_cpu_cores", CORES) and r["ram_gb"] <= caps.get("max_ram_gb", RAM_GB)]
 
     def reserve(self, st):
         return max(st["ram_headroom_gb"] / 5, st["ram_headroom_gb"] - 2.4)          # (2.4: the default for 16 GB)
@@ -695,6 +939,9 @@ class Sim(object):
         c, w = self.core, self.w
         if w.wild:
             raise Violation("signalled processes that are no job's: %s" % w.wild)
+        if self.wrong:
+            raise Violation(self.wrong[0])
+        self.check_rules()
         frozen = {jid for jid in c._frozen if c.job(jid)["state"] == "paused"}
         self.still_stopped("it is neither frozen nor in a slice", frozen)
         if not c._throttled and not c._bg_mine:
@@ -703,14 +950,16 @@ class Sim(object):
                 raise Violation("nothing is slowed, and still at background priority: %s" % slow)
         jobs = c.active_jobs()
         for j in jobs:
+            self.check_limits(j)
             alive = [p for p in w.procs.values() if p.owner == j["id"]]
             lead = w.procs.get(j["pid"]) if j["pid"] else None
             ours = lead is not None and lead.started == j["pid_started"] and c._authority(j)[0] is not None
             is_group = ours and c._authority(j)[0] == "group"
-            self.bad_since(("runs", j["id"]), is_group and j["state"] == "paused" and j["reason"] in ("user", "heat") and
-                           not j["exited"] and any(not p.stopped for p in alive if p.pgid == lead.pgid),
-                           150 if j["exit_after_save"] else 60,         # (the guard has asked it to stop: that is followed up instead)
-                           "%s is paused (%s) but runs on" % (j["id"], j["reason"]))
+            runs = is_group and j["state"] == "paused" and j["reason"] in ("user", "heat") and not j["exited"] and \
+                any(not p.stopped for p in alive if p.pgid == lead.pgid)
+            for asked, most in ((False, 60), (True, 150)):      # (True: the guard has asked it to stop, and that is followed up instead)
+                self.bad_since(("runs", j["id"], asked), runs and bool(j["exit_after_save"]) is asked, most,
+                               "%s is paused (%s) but runs on" % (j["id"], j["reason"]))
             self.bad_since(("stop", j["id"]), ours and j["state"] == "pausing" and j["exit_after_save"] and
                            j["desired"] == "paused" and c.guard["status"] != "tripped",
                            120, "%s was asked to stop (%s) and nothing follows it up" % (j["id"], j["reason"]))
@@ -729,7 +978,7 @@ class Sim(object):
                 "%s has a lease although its loadcap run was killed" % k.jid)
 
         # the queue: with no local lease granted, no job's process there and room for the first one, it moves
-        q = [r for r in c.queue() if r["backend"] == "mac"]
+        q = self.able([r for r in c.queue() if r["backend"] == "mac" and not c.lease_held(r)])
         st = c.settings()
         margin = min(1.0, st["ram_headroom_gb"] / 4.0) + 0.1
         room = q and w.available() - q[0]["ram_gb"] >= st["ram_headroom_gb"] + margin and w.pressure != "critical" and \
@@ -752,13 +1001,50 @@ class Sim(object):
             q and q[0]["id"], q and q[0]["reason"], c.guard))
         # a job that was started below the headroom is not stopped for being there
         held = c.db.q("SELECT * FROM leases WHERE status='granted' AND backend='mac'")
-        if len(held) == 1 and held[0]["alone"] is not None and c.guard["reason"].startswith("only") and \
-                c.guard["status"] == "tripped" and c.guard["free_gb"] >= held[0]["alone"] / 2 + 0.02:
-            raise Violation("%s runs alone, %.2f GB of %.2f are free, and the guard trips: %s" % (
-                held[0]["job_id"], c.guard["free_gb"], held[0]["alone"], c.guard["reason"]))
+        # (one tick: another one may have run next to it until a moment ago, and the guard looked before that)
+        stopped = len(held) == 1 and held[0]["alone"] is not None and c.guard["reason"].startswith("only") and \
+            c.guard["status"] == "tripped" and c.guard["free_gb"] >= held[0]["alone"] / 2 + 0.02
+        self.bad_since("trips", stopped, 1, stopped and "%s runs alone, %.2f GB of %.2f are free, and the guard trips: %s" % (
+            held[0]["job_id"], c.guard["free_gb"], held[0]["alone"], c.guard["reason"]))
         never = q and not q[0]["guessed"] and w.sys_ram < 4 and not any(p.owner for p in w.procs.values()) and \
             q[0]["ram_gb"] + st["ram_headroom_gb"] > RAM_GB
         self.bad_since("never", bool(never), 12, "%s can never fit and holds up the queue: %s" % (q and q[0]["id"], q and q[0]["reason"]))
+
+    def check_rules(self):
+        """A rule is in force exactly when its situation is there (a change of the keyboard or the battery: 30 s later at most)."""
+        t = int(self.w.clock[:2]) * 60 + int(self.w.clock[3:])
+        for name in self.core.settings()["limit_rules"]:
+            on = self.core.situation.state(name)[0]
+            if name in self.w.sensors:
+                self.bad_since(("rule", name), on is not self.w.sensors[name] and self.n > self.steady, 20, "the rule %s is %s, and it is %s" % (
+                    name, on, self.w.sensors[name]))
+                continue
+            a, b = [int(x[:2]) * 60 + int(x[3:]) for x in name.split("-")]
+            if on is not ((t - a) % 1440 < (b - a) % 1440):
+                raise Violation("at %s the rule %s is %s" % (self.w.clock, name, on))
+
+    def check_limits(self, j):
+        """The limits of a job stay what its user made of them, whatever happens to it, and its `loadcap run` finds the same number."""
+        c, want = self.core, self.limits[j["id"]]
+        if {k: j[k] for k in want} != want:
+            raise Violation("%s has the limits %s, %s and should have %s" % (j["id"], j["max_cpu"], j["max_ram"], want))
+        file = run_limits.look(core_mod.job_limits.LIMITS_DIR, j["id"])
+        if (file or (self.at_first[j["id"]],))[0] != want["max_ram"]:
+            raise Violation("%s has the memory limit %s and its loadcap run knows %s" % (j["id"], want["max_ram"], file or "the one it began with"))
+        self.bad_since(("limit", j["id"]), bool(want["max_cpu"]) and c.limit_problem(j) == run_limits.NOT_YET, 3,
+                       "nobody holds the CPU limit of %s" % j["id"])
+        rec = c._limited.get(j["id"])
+        if rec and rec.limit != want["max_cpu"]:
+            self.bad_since(("old limit", j["id"]), True, 1, "%s is held to %s cores, not %s" % (j["id"], rec.limit, want["max_cpu"]))
+
+    def drained(self):
+        """Has everything ended, long enough ago that `check` would have noticed what stays wrong? (after the last resume_all)"""
+        c = self.core
+        busy = c.guard["status"] == "tripped" or c._frozen or c._stopped_now or c._throttled or c._stops or \
+            any(k.stage != "over" and not k.gone for k in self.clients) or any(p.owner for p in self.w.procs.values()) or \
+            c.db.one("SELECT 1 AS x FROM leases WHERE status IN ('granted','queued')")
+        self.quiet_since = self.n if busy else self.quiet_since
+        return self.n - max(self.quiet_since, self.ticks + 400) > 160
 
     def settle(self):
         """The operations stop, memory is free, the fans are quiet, the user resumes everything: within an
@@ -767,13 +1053,15 @@ class Sim(object):
         w.sys_ram, w.pressure, w.rpm = 3.0, "normal", 1200
         c.on_wake("settling")
         c.update_settings({"guard_mode": "growth", "ram_headroom_gb": 2.4, "max_cpu_cores": 0, "max_ram_gb": 0, "max_mac_jobs": 0,
-                           "mac_gpu_slots": 1})
+                           "mac_gpu_slots": 1, "limit_rules": None})
         for p in w.procs.values():
             p.stopped = None if p.stopped == "other" else p.stopped
         for p in list(w.procs.values()):
             w.settle_term(p)
         self.say("---- settling")
-        for n in range(1500):
+        for n in range(self.settle_ticks):
+            if self.drained():
+                break
             if n % 100 == 0 and n < 500:    # (a relaunched job runs again: at some point it is enough)
                 self.core.resume_all()
             self.tick()
@@ -803,11 +1091,164 @@ def machine(folder, relaunch=False):
             sim.core.rdb.conn.close()
 
 
-def run(seed, ticks=300, ops=None, log=None, relaunch=None):
+class QueueSim(Sim):
+    """Only the queue, and all that decides who is next: slots, disk space, turns, rules by situation, caps, pauses
+    also in the moment when a command starts, older clients, restarts. Memory, fans and the guard stay quiet."""
+    ops = {"run": 30, "late": 8, "pause": 6, "resume": 6, "stop": 2, "cancel": 4, "vanish": 2, "kill": 4, "priority": 4, "restart": 2, "crash": 1,
+           "turns": 2, "rule": 5, "situation": 4, "slot": 3, "give_up": 5, "again": 6, "limit": 2, "keep_disk": 2, "disk": 4, "cap_cores": 2,
+           "cap_ram": 2, "cap_jobs": 1, "none": 20}
+    settle_ticks, left_alone = 600, 15
+    PLACES = {"x": {"values": ["A"]}, "y": {"values": ["B", "C"]}}
+    disk = 40.0
+
+    def __init__(self, *a, **k):
+        super(QueueSim, self).__init__(*a, **k)
+        self.cancelled, self.left, self.first = set(), [], None         # left: gave up waiting (--max-wait)
+
+    def boot(self):
+        new = self.core is None
+        super(QueueSim, self).boot()
+        self.core.disk_look = lambda path: {"dev": 1, "mount": "/", "free": self.disk, "total": 100.0}
+        if new:
+            self.core.update_settings({"slots": self.PLACES})
+
+    def op(self, name, x, y, z):
+        c, w = self.core, self.w
+        if name == "run":
+            if len([k for k in self.clients if k.stage != "over"]) >= 12:
+                return
+            life, old = 3 + int(z * 25), int(y * 1000) % 4 == 0
+            guessed = [["cpu_cores"], ["cpu_cores", "ram_gb"], None, None, None, None, None, None][int(x * 1000) % 8]
+            k = Client(self, "run", cores=1 + int(x * 7), ram=[0.5, 0.5, 1.7, 4.2][int(y * 10000) % 4], life=life, prio=[1, 2, 2, 2, 3][int(z * 100) % 5], claims=not old,
+                       delay=int(y * 100) % 4, slots=[[], [], ["x"], ["y"], ["x", "y"]][int(z * 10000) % 5],
+                       guessed=guessed, disk_gb=[0, 0, 5, 15][int(x * 10000) % 4],
+                       agent="abc"[int(z * 1000) % 3] * 32)
+            k.key = "%032x" % len(self.clients)
+            self.clients.append(k)
+            self.say(name, k.jid, k.status, "cores", k.cores, "older" if old else "", c.db.one("SELECT slots, disk_gb, agent FROM leases WHERE id=?", (k.lid,)))
+        elif name == "late":            # the user is a moment too late, or just in time
+            on = {r["id"] for r in c.db.q("SELECT id FROM leases WHERE status='granted'")}
+            k = self.pick(x, [k for k in self.clients if k.stage == "starting" or k.stage == "queued" and k.lid in on])
+            if k:
+                self.say(name, k.jid, int(y * 3))
+                self.cancelled |= {k.jid} if y * 3 >= 2 else set()
+                (c.request_pause, c.request_stop, c.cancel)[int(y * 3)](k.jid)
+        elif name == "slot":
+            conf = {"xy"[int(x * 2)]: [None, {"places": 1}, {"places": 3}, {"values": ["A"]}, {"values": ["B", "A"]}, {"values": ["C", "B", "D"]}][int(y * 6)]}
+            self.say(name, conf)
+            c.update_settings({"slots": conf})
+        elif name == "give_up":
+            k = self.pick(x, [k for k in self.clients if k.stage == "queued" and not k.gone and k.claims])
+            if k:
+                l, j = c.db.one("SELECT * FROM leases WHERE id=?", (k.lid,)), c.job(k.jid)
+                r = c.leave_queue(k.lid, {"place": {"key": k.key, "agent": True}})
+                self.say(name, k.jid, r)
+                if r["status"] == "left":
+                    if l["status"] != "queued" or not r["kept_s"]:
+                        raise Violation("%s gave up: %s, and its lease was %s" % (k.jid, r, l["status"]))
+                    w.wrappers.discard(k.wrapper)
+                    self.left.append((k, dict(l, until=w.t + r["kept_s"], held=j["desired"] == "paused" and j["reason"] == "user")))
+                    k.end()
+        elif name == "again":
+            k, was = self.pick(x, self.left) or (None, None)
+            if k:
+                self.left.remove((k, was))
+                n = Client(self, "run", cores=k.cores, ram=k.ram, life=k.life, prio=k.prio, slots=sorted(k.slots), delay=k.delay, disk_gb=k.disk_gb,
+                           guessed=(was["guessed"] or "").split(","), agent=was["agent"], place={"key": k.key, "agent": True})
+                n.key = k.key
+                self.clients.append(n)
+                l, back = c.db.one("SELECT * FROM leases WHERE id=?", (n.lid,)), w.t < was["until"]
+                self.say(name, n.jid, "for", k.jid, l["status"], "in time" if back else "too late")
+                if l["status"] != "refused" and (l["created_at"] != (was["created_at"] if back else w.t) or (back and was["passed"] and not l["passed"])):
+                    raise Violation("%s came back for %s %s and has waited since %s, not %s" % (
+                        n.jid, k.jid, "in time" if back else "too late", l["created_at"], was["created_at"]))
+                if back and l["status"] != "refused" and was["held"] != (c.job(n.jid)["desired"] == "paused"):
+                    raise Violation("%s came back for %s, which was%s paused" % (n.jid, k.jid, "" if was["held"] else " not"))
+        elif name == "disk":
+            self.disk = round(x * 50, 1)
+            self.say(name, self.disk)
+        else:
+            super(QueueSim, self).op(name, x, y, z)
+
+    def look_at_grants(self):
+        c, st, before = self.core, self.core.settings(), self.granted
+        super(QueueSim, self).look_at_grants()
+        rows = c.db.q("SELECT * FROM leases WHERE status='granted'")
+        for r in rows:
+            for n, v in (r["slots"] or {}).items() if r["id"] not in before else ():
+                values = (st["slots"].get(n) or {}).get("values")
+                if (v not in values) if values else v is not None:
+                    raise Violation("%s got %s for the slot %s, which has %s" % (r["job_id"], v, n, values or "no values"))
+        for k in self.clients:          # (its first lease, or that of a relaunch)
+            for r in rows:
+                if r["job_id"] == k.jid and (set(r["slots"] or {}) != k.slots or (r["disk_gb"] or 0) != k.disk_gb):
+                    raise Violation("%s asked for %s and %g GB of disk, and holds %s and %g" % (
+                        k.jid, sorted(k.slots), k.disk_gb, r["slots"], r["disk_gb"] or 0))
+        # (one that ran, and is started again by Resume, asks anew)
+        self.refused = {r["job_id"] for r in c.db.q("SELECT l.job_id FROM leases l JOIN jobs j ON j.id=l.job_id WHERE l.status='refused' AND j.pid IS NULL")}
+        new = [r for r in rows if r["id"] not in before]
+        for r in new:
+            j = c.job(r["job_id"])
+            if j["desired"] == "paused" or j["state"] == "finished" or r["job_id"] in self.refused:
+                raise Violation("%s was granted a lease, and it is %s, %s" % (j["id"], j["state"], "refused" if j["id"] in self.refused else j["desired"]))
+        if new:
+            disk = sum(r["disk_gb"] or 0 for r in rows)
+            if any(r["disk_gb"] for r in new) and self.disk < st["keep_disk_gb"] + disk or self.disk < st["keep_disk_gb"]:
+                raise Violation("granted without the disk space: %g GB asked for, %g free, %g kept" % (disk, self.disk, st["keep_disk_gb"]))
+
+    def able(self, waiting):
+        disk = self.disk - self.core.settings()["keep_disk_gb"]
+        return [r for r in super(QueueSim, self).able(waiting) if (r["disk_gb"] or 0) <= disk]
+
+    def check(self):
+        super(QueueSim, self).check()
+        has = {r["id"] for r in self.core.db.q("SELECT id FROM leases WHERE status='granted'")}
+        for k in self.clients:
+            if k.running() and k.lid not in has:
+                raise Violation("the command of %s runs without its lease" % k.jid)
+            self.bad_since(("cancelled", k.jid), k.jid in self.cancelled and k.running(), 5, "%s was cancelled and runs on" % k.jid)
+        if (self.core._aside | self.core._held | set(self.core._before)) - has - {r["id"] for r in self.core.queue()}:
+            raise Violation("it remembers jobs that don't wait any more")
+        for q in self.core.db.q("SELECT * FROM leases WHERE status='queued'"):
+            asked = self.core.job(q["job_id"])["resources"]
+            if (q["cpu_cores"], q["ram_gb"]) != (asked["cpu_cores"], asked["ram_gb"]):
+                raise Violation("%s waits for %s cores and %s GB, and had asked for %s" % (q["job_id"], q["cpu_cores"], q["ram_gb"], asked))
+        self.check_first()
+
+    def check_first(self):
+        """The first one in the queue that waits for nothing of its own starts as soon as there is room for it, also next to others."""
+        c, rows, granted = self.core, [q for q in self.core.queue() if q["backend"] == "mac"], self.core.db.q("SELECT * FROM leases WHERE status='granted'")
+        n = next((n for n, q in enumerate(rows) if not self.excused(q, granted, rows[:n], sure=True)), None)
+        first = rows[n]["id"] if n is not None else None
+        if first != self.first:
+            self.since.pop("first", None)
+            self.first = first
+        if n is None:
+            return
+        q, room = rows[n], self.room(rows[n], granted, c.limits_now()) and c.guard["status"] != "tripped"
+        self.bad_since("first", room, 6, "%s is first and there is room for it: %s" % (q["job_id"], q["reason"]))
+
+    def drained(self):
+        return self.n > self.ticks + 10 and all(k.stage == "over" or k.gone for k in self.clients) and not any(
+            p.owner for p in self.w.procs.values()) and not self.core.db.one("SELECT 1 AS x FROM leases WHERE status IN ('granted','queued')")
+
+    def settle(self):
+        self.disk = 100.0
+        self.core.update_settings({"limit_rules": None, "keep_disk_gb": 0})
+        waiting = [k for k in self.clients if k.stage == "queued" and not k.gone and
+                   self.core.db.one("SELECT 1 AS x FROM leases WHERE id=? AND status='queued'", (k.lid,))]
+        super(QueueSim, self).settle()
+        never = [k.jid for k in waiting if k.pid is None]
+        if never:
+            raise Violation("never started although there was room: %s" % never)
+
+
+def run(seed, ticks=300, ops=None, log=None, relaunch=None, kind=Sim):
     """One simulation. -> None, or what went wrong. ops: the operations to run instead of the seed's own."""
     folder = tempfile.mkdtemp(prefix="loadcap-sim-")
-    sim = Sim(seed, ticks, folder, log)
-    by_tick = {o[0]: o for o in (plan(seed, ticks) if ops is None else ops)}
+    shutil.rmtree(core_mod.job_limits.LIMITS_DIR, ignore_errors=True)       # (the ids of the jobs begin again)
+    sim = kind(seed, ticks, folder, log)
+    by_tick = {o[0]: o for o in (plan(seed, ticks, kind.ops) if ops is None else ops)}
     try:
         with installed(sim.w, seed % 2 == 1 if relaunch is None else relaunch):
             sim.boot()
@@ -833,10 +1274,10 @@ def kind_of(problem):
     return re.sub(r"\d[\d.]*", "#", re.sub(r"^tick \d+: ", "", last))[:90]
 
 
-def shrink(seed, ticks, relaunch=None):
+def shrink(seed, ticks, relaunch=None, kind=Sim):
     """Leave out operations for as long as the same kind of problem remains."""
-    ops = [o for o in plan(seed, ticks) if o[1] != "none"]
-    first = run(seed, ticks, ops, relaunch=relaunch)
+    ops = [o for o in plan(seed, ticks, kind.ops) if o[1] != "none"]
+    first = run(seed, ticks, ops, relaunch=relaunch, kind=kind)
     if first is None:
         return ops, None
     size = max(1, len(ops) // 2)
@@ -844,7 +1285,7 @@ def shrink(seed, ticks, relaunch=None):
         n = 0
         while n < len(ops):
             less = ops[:n] + ops[n + size:]
-            got = run(seed, ticks, less, relaunch=relaunch)
+            got = run(seed, ticks, less, relaunch=relaunch, kind=kind)
             if got and kind_of(got) == kind_of(first):
                 ops = less
             else:
@@ -853,7 +1294,14 @@ def shrink(seed, ticks, relaunch=None):
     return ops, first
 
 
-SETTINGS = {"cap_cores": ("max_cpu_cores", [0, 0, 2, 4, 6]), "cap_ram": ("max_ram_gb", [0, 0, 3, 6, 10]),
+ALWAYS = "00:00-23:59"      # a rule by situation that is always in force
+SETTINGS = {"turns": ("take_turns", [True, True, False]), "keep_disk": ("keep_disk_gb", [0, 0, 5, 20]),
+            "rule": ("limit_rules", [{ALWAYS: {"max_cpu_cores": 3}}, {ALWAYS: {"max_mac_jobs": 2}}, {ALWAYS: {"max_ram_gb": 4}},
+                                     {"active": {"max_cpu_cores": 2, "cpu_cap_pct": 40}}, {"battery": {"max_mac_jobs": 1}},
+                                     {"09:00-18:00": {"max_cpu_cores": 4, "jobs_cap_pct": 30}}, {"22:00-07:00": {"max_ram_gb": 2.5}},
+                                     {ALWAYS: None}, None, None]),
+            "jobs_cap": ("jobs_cap_pct", [0, 30, 60]),
+            "cap_cores": ("max_cpu_cores", [0, 0, 2, 4, 6]), "cap_ram": ("max_ram_gb", [0, 0, 3, 6, 10]),
             "cap_jobs": ("max_mac_jobs", [0, 0, 1, 2]), "headroom": ("ram_headroom_gb", [1.5, 2.4, 2.4, 6, 12]),
             "gpu_slots": ("mac_gpu_slots", [0, 1, 1, 2]), "cpu_cap": ("cpu_cap_pct", [0, 30, 60]),
             "fan_limit": ("fan_limit", ["quiet", "balanced", "full"]), "guard_mode": ("guard_mode", ["growth", "growth", "strict"])}
@@ -865,22 +1313,24 @@ def main():
     ap.add_argument("--ticks", type=int, default=300)
     ap.add_argument("--shrink", action="store_true")
     ap.add_argument("--log", action="store_true")
+    ap.add_argument("--queue", action="store_true", help="only the queue (QueueSim)")
     a = ap.parse_args()
+    kind = QueueSim if a.queue else Sim
     logging.disable(logging.CRITICAL)
     lo, _, hi = a.seeds.partition(":")
     seen, runs = {}, 0
     for seed in range(int(lo), int(hi or int(lo) + 1)):
-        got = run(seed, a.ticks)
+        got = run(seed, a.ticks, kind=kind)
         runs += 1
         if got:
             seen.setdefault(kind_of(got), []).append((seed, got))
     for k, hits in sorted(seen.items(), key=lambda kv: -len(kv[1])):
         print("%4d x  %s\n        e.g. seed %d, %s" % (len(hits), k, hits[0][0], hits[0][1][-1500:]))
         if a.shrink:
-            ops, _ = shrink(hits[0][0], a.ticks)
+            ops, _ = shrink(hits[0][0], a.ticks, kind=kind)
             print("        operations: %s" % [(o[0], o[1]) for o in ops])
             log = [] if a.log else None
-            print("        %s" % run(hits[0][0], a.ticks, ops, log))
+            print("        %s" % run(hits[0][0], a.ticks, ops, log, kind=kind))
             print("\n".join("        " + x for x in log or []))
     print("%d runs, %d with a problem" % (runs, sum(len(h) for h in seen.values())))
     return 1 if seen else 0
@@ -890,4 +1340,4 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     finally:
-        shutil.rmtree(_TMP, ignore_errors=True)
+        shutil.rmtree(_TMP.name, ignore_errors=True)

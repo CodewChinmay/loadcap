@@ -1,9 +1,14 @@
 """SQLite (WAL) storage. One connection guarded by a lock; all calls are short."""
+import contextlib
 import json
+import logging
 import os
+import shutil
 import sqlite3
 import threading
 import time
+
+LOG = logging.getLogger("loadcap")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -62,14 +67,15 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS capacity (backend TEXT PRIMARY KEY, data TEXT, session_id TEXT, updated_at REAL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS command_sizes (key TEXT PRIMARY KEY, name TEXT, data TEXT, updated_at REAL);
+CREATE TABLE IF NOT EXISTS sandbox_sizes (key TEXT PRIMARY KEY, name TEXT, data TEXT, updated_at REAL);
 CREATE TABLE IF NOT EXISTS quarantine (
   id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, kind TEXT, item TEXT, error TEXT, created_at REAL);
 """
 
-JSON_COLS = {"idea", "plan", "health", "facts", "spec", "data", "payload", "value", "resources", "relay_seq"}
+JSON_COLS = {"idea", "plan", "health", "facts", "spec", "data", "payload", "value", "resources", "relay_seq", "slots", "nested", "elsewhere"}
 BOOL_COLS = {"private", "needs_mac", "exit_after_save", "stop_after_epoch", "cancel_requested",
              "exited", "released", "gpu", "reported", "pid_self", "resume_owed", "relaunch_wait", "presumed_gone",
-             "fresh_pending", "fresh_start", "relaunch_confirm", "older_pending", "accept_older"}
+             "follows", "claimed", "fresh_pending", "fresh_start", "relaunch_confirm", "older_pending", "accept_older", "unnamed"}
 
 
 MIGRATIONS = (      # additive only; each one fails harmlessly once it has been applied
@@ -133,6 +139,7 @@ MIGRATIONS = (      # additive only; each one fails harmlessly once it has been 
     # only while those rows would be; NULL on rows from before: withheld, see core.METRIC_RULES)
     "ALTER TABLE flags ADD COLUMN inputs_from INTEGER",
     "ALTER TABLE events ADD COLUMN inputs_from INTEGER",
+    "ALTER TABLE leases ADD COLUMN disk_gb REAL DEFAULT 0",         # `loadcap run --disk` (core/disk.py)
     # a finished cloud job whose relay lists may still hold items: drained until a drain finds them empty
     "ALTER TABLE jobs ADD COLUMN final_drain INTEGER DEFAULT 0",
     # a Mac job said it exited while its process is still there (a notebook kernel): since when (NULL: not so).
@@ -145,19 +152,92 @@ MIGRATIONS = (      # additive only; each one fails harmlessly once it has been 
     # the `loadcap run` that waits to start the command (process_id.py): once it is gone, nobody will (Core._reap_waiters)
     "ALTER TABLE jobs ADD COLUMN waiter_pid INTEGER",
     "ALTER TABLE jobs ADD COLUMN waiter_birth REAL",
+    # its processes in a container that shares the host's network (JSON: [[pid, birth], ...] as they are in there: the `loadcap
+    # run`, or client.py). Such a job has no pid here: nothing is signalled, and only its silence tells that it is gone
+    "ALTER TABLE jobs ADD COLUMN elsewhere TEXT",
     # a lease that was granted although it goes below the RAM headroom, because nothing of ours ran: the GB that are
     # expected to stay free next to it (Core._alone). NULL: an ordinary lease
     "ALTER TABLE leases ADD COLUMN alone REAL",
     # how long the command of a `loadcap run` ran, in seconds, without its time in the queue (Core._run_seconds).
     # NULL: not known, or a job of another kind (compute_s)
     "ALTER TABLE jobs ADD COLUMN run_s REAL",
+    # whose turn a lease takes (core/order.py). NULL: not known
+    "ALTER TABLE leases ADD COLUMN agent TEXT",
+    # when another job first started before it, while only a rule by situation kept it waiting (others do for a while:
+    # when.RULE_PATIENCE_S). NULL: none has
+    "ALTER TABLE leases ADD COLUMN passed INTEGER",
+    "CREATE INDEX IF NOT EXISTS leases_agent ON leases(agent, created_at)",
+    # the named slots of a lease (JSON: {name: the value it got or null}; core/slots.py). NULL: none
+    "ALTER TABLE leases ADD COLUMN slots TEXT",
+    # the limits of one job in cores and GB (NULL: none), and whether its `loadcap run` looks for changes (job_limits.py)
+    "ALTER TABLE jobs ADD COLUMN max_cpu REAL",
+    "ALTER TABLE jobs ADD COLUMN max_ram REAL",
+    "ALTER TABLE jobs ADD COLUMN follows INTEGER DEFAULT 0",
+    # when the process behind jobs.pid was started, by the clock as it was then: pid_started only tells processes apart
+    "ALTER TABLE jobs ADD COLUMN started_at REAL",
+    # what every round of the background loops looks for: a few rows among all the finished ones, which are kept
+    "CREATE INDEX IF NOT EXISTS leases_status ON leases(status)",
+    "CREATE INDEX IF NOT EXISTS jobs_open ON jobs(created_at) WHERE state != 'finished'",
+    "CREATE INDEX IF NOT EXISTS jobs_relaunch_wait ON jobs(relaunch_wait) WHERE relaunch_wait=1",
+    "CREATE INDEX IF NOT EXISTS jobs_lingering ON jobs(linger_since) WHERE linger_since IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS jobs_final_drain ON jobs(final_drain) WHERE final_drain=1",
+    # how a relaunch starts resume_cmd with a memory limit: the `loadcap run -q` in front of it. NULL: nobody said (relaunch_cmd)
+    "ALTER TABLE jobs ADD COLUMN resume_run TEXT",
+    # a `loadcap run` job: may its command start at any moment (core/held.py)? 0: not before it has asked (POST
+    # /jobs/{id}/claim), or never any more; 1: it has asked; NULL: an older one, that doesn't ask: as soon as it has its lease
+    "ALTER TABLE jobs ADD COLUMN claimed INTEGER",
+    # why nobody holds its memory limit, as its `loadcap run` said (a key of run_memory.TROUBLE), or NULL
+    "ALTER TABLE jobs ADD COLUMN ram_watch TEXT",
+    # every `loadcap run` inside the job of a lease (JSON: [[pid, birth], ...]; core/nested.py). NULL: there was none
+    "ALTER TABLE leases ADD COLUMN nested TEXT",
+    # what a job waited for in the queue most of the time, in words (Core.note_wait). NULL: it didn't wait, or that is not known
+    "ALTER TABLE jobs ADD COLUMN waited_for TEXT",
+    # its label is only its command line, so it isn't published (sandbox_status.command_name)
+    "ALTER TABLE jobs ADD COLUMN unnamed INTEGER DEFAULT 0",
+    # the priority at granted_at (core/order.py). NULL before the grant or if it predates this column
+    "ALTER TABLE leases ADD COLUMN grant_priority INTEGER",
 )
 
 
+FULL = "database or disk is full"       # (sqlite's words; Python 3.9 doesn't give its error codes)
+MEMORY_MOST = 256 * 1024 * 1024         # a longer history is not copied into memory
+ROOM = 32 * 1024 * 1024                 # free space beside the copy, before it is written back
+
+
+def _put_aside_damaged(path):
+    """A file that sqlite can't read is renamed, so that loadcap starts with a new one: otherwise it never would again, or answered
+    with errors. (The check takes about 0.02 s for 50 MB.)"""
+    if not os.path.exists(path):
+        return
+    conn = sqlite3.connect(path)
+    try:
+        said = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
+    except sqlite3.DatabaseError as e:
+        if type(e) is not sqlite3.DatabaseError:        # (its subclasses: locked, not readable, ...)
+            return
+        said = str(e)
+    finally:
+        conn.close()
+    if said == "ok":
+        return
+    aside = "%s.damaged-%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
+    for end in ("-wal", "-shm", ""):
+        if os.path.exists(path + end):
+            os.replace(path + end, aside + end)
+    LOG.error("%s was damaged (%s). It is now %s, and loadcap starts with empty data", path, said.split("\n")[-1], aside)
+
+
 class DB:
+    """The file, except while its disk is full: then everything goes on in a copy in memory. The guard, Stop and the queue need
+    each step of theirs stored, and a full disk is no reason for them to stand still. What was in memory is written back when
+    there is room (back_to_disk); if the coordinator ends before that, the changes since are lost."""
+
     def __init__(self, path, _reader=False):
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        if not _reader:
+            _put_aside_damaged(path)
         self.path = path
+        self._file, self._written = None, 0         # the connection to the file while the copy is in use; rows written by earlier ones
         self.conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
         self.lock = threading.RLock()
@@ -175,6 +255,73 @@ class DB:
                     self.conn.execute(sql)
                 except sqlite3.OperationalError:
                     pass
+        self._opened = os.stat(path)
+
+    def gone(self):
+        """Has the file been deleted, or another one put in its place? What is open is then of no use any more."""
+        try:
+            return not os.path.samestat(os.stat(self.path), self._opened)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+
+    @property
+    def in_memory(self):
+        return self._file is not None
+
+    def _to_memory(self):
+        """The disk is full: from now on `conn` is a copy in memory. -> did that work? (With the lock, and in no transaction.)"""
+        if self.in_memory:
+            return False
+        copy = None
+        try:
+            if self._size() > MEMORY_MOST:
+                return False
+            copy = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+            copy.row_factory = sqlite3.Row
+            self.conn.backup(copy)
+        except (sqlite3.Error, MemoryError):
+            if copy is not None:
+                copy.close()
+            return False
+        self._file = self._swap(copy)
+        LOG.error("the disk with %s is full: going on in memory until there is room", self.path)
+        return True
+
+    def back_to_disk(self):
+        """Write the copy in memory back into the file, if there is room for it now. -> did it?"""
+        with self.lock:
+            if not self.in_memory or self.conn.in_transaction:
+                return False
+            try:
+                # (the copy goes through the WAL first. One that doesn't fit would fill the disk again)
+                if shutil.disk_usage(os.path.dirname(self.path)).free < 2 * self._size() + ROOM:
+                    return False
+                self.conn.backup(self._file)
+            except (OSError, sqlite3.Error):
+                return False
+            self._swap(self._file).close()
+            self._file = None
+            LOG.warning("there is room on the disk again: %s is up to date", self.path)
+            return True
+
+    def _swap(self, conn):
+        """Go on with this connection. -> the one before"""
+        old, self.conn = self.conn, conn
+        self._written += old.total_changes - conn.total_changes       # (so that writes() goes on from where it was)
+        return old
+
+    def _size(self):
+        return self.conn.execute("PRAGMA page_count").fetchone()[0] * self.conn.execute("PRAGMA page_size").fetchone()[0]
+
+    def _run(self, sql, args=()):
+        try:
+            return self.conn.execute(sql, args)
+        except sqlite3.OperationalError as e:
+            if str(e) != FULL or self.conn.in_transaction or not self._to_memory():     # (in a transaction: write_tx)
+                raise
+            return self.conn.execute(sql, args)
 
     def reader(self):
         """A second, read-only connection with its own lock, for long reads (state and snapshot
@@ -204,21 +351,43 @@ class DB:
         with self.lock:
             return self._decode(self.conn.execute(sql, args).fetchone())
 
+    def writes(self):
+        """How many rows this connection has written. (Every write goes through it: the same number means nothing changed.)"""
+        with self.lock:
+            return self._written + self.conn.total_changes
+
     def x(self, sql, args=()):
         with self.lock:
-            cur = self.conn.execute(sql, args)
-            return cur.lastrowid
+            return self._run(sql, args).lastrowid
 
+    @contextlib.contextmanager
     def read_tx(self):
         """`with db.read_tx():` everything read inside sees one consistent state of the database (one
         WAL read transaction). The connection's lock is held throughout, so no other thread's read
         lands inside the transaction; calls may nest."""
-        return _ReadTx(self)
+        with self.lock:
+            outer = not self.conn.in_transaction
+            if outer:
+                self.conn.execute("BEGIN")
+            try:
+                yield self
+            finally:
+                if outer:
+                    self.conn.execute("COMMIT")
 
+    @contextlib.contextmanager
     def savepoint(self):
         """`with db.savepoint():` inside a write_tx: what is written inside is undone if it raises (the
         exception is raised again), without undoing the rest of the transaction."""
-        return _Savepoint(self)
+        with self.lock:
+            self.conn.execute("SAVEPOINT part")
+            try:
+                yield self
+            except BaseException:
+                self.conn.execute("ROLLBACK TO part")
+                self.conn.execute("RELEASE part")
+                raise
+            self.conn.execute("RELEASE part")
 
     def tx(self, statements):
         """Run several (sql, args) statements as one transaction: all of them or none."""
@@ -226,12 +395,27 @@ class DB:
             for sql, args in statements:
                 self.conn.execute(sql, args)
 
+    @contextlib.contextmanager
     def write_tx(self):
         """`with db.write_tx():` every statement inside is committed together, or none of them (an
         exception rolls back and is raised again). The connection's lock is held throughout, so another
         thread's statements wait instead of landing inside the transaction; calls may nest (the
-        outermost one commits)."""
-        return _WriteTx(self)
+        outermost one commits). A full disk undoes it and raises, too; the next one is made in memory."""
+        with self.lock:
+            outer = not self.conn.in_transaction
+            if outer:
+                self._run("BEGIN IMMEDIATE")
+            try:
+                yield self
+                if outer:
+                    self.conn.execute("COMMIT")
+            except BaseException as e:
+                if outer:
+                    if self.conn.in_transaction:        # (sqlite may have ended it by itself)
+                        self.conn.execute("ROLLBACK")
+                    if isinstance(e, sqlite3.OperationalError) and str(e) == FULL:
+                        self._to_memory()
+                raise
 
     @staticmethod
     def _enc(k, v):
@@ -260,71 +444,3 @@ class DB:
 
     def kv_set(self, key, value):
         self.x("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)", (key, json.dumps(value)))
-
-
-class _ReadTx(object):
-    def __init__(self, db):
-        self.db = db
-
-    def __enter__(self):
-        self.db.lock.acquire()
-        self.outer = not self.db.conn.in_transaction
-        if self.outer:
-            self.db.conn.execute("BEGIN")
-        return self.db
-
-    def __exit__(self, *exc):
-        try:
-            if self.outer:
-                self.db.conn.execute("COMMIT")
-        finally:
-            self.db.lock.release()
-
-
-class _WriteTx(object):
-    def __init__(self, db):
-        self.db = db
-
-    def __enter__(self):
-        self.db.lock.acquire()
-        try:
-            self.outer = not self.db.conn.in_transaction
-            if self.outer:
-                self.db.conn.execute("BEGIN IMMEDIATE")
-        except Exception:
-            self.db.lock.release()
-            raise
-        return self.db
-
-    def __exit__(self, exc_type, *exc):
-        try:
-            if self.outer:
-                self.db.conn.execute("COMMIT" if exc_type is None else "ROLLBACK")
-        finally:
-            self.db.lock.release()
-
-
-class _Savepoint(object):
-    def __init__(self, db):
-        self.db = db
-
-    def __enter__(self):
-        self.db.lock.acquire()
-        try:
-            self.db.conn.execute("SAVEPOINT part")
-        except Exception:
-            self.db.lock.release()
-            raise
-        return self.db
-
-    def __exit__(self, exc_type, *exc):
-        try:
-            if exc_type is not None:
-                self.db.conn.execute("ROLLBACK TO part")
-            self.db.conn.execute("RELEASE part")
-        finally:
-            self.db.lock.release()
-
-
-def now():
-    return time.time()

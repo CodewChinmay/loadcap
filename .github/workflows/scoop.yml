@@ -60,6 +60,7 @@ jobs:
           mkdir other | Out-Null
           Set-Location other
           'raise SystemExit("the wrong json.py")' | Set-Content json.py
+          loadcap start      # (`loadcap run` starts none in a CI job)
           loadcap run --strict --cpu 1 --ram 0.5 -- cmd /c "exit 7"
           if ($LASTEXITCODE -ne 7) { throw "exit code $LASTEXITCODE" }
           loadcap init

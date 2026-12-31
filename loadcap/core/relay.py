@@ -10,8 +10,6 @@ from .validate import (ApiError, fnum)
 
 
 class RelayMixin(object):
-    """The optional relay: control documents for cloud jobs and applying what they reported."""
-
     def relay_control_doc(self, j):
         st = self.settings()
         doc = {"job_id": j["id"], "desired": j["desired"] or "running", "reason": j["reason"],
@@ -112,9 +110,8 @@ class RelayMixin(object):
         self.db.insert("quarantine", {"job_id": j["id"], "kind": str(kind)[:40], "item": body,
                                       "error": ("%s: %s" % (type(err).__name__, err))[:300], "created_at": now()})
         LOG.warning("relay %s for %s set aside (%s)", str(kind)[:40], j["id"], type(err).__name__)
-        self.flag("quarantine", "%s|quarantine" % j["id"],
-                  "a report from '%s' could not be stored and was set aside (the rest was applied)" % j["label"],
-                  session_id=j["session_id"], job_id=j["id"], tab_id=j["tab_id"], cooldown=3600, private=True)
+        self.job_flag(j, "quarantine", "a report from '%s' could not be stored and was set aside (the rest was applied)" % j["label"],
+                      cooldown=3600, private=True)
 
     def apply_relay_item(self, jid, item):
         """One buffered progress item from a cloud job (via the Vercel relay)."""
@@ -123,8 +120,7 @@ class RelayMixin(object):
         if j is None:
             return
         if kind == "event":
-            self.event(item.get("msg", ""), level=item.get("level", "info"), session_id=j["session_id"], tab_id=j["tab_id"],
-                       private=bool(j["private"]) or bool(item.get("private")), job_id=jid)
+            self.job_event(j, item.get("msg", ""), item.get("level", "info"), private=bool(item.get("private")))
         elif kind == "metrics":
             for m in item.get("metrics") or []:
                 if not isinstance(m, dict) or m.get("name") is None:

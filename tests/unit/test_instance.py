@@ -54,4 +54,4 @@ def test_the_coordinator_itself_finds_it_taken(other, monkeypatch):
         assert looks and inst.port != taken
         with open(os.path.join(inst.home, "coordinator.log")) as f:
             said = f.read()
-        assert "in use" in said or "10048" in said      # (Linux and macOS, Windows)
+        assert "port %d is taken" % taken in said

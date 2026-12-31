@@ -1,8 +1,14 @@
 """Which process is it, and is it still there (loadcap/process_id.py)."""
+import os
 import subprocess
 import time
 
-from loadcap import process_id
+import psutil
+import pytest
+
+from loadcap import process_id, run_nested, system
+from loadcap.core import procs
+from real_runs import until
 
 
 def test_a_process_is_gone_only_when_it_has_verifiably_ended():
@@ -12,6 +18,10 @@ def test_a_process_is_gone_only_when_it_has_verifiably_ended():
     assert process_id.is_gone(p.pid, born + 1)          # the pid belongs to another process now
     for wrong in ({"pid": p.pid, "birth": born + 1}, {"pid": p.pid}, None, 7, {"pid": "x", "birth": "nan"}, {"pid": 1, "birth": 0}):
         assert process_id.known(wrong) == (None, None)
+    assert process_id.elsewhere({"pid": p.pid, "birth": born}) is None      # (elsewhere: only what says who it is, and is nobody here)
+    assert process_id.elsewhere({"pid": p.pid, "birth": born + 1}) == [p.pid, born + 1]
+    for wrong in (None, 7, {}, {"pid": p.pid}, {"pid": p.pid, "birth": "nan"}, {"pid": 1, "birth": process_id.birth(1)}):
+        assert process_id.elsewhere(wrong) is None
     p.kill()
     end = time.time() + 10
     while not process_id.is_gone(p.pid, born):          # (a zombie: nobody has waited for it yet)
@@ -19,3 +29,80 @@ def test_a_process_is_gone_only_when_it_has_verifiably_ended():
         time.sleep(0.02)
     p.wait()
     assert process_id.is_gone(p.pid, born)
+
+
+@pytest.fixture
+def table(monkeypatch):
+    """Made-up processes: {pid: (parent's pid, birth; None: it can't be told)}"""
+    procs = {}
+
+    class Process(object):
+        def __init__(self, pid):
+            if pid not in procs:
+                raise psutil.NoSuchProcess(pid)
+            self.pid = pid
+
+        def ppid(self):
+            return procs[self.pid][0]
+    monkeypatch.setattr(process_id.psutil, "Process", Process)
+    monkeypatch.setattr(process_id, "birth", lambda pid: procs.get(pid, (0, None))[1])
+    monkeypatch.setattr(process_id.os, "getpid", lambda: 10)
+    monkeypatch.setattr(process_id.os, "getppid", lambda: procs[10][0])
+    return procs
+
+
+@pytest.mark.parametrize("of", [None, 10])
+def test_the_number_of_an_ended_parent_leads_nowhere_on_windows(table, monkeypatch, of):
+    """Windows gives it to somebody else, such as a compiler (40) in a job (50) that this process has nothing to do with."""
+    monkeypatch.setattr(system, "WINDOWS", True)
+    job = {"pid": 50, "launch_pgid": 50}
+    table.update({10: (20, 9.0), 20: (30, 8.0), 30: (40, 8.0), 40: (50, 12.0), 50: (4, 11.0), 4: (0, 1.0)})
+    assert process_id.ancestors(of) == [20, 30] and not run_nested.inside(job, process_id.ancestors(of), 0)
+    table[40] = (50, 7.0)
+    assert process_id.ancestors(of) == [20, 30, 40]     # (and a parent higher up that has ended)
+    table[50] = (4, 6.0)
+    assert process_id.ancestors(of) == [20, 30, 40, 50, 4] and run_nested.inside(job, process_id.ancestors(of), 0)
+    table[10] = (40, 6.5)
+    assert process_id.ancestors(of) == []               # (the first one already)
+    table.update({10: (20, 9.0), 20: (30, None)})
+    assert process_id.ancestors(of) == []
+    del table[20]
+    assert process_id.ancestors(of) == []
+
+
+def test_elsewhere_the_chain_is_what_the_system_says(table, monkeypatch):
+    monkeypatch.setattr(system, "WINDOWS", False)
+    monkeypatch.setattr(process_id, "birth", lambda pid: pytest.fail("asked for a birth"))
+    table.update({10: (20, 9.0), 20: (30, 12.0), 30: (1, None)})
+    assert process_id.ancestors() == process_id.ancestors(10) == [20, 30]
+    del table[30]
+    assert process_id.ancestors() == [20, 30]
+
+
+def test_a_real_parent_is_found():
+    assert process_id.ancestors()[0] == os.getppid() and process_id.ancestors(os.getpid()) == process_id.ancestors()
+
+
+@pytest.mark.skipif(system.WINDOWS, reason="no terminals of this kind on Windows")
+def test_a_terminal_that_was_opened_since_is_one(monkeypatch):
+    """psutil remembers those of its first look, and a training in a newer one was then stopped for moments: its shell took over."""
+    import pty
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvp("sleep", ["sleep", "30"])
+    try:
+        until(lambda: psutil.Process(pid).name() == "sleep")        # (it takes its terminal itself, a moment after the fork)
+        psutil._psposix.get_terminal_map().clear()
+        assert psutil.Process(pid).terminal() is None
+        monkeypatch.setattr(process_id, "_terminals_at", [float("-inf")])
+        assert procs.has_terminal(pid)
+        p = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        try:
+            assert not procs.has_terminal(p.pid)
+        finally:
+            p.kill()
+            p.wait()
+    finally:
+        os.kill(pid, 9)
+        os.waitpid(pid, 0)
+        os.close(fd)

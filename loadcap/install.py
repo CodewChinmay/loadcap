@@ -10,7 +10,7 @@ import subprocess
 import sys
 from xml.sax.saxutils import escape
 
-from . import service, system
+from . import service, shims, system
 
 HELPERS = ("sleepwatch", "fanwatch")
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "helpers")
@@ -21,7 +21,8 @@ def bin_dir():
 
 
 def make_home():
-    for d in ("", "logs", "run", "bin"):
+    service.make_home()
+    for d in ("logs", "run", "bin"):
         os.makedirs(os.path.join(service.home(), d), exist_ok=True)
 
 
@@ -37,13 +38,13 @@ def runnable(path):
     return os.path.isfile(path) and os.access(path, os.X_OK)
 
 
-def compile_helpers(say=print, force=False):
-    """Build the Swift helpers into $LOADCAP_HOME/bin with swiftc. Skipped (with a message) when this is
-    not macOS or swiftc is missing: the coordinator then runs without sleep/wake handling and fan readings.
-    -> {name: "built" | "up to date" | "skipped: why" | "failed: why"}"""
+def compile_helpers(say=print):
+    """Build the Swift helpers into $LOADCAP_HOME/bin with swiftc. Skipped (with a message) when swiftc is missing: the
+    coordinator then runs without sleep/wake handling and fan readings. Elsewhere than on macOS there is nothing to build
+    (Linux has sleepwatch.py and hwmon.py). -> {name: "built" | "up to date" | "skipped: why" | "failed: why"}"""
     out = {}
     if platform.system() != "Darwin":
-        return {h: "skipped: macOS only" for h in HELPERS}
+        return out
     swiftc = find_swiftc()
     if not swiftc:
         say("swiftc not found (install the Xcode Command Line Tools: xcode-select --install); "
@@ -52,7 +53,7 @@ def compile_helpers(say=print, force=False):
     procs = {}
     for h in HELPERS:
         src, dst = os.path.join(SRC, h + ".swift"), os.path.join(bin_dir(), h)
-        if not force and runnable(dst) and os.path.getmtime(dst) >= os.path.getmtime(src):
+        if runnable(dst) and os.path.getmtime(dst) >= os.path.getmtime(src):
             out[h] = "up to date"
             continue
         tmp = dst + ".tmp%d" % os.getpid()
@@ -73,14 +74,9 @@ def compile_helpers(say=print, force=False):
 
 
 def _path_env():
-    dirs = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin",
+    dirs = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin",
             os.path.dirname(service.stable_path(sys.executable))]
-    seen, keep = set(), []
-    for d in dirs:
-        if d not in seen:
-            seen.add(d)
-            keep.append(d)
-    return ":".join(keep)
+    return ":".join(dict.fromkeys(dirs))
 
 
 def _service_env():
@@ -95,7 +91,6 @@ def _service_env():
 
 
 def plist_text():
-    log = os.path.join(service.home(), "logs", "coordinator.log")
     args = "".join("\n    <string>%s</string>" % escape(a) for a in service.server_argv())
     env = "".join("\n    <key>%s</key><string>%s</string>" % (escape(k), escape(v)) for k, v in sorted(_service_env().items()))
     return """<?xml version="1.0" encoding="UTF-8"?>
@@ -119,7 +114,7 @@ def plist_text():
   <key>StandardErrorPath</key><string>{log}</string>
 </dict>
 </plist>
-""".format(label=service.LABEL, args=args, home=escape(service.home()), env=env, log=escape(log))
+""".format(label=service.LABEL, args=args, home=escape(service.home()), env=env, log=escape(service.log_path()))
 
 
 def _sd_escape(s):
@@ -156,25 +151,21 @@ KillMode=process
 [Install]
 WantedBy=default.target
 """.format(port=service.port(), argv=argv, home=_sd_escape(service.home()), env=env,
-           log=_sd_escape(os.path.join(service.home(), "logs", "coordinator.log")))
+           log=_sd_escape(service.log_path()))
 
 
 def _write_if_changed(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             if f.read() == text:
-                return False
+                return
     except OSError:
         pass
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        f.write(text)
-    os.replace(tmp, path)
-    return True
+    system.write_whole(path, text, 0o644)
 
 
-def install_service(say=print, load=True):
+def install_service(load=True):
     """-> a short description of what was done."""
     if not service.is_default():
         return ("skipped: only the default port (7777) and data folder (~/.loadcap) get one; "
@@ -202,12 +193,11 @@ def install_service(say=print, load=True):
         _write_if_changed(path, unit_text())
         if not load:
             return "wrote %s (not enabled)" % path
-        subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True, timeout=20)
-        r = subprocess.run(["systemctl", "--user", "enable", "--now", service.UNIT], capture_output=True, text=True,
-                           timeout=30)
+        service.systemctl("daemon-reload")
+        r = service.systemctl("enable", "--now", service.UNIT, text=True, timeout=30)
         if r.returncode != 0:
             return "wrote %s but `systemctl --user enable --now` failed: %s" % (path, r.stderr.strip())
-        subprocess.run(["systemctl", "--user", "restart", service.UNIT], capture_output=True, timeout=30)
+        service.systemctl("restart", service.UNIT, timeout=30)
         return "systemd user unit %s (%s)" % (service.UNIT, path)
     return "skipped: no launchd or systemd here; `loadcap run` starts the coordinator when it is needed"
 
@@ -224,12 +214,17 @@ def install(say=print, load=True, helpers=True):
             say("helper:   %-10s %s" % (h, st))
     if load:        # one started by `loadcap run` would keep the port from the service, or be an older version
         service.stop_detached()
-    say("service:  %s" % install_service(say, load=load))
+    written = True
+    try:
+        say("service:  %s" % install_service(load=load))
+    except OSError as e:        # (~/Library/LaunchAgents belongs to root on some Macs)
+        written = False
+        say("service:  could not write %s: %s. loadcap does not start when you log in" % (e.filename, e.strerror or e))
     if load:
         up = service.start(quiet=True, wait=30)
         say("running:  %s" % ("yes, " + service.url() if up else "no: " + service.problem))
         return up
-    return True
+    return written
 
 
 def not_ours():
@@ -237,8 +232,10 @@ def not_ours():
     path = service.home()
     if path == os.path.expanduser("~/.loadcap") or not os.path.isdir(path):
         return []
-    return sorted(n for n in os.listdir(path) if not n.startswith("state.db") and n not in (
-        "logs", "run", "bin", "config.json", "relay.token", ".DS_Store"))
+    # (on exFAT and some network disks macOS keeps a ._logs beside logs, and so on)
+    names = {n[2:] if n.startswith("._") else n for n in os.listdir(path)}
+    return sorted(n for n in names if not n.startswith("state.db") and n not in (
+        "logs", "run", "bin", "shims", "trusted-projects", "config.json", "relay.token", ".DS_Store"))
 
 
 def uninstall(say=print, purge=False):
@@ -258,21 +255,27 @@ def uninstall(say=print, purge=False):
             say("removed %s" % service.plist_path())
     elif os.path.exists(service.unit_path()):
         if shutil.which("systemctl"):
-            subprocess.run(["systemctl", "--user", "disable", "--now", service.UNIT], capture_output=True, timeout=30)
+            service.systemctl("disable", "--now", service.UNIT, timeout=30)
         os.remove(service.unit_path())
         if shutil.which("systemctl"):
-            subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True, timeout=20)
+            service.systemctl("daemon-reload")
         say("removed %s" % service.unit_path())
-    service.stop(quiet=True)
-    if up and not service.healthy():
+    service.stay_off(say=False)
+    ok = not service.healthy()
+    if not ok:                  # (its data stays: it would go on without a database)
+        say("loadcap still runs at %s, and this command did not start it. End it where it runs (`loadcap serve`: Ctrl+C), "
+            "then run this again" % service.url())
+    elif up:
         say("stopped the coordinator")
-    ok = True
-    others = not_ours() if purge else []
+    others = not_ours() if purge and ok else []
     if others:                  # (its bin or logs may be the user's too, so nothing in there is deleted)
         say("kept %s: loadcap did not make everything in it (%s%s). Delete what you don't need yourself" % (
             service.home(), ", ".join(others[:3]), ", ..." if len(others) > 3 else ""))
         ok = False
-    elif purge:
+    elif purge and ok and os.path.islink(service.home()) and os.path.isdir(service.home()):     # (rmtree removes nothing through a link)
+        say("kept %s: it is a link to %s. Delete both yourself if you don't need them" % (service.home(), os.path.realpath(service.home())))
+        ok = False
+    elif purge and ok:
         path = service.home()
         shutil.rmtree(path, ignore_errors=True)
         try:
@@ -287,8 +290,11 @@ def uninstall(say=print, purge=False):
             ok = False
     else:
         say("kept %s (job history and settings); `loadcap uninstall --purge` removes it" % service.home())
+    for line in filter(None, (shims.left(), shims.other_agents().left())):
+        say(line)
     say("If you set up agents, undo that before you remove the package: `loadcap agents uninstall --all` "
-        "and, for each Cursor project, `loadcap agents uninstall --cursor DIR`.\n"
-        "Then remove it the way you installed it: `brew uninstall loadcap`, `pipx uninstall loadcap` or "
-        "`uv tool uninstall loadcap`.")
+        "and, for each Cursor project, `loadcap agents uninstall --cursor DIR`. Then end the agents' open sessions: they still "
+        "know the rules, and a `loadcap run` there would start loadcap again (if one did, repeat this command).\n"
+        "Then remove it the way you installed it: `brew uninstall loadcap`, `pipx uninstall loadcap`, "
+        "`uv tool uninstall loadcap` or `pip uninstall loadcap` (also from a clone).")
     return ok

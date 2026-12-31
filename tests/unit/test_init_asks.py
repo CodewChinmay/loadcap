@@ -10,7 +10,9 @@ import time
 
 import pytest
 
-from loadcap import agent_hooks, agents, init_asks
+from loadcap import agent_hooks, agents, check, cli, init_asks, install
+
+from real_runs import until
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # the real command, without a service and without the check at the end
@@ -25,7 +27,8 @@ def _env(home, monkeypatch):
     for k in init_asks.NOBODY:          # (the tests themselves run in CI, or are started by an agent)
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("PYTHONPATH", ROOT)
-    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")      # (Apple's Python would write it into the home folder)
+    if sys.pycache_prefix:              # (Apple's Python keeps it below the home folder: that one must stay as it is)
+        monkeypatch.setenv("PYTHONPYCACHEPREFIX", sys.pycache_prefix)
 
 
 def tree(home):
@@ -104,7 +107,7 @@ def test_yes_sets_up_the_agents_that_are_here(home, answer):
 def test_gemini_clis_extension_brings_the_rules_already(home):
     (home / ".gemini" / "extensions" / "loadcap").mkdir(parents=True)
     out, rc = init(b"y\n")
-    assert rc == 0 and QUESTION not in out and OLD_TEXT in out and tree(home) == {}
+    assert rc == 0 and QUESTION not in out and OLD_TEXT not in out and tree(home) == {}
 
 
 def test_only_new_agents_are_asked_about(home):
@@ -122,9 +125,20 @@ def test_only_new_agents_are_asked_about(home):
     assert init_asks.new_agents() == []
 
 
+def test_init_again_names_only_agents_that_have_nothing_yet(home):
+    """After each upgrade it told the user to add what was there, also next to the plugin: two hooks then."""
+    (home / ".claude").mkdir()
+    (home / ".claude" / "settings.json").write_text('{"enabledPlugins": {"loadcap@loadcap": true}}')
+    out, rc = init(args=["--no-load"])
+    assert rc == 0 and OLD_TEXT not in out and "agents install" not in out
+    (home / ".codex").mkdir()
+    out, rc = init(args=["--no-load"])
+    assert rc == 0 and "loadcap agents install --codex\n" in out and "loadcap init --agents codex --hooks" in out
+
+
 @pytest.mark.parametrize("how", [
     {"piped": (0,)}, {"piped": (1,)}, {"piped": (0, 1)}, {"before": b"echo next\n"}, {"args": ["--no-load"]},
-    {"folder": False}] + [{"env": k} for k in init_asks.NOBODY])
+    {"folder": False}, {"env": "CI"}])
 def test_nobody_is_asked(home, monkeypatch, how):
     if how.pop("folder", True):
         (home / ".codex").mkdir()
@@ -134,7 +148,46 @@ def test_nobody_is_asked(home, monkeypatch, how):
     assert QUESTION not in out and OLD_TEXT in out and rc == 0 and tree(home) == {}
 
 
+@pytest.fixture
+def terminal(monkeypatch):
+    """terminal(at_least) -> the end of a new one where somebody types; the other end is this process's input and output."""
+    opened = []
+
+    def f(at_least=1):
+        master, slave = pty.openpty()
+        opened.append(master)
+        mode = termios.tcgetattr(slave)
+        mode[6][termios.VMIN] = at_least
+        termios.tcsetattr(slave, termios.TCSANOW, mode)
+        opened.append(open(slave, "r"))
+        monkeypatch.setattr(sys, "stdin", opened[-1])
+        monkeypatch.setattr(sys, "stdout", opened[-1])
+        return master
+    yield f
+    monkeypatch.undo()
+    for x in opened:
+        os.close(x) if isinstance(x, int) else x.close()
+
+
+@pytest.mark.parametrize("name", init_asks.NOBODY)
+def test_nobody_is_there_with_any_of_these_variables(terminal, monkeypatch, name):
+    terminal()
+    assert init_asks.somebody_there()
+    monkeypatch.setenv(name, "0")
+    assert init_asks.somebody_there()
+    monkeypatch.setenv(name, "1")
+    assert not init_asks.somebody_there()
+
+
 @pytest.mark.parametrize("early, at_least", [(b"y", 1), (b"yes", 1), (b"y\n", 1), (b"y\ny", 1), (b"y", 2), (b"yes", 4)])
+def test_whatever_was_typed_already_is_seen(terminal, early, at_least):
+    master = terminal(at_least)
+    assert init_asks.somebody_there()
+    os.write(master, early)
+    until(lambda: not init_asks.somebody_there(), "what was typed")         # (Linux hands it to the other end a moment later)
+
+
+@pytest.mark.parametrize("early, at_least", [(b"y\n", 1), (b"yes", 4)])
 def test_what_was_typed_before_the_question_is_no_answer(home, early, at_least):
     """Also without its Enter: a terminal keeps such a line to itself, and Enter alone would then have been a yes."""
     (home / ".codex").mkdir()
@@ -218,17 +271,26 @@ def test_rules_in_another_encoding_stop_it_before_anything_is_written(home):
     assert (home / ".codex" / "hooks.json").exists() and path.read_bytes() == b"caf\xe9\n"
 
 
-@pytest.mark.parametrize("text", ["{", "", '{"hooks": []}', "[]"])
-def test_named_agents_are_set_up_completely_or_not_at_all(home, text):
+def test_named_agents_are_set_up_completely_or_not_at_all(home, monkeypatch, capsys):
     (home / ".claude").mkdir()
     (home / ".codex").mkdir()
-    (home / ".claude" / "settings.json").write_text(text)
-    old = tree(home)
-    out, rc = init(args=["--agents", "codex,claude", "--hooks"])
-    p = subprocess.run([sys.executable, "-m", "loadcap.cli", "agents", "install", "--codex", "--claude", "--hooks"],
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
-    assert rc == p.returncode == 1 and tree(home) == old
-    for text in (out, p.stdout):
+    monkeypatch.setattr(install, "install", lambda **k: True)       # (as INIT)
+    monkeypatch.setattr(check, "show", lambda *a: None)
+    said = []
+    for text in ("{", "", '{"hooks": []}', "[]"):
+        (home / ".claude" / "settings.json").write_text(text)
+        old = tree(home)
+        for command in (["init", "--agents", "codex,claude", "--hooks"], ["agents", "install", "--codex", "--claude", "--hooks"]):
+            monkeypatch.setattr(sys, "argv", ["loadcap"] + command)
+            try:
+                rc = cli.main()
+            except SystemExit as e:
+                rc = e.code
+            assert rc == 1 and tree(home) == old, (text, command)
+            said.append("".join(capsys.readouterr()))
+    out, rc = init(args=["--agents", "codex,claude", "--hooks"])        # (and the real command)
+    assert rc == 1 and tree(home) == old
+    for text in said + [out]:
         assert "none of their files was changed: %s" % (home / ".claude" / "settings.json") in text
         assert "then run: loadcap agents install --codex --claude --hooks" in text
 

@@ -1,6 +1,7 @@
 """Which `loadcap` command belongs to this very installation (GET /settings: `approx_command`).
 
-The agents' hook may give its size estimates as --approx-cpu/--approx-ram only to a loadcap that knows these options:
+For the agents' hooks up to 0.5.0, which a plugin can still have after an upgrade of loadcap (since 0.6.0 the hook gives no sizes).
+They may give their estimates as --approx-cpu/--approx-ram only to a loadcap that knows these options:
 to any other one they are a usage error, and the user's command would not run. Two installations can be on one
 machine, so the coordinator names the one command that is certain to load the code on disk beside this file.
 """
@@ -10,13 +11,15 @@ import site
 import sys
 import sysconfig
 
+from . import system
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 OPTIONS = ("--approx-cpu", "--approx-ram")
 _seen = {}
 
 
 def _knows_options():
-    """Does the cli.py on disk have the options now? This process may be older than it: another version can be
+    """Does the cli.py on disk have these options now? This process may be older than it: another version can be
     installed over a running coordinator. The file is read again only when it has changed."""
     path = os.path.join(HERE, "cli.py")
     st = os.stat(path)
@@ -43,8 +46,8 @@ def _imports_us(lib, parent):
 
 def _runs_this_python(command):
     """Outside a virtual environment, several Pythons can share one folder of commands (/usr/local/bin, ~/.local/bin),
-    and the last one to install loadcap owns the command there. Its first line names it."""
-    if sys.prefix != sys.base_prefix:
+    and the last one to install loadcap owns the command there. Its first line names it. On Windows each has its own."""
+    if sys.prefix != sys.base_prefix or system.WINDOWS:
         return True
     with open(command, encoding="utf-8", errors="replace") as f:
         first = f.readline().strip()
@@ -57,12 +60,20 @@ def approx_command():
         if not _knows_options():
             return None
         parent = os.path.realpath(os.path.dirname(HERE))
-        places = [(sysconfig.get_path("purelib"), sysconfig.get_path("scripts")),
-                  (site.getusersitepackages(), os.path.join(site.getuserbase(), "bin"))]
+        name, of_user = "loadcap", site.getusersitepackages()
+        own_folder = os.path.join(site.getuserbase(), "bin")
+        if system.WINDOWS:
+            name, own_folder = "loadcap.exe", os.path.join(os.path.dirname(of_user), "Scripts")
+        places = [(sysconfig.get_path("purelib"), sysconfig.get_path("scripts")), (of_user, own_folder)]
         for lib, scripts in places:
-            command = os.path.join(scripts, "loadcap")
+            command = os.path.join(scripts, name)
             if os.path.isfile(command) and _imports_us(lib, parent) and _runs_this_python(command):
                 return os.path.realpath(command)
     except (OSError, ValueError, TypeError, AttributeError):
         pass
     return None
+
+
+def for_the_hook():
+    """What GET /settings adds for the agents' hook. finds_sizes: it can write `loadcap run -- npm run build` without sizes."""
+    return {"approx_command": approx_command(), "finds_sizes": True}

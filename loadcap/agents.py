@@ -44,7 +44,9 @@ def _packaged(path):
 
 
 def rules_text():
-    return _packaged(RULES).strip() + "\n"
+    # (PowerShell hands `-tl:off` behind a `--` on as two words)
+    more = "\n- In PowerShell put options with a colon in quotes: `loadcap run -- dotnet build '-tl:off'`." if os.name == "nt" else ""
+    return _packaged(RULES).strip() + more + "\n"
 
 
 def block():
@@ -63,54 +65,64 @@ def target_path(name):
     return os.path.join(config_dir(name), TARGETS[name][2])
 
 
+def codex_override():
+    """The AGENTS.override.md that Codex reads instead of AGENTS.md, if there is one with text but without the rules, or None."""
+    path = os.path.join(config_dir("codex"), "AGENTS.override.md")
+    text = _read(path, "replace") or ""
+    return path if text.strip() and BEGIN not in text else None
+
+
 def _note_other_folder(name, say):
     """loadcap 0.2.1 and older wrote to ~/.codex and ~/.claude whatever the variable said."""
     folder, var, file = TARGETS[name]
     other = os.path.join(os.path.expanduser("~"), folder, file)
-    if os.path.realpath(other) != os.path.realpath(target_path(name)) and BEGIN in (_read(other) or ""):
+    if os.path.realpath(other) != os.path.realpath(target_path(name)) and BEGIN in (_read(other, "surrogateescape") or ""):
         say("%s: %s has loadcap rules too; to remove those, run `loadcap agents uninstall --%s` without %s"
             % (name, other, name, var))
 
 
 def _backup(path, say):
     if not os.path.exists(path):
-        return None
+        return
     bak = "%s.loadcap-backup-%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
     n = 1
     while os.path.lexists(bak):         # (a link too, or the copy would go where it leads)
         n += 1
         bak = "%s.loadcap-backup-%s-%d" % (path, time.strftime("%Y%m%d-%H%M%S"), n)
-    shutil.copy2(path, bak)
-    say("  backup:  %s" % bak)
-    return bak
-
-
-def _read(path):
     try:
-        with open(path, encoding="utf-8") as f:
+        shutil.copy2(path, bak)
+    except OSError:             # (a full disk: half a backup is none)
+        if os.path.exists(bak):
+            os.remove(bak)
+        raise
+    say("  backup:  %s" % bak)
+
+
+def _read(path, errors="strict"):
+    try:
+        with open(path, encoding="utf-8", errors=errors) as f:
             return f.read()
     except OSError:
         return None
 
 
-def _new_file(path, mode):
-    """An empty file of ours. What lies there already goes; a link too, and the file it leads to stays as it is."""
-    if os.path.lexists(path):
-        os.unlink(path)
-    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-
-
-def _write(path, text):
-    """Through a link (to the user's dotfiles), and with the old file's permissions."""
+def _write(path, text, new_mode=0o666, **how):
+    """Through a link (to the user's dotfiles), and with the old file's permissions. how: for open()."""
     path = os.path.realpath(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp, existed = path + ".loadcap-tmp", os.path.exists(path)
-    fd = _new_file(tmp, 0o600 if existed else 0o666)
-    with os.fdopen(fd, "w", encoding="utf-8", newline=system.newline_of(path)) as f:
-        f.write(text)
-    if existed:
-        shutil.copymode(path, tmp)
-    os.replace(tmp, path)
+    existed = os.path.exists(path)
+    system.write_whole(path, text, 0o600 if existed else new_mode, like=path if existed else None,
+                       **(how or {"errors": "surrogateescape", "newline": system.newline_of(path)}))
+
+
+def read_only(path):
+    """Words for a file that _write() can't replace, or None. It needs the folder of the file behind a link, which may be a
+    store of dotfiles that nobody writes to (Nix)."""
+    path = os.path.realpath(path)
+    folder = os.path.dirname(path)
+    while not os.path.exists(folder) and os.path.dirname(folder) != folder:         # (_write makes what is missing)
+        folder = os.path.dirname(folder)
+    return None if os.access(folder, os.W_OK | os.X_OK) else "%s cannot be changed: %s is read-only" % (path, folder)
 
 
 def obstacle(name):
@@ -119,10 +131,10 @@ def obstacle(name):
     if os.path.exists(path) and not os.path.isfile(path):
         return "%s is not a file" % path
     try:
-        _read(path)
+        there = block() in (_read(path) or "") or name == "gemini" and os.path.isdir(extension_dir())
     except ValueError:
         return "%s is not UTF-8 text" % path
-    return None
+    return None if there else read_only(path)
 
 
 def install_block(path, say=print, label=""):
@@ -148,23 +160,24 @@ def install_block(path, say=print, label=""):
 
 
 def remove_block(path, say=print, label=""):
-    old = _read(path)
+    old = _read(path, "surrogateescape")        # (what is not UTF-8 in the user's own text stays as it is)
     if old is None or (BEGIN not in old and END not in old):
         say("%s: no loadcap rules in %s (nothing to remove)" % (label, path))
         return "absent"
     m = _BLOCK_RE.search(old)
     if m is None:
-        if BEGIN in old and END not in old:
-            why = "has %s without %s" % (BEGIN, END)
-        elif END in old and BEGIN not in old:
-            why = "has %s without %s" % (END, BEGIN)
-        else:
-            why = "has no complete loadcap rules block"
+        why = "has no complete loadcap rules block"
+        if (BEGIN in old) != (END in old):
+            why = "has %s without %s" % ((BEGIN, END) if BEGIN in old else (END, BEGIN))
         say("%s: %s %s (nothing removed)" % (label, path, why))
         return "incomplete"
-    new = old[:m.start()] + "\n" + old[m.end():]
+    new = _BLOCK_RE.sub("\n", old)          # (`agents show >> FILE` can have added a second one)
     new = new.strip("\n") + "\n" if new.strip() else ""
     _backup(path, say)
+    if not new and not os.path.islink(path):
+        os.remove(path)
+        say("%s: removed %s (it held only loadcap's rules)" % (label, path))
+        return "removed"
     _write(path, new)
     say("%s: removed the loadcap rules block from %s" % (label, path))
     return "removed"
@@ -180,19 +193,27 @@ SKILLS_SHIPPED = (
     "7a833e454571add7d6b5ce2cd9dbcb08ec851027d4d4ea2a7914262ba0f7843d",         # 0.3.0, 0.4.0
     "2a623a5ace7225757cc20bff69b147d53e29be62dd67af2d5ea5ea65d8e1a45f",         # main before 0.5.0
     "9a07d6110a3af057eb18af05da81cdcf0c74d088160151307c61e304ee8f403d",         # the same, from #86 on
-    "4513aff6f068e731ae784f39b9284fd92224c669ab2798385b3c72ea34e14664",
+    "55e0405317f2d20627696219414601a6079954b825e8dbf90f7e79adacf977dd",         # the same
+    "4513aff6f068e731ae784f39b9284fd92224c669ab2798385b3c72ea34e14664",         # 0.5.0
+    "afceaecf352ff8b755917f184dd79b1663f23b853ffc3e32847af016515ae864",
+    "8ba2cab3e9cea2c2574b16fb51e8ea37b9e739d1d33fedc4b1d45be2a62baad4",
+    "f1618c1aca14aec538d56dbf1c41f9e54e5c98452f736a458002bdb75b1420f9",
+    "f8e9145811a5723fb160c3eb9f0645c4c54c763d7d9578c54e7f02bf4f02957a",
+    "9871bd9499477e496ba275805487ad17b686e47115db60a3cc381750c4931694",         # 0.6.0
 )
 
 
 def skill_is_ours():
-    """Is the skill named loadcap exactly one that loadcap has installed, whatever port it names? Only then is it replaced
+    """Is the skill named loadcap exactly one that loadcap has installed, whatever address of this computer it names, or
+    the one in use here? Only then is it replaced
     or removed: a user's own, or one with the user's changes, stays."""
     path = os.path.join(skill_dir(), "SKILL.md")
     try:
         text = os.path.isfile(path) and _read(path) or ""
     except ValueError:          # (not UTF-8)
         return False
-    text = re.sub(r"http://127\.0\.0\.1:\d+", "http://127.0.0.1:%d" % service.DEFAULT_PORT, text)
+    default = "http://127.0.0.1:%d" % service.DEFAULT_PORT
+    text = re.sub(r"http://(127\.0\.0\.1|localhost):\d+", default, text.replace(service.url(), default))
     return hashlib.sha256(text.encode("utf-8")).hexdigest() in SKILLS_SHIPPED
 
 
@@ -202,14 +223,10 @@ def skill_is_taken():
     return os.path.lexists(dst) and (not os.path.isdir(dst) or os.path.lexists(os.path.join(dst, "SKILL.md"))) and not skill_is_ours()
 
 
-def _linked(*paths):
-    """The first of these that is a link. Who made it, and who else uses the file behind it, nobody can tell: a file of
-    loadcap's own is neither written nor removed through one."""
-    return next((p for p in paths if os.path.islink(p)), None)
-
-
 def _skill_link():
-    return _linked(skill_dir(), os.path.join(skill_dir(), "SKILL.md"))
+    """The skill's folder or file, if it is a link. Who made it, and who else uses the file behind it, nobody can tell: a file of
+    loadcap's own (the Cursor rule too) is neither written nor removed through one."""
+    return next((p for p in (skill_dir(), os.path.join(skill_dir(), "SKILL.md")) if os.path.islink(p)), None)
 
 
 def _backup_skill(say):
@@ -267,7 +284,7 @@ def extension_dir():
 def _cursor_link(root, path):
     """Words for a rule that is a link, or in a folder that a link takes out of the project, or None."""
     real = os.path.realpath(path)
-    if _linked(path):
+    if os.path.islink(path):
         return "%s is a link to %s" % (path, real)
     if not real.startswith(os.path.join(os.path.realpath(root), "")):
         return "%s leads through a link to %s, outside the project" % (path, real)
@@ -275,11 +292,8 @@ def _cursor_link(root, path):
 
 
 def install(names, say=print, skill=True, cursor_dir=None):
-    cursor_root = None
-    if cursor_dir:
-        cursor_root = os.path.abspath(cursor_dir)
-        if not os.path.isdir(cursor_root):
-            raise OSError("cursor: folder not found: %s" % cursor_root)
+    if cursor_dir and not os.path.isdir(cursor_dir):
+        raise OSError("cursor: folder not found: %s" % os.path.abspath(cursor_dir))
     for n in names:
         if n == "gemini" and os.path.isdir(extension_dir()):
             say("gemini: the loadcap extension in %s has the rules already (nothing added)" % extension_dir())
@@ -287,20 +301,22 @@ def install(names, say=print, skill=True, cursor_dir=None):
                 say("gemini: %s has them too; to keep one copy, run `loadcap agents uninstall --gemini`" % target_path(n))
             continue
         install_block(target_path(n), say, label=n)
+        if n == "codex" and codex_override():
+            say("codex: Codex reads %s instead, so these rules have no effect: copy the output of `loadcap agents show` into it"
+                % codex_override())
         if n == "claude" and skill:
             install_skill(say)
         _note_other_folder(n, say)
-    if cursor_root:
+    if cursor_dir:
+        cursor_root, text = os.path.abspath(cursor_dir), cursor_rule_text()
         path = os.path.join(cursor_root, CURSOR_RULE)
-        text = cursor_rule_text()
         link = _cursor_link(cursor_root, path)
-        old = None if link else _read(path)
         if link:
             say("cursor: %s, so it was left as it is" % link)
-        elif old == text:
+        elif _read(path) == text:
             say("cursor: %s is up to date (unchanged)" % path)
         else:
-            say("cursor: %s %s" % ("updated" if old is not None else "wrote", path))
+            say("cursor: %s %s" % ("updated" if os.path.exists(path) else "wrote", path))
             _backup(path, say)
             _write(path, text)
     say("Agents read these files when a session starts: open a new session.")
@@ -309,12 +325,15 @@ def install(names, say=print, skill=True, cursor_dir=None):
         say("To undo it: loadcap agents uninstall %s" % " ".join(undo))
     if not service.is_default():
         say("The rules name %s, from LOADCAP_* variables in this shell. Your agents need the same variables: "
-            "export them in your shell profile." % service.url())
+            "%s." % (service.url(), "set them with `setx NAME value`, then open a new terminal" if system.WINDOWS else "export them in your shell profile"))
 
 
 def uninstall(names, say=print, cursor_dir=None):
     for n in names:
-        remove_block(target_path(n), say, label=n)
+        if remove_block(target_path(n), say, label=n) == "removed":
+            for other in TARGETS:           # (CLAUDE.md is often a link to AGENTS.md)
+                if other not in names and os.path.realpath(target_path(other)) == os.path.realpath(target_path(n)):
+                    say("%s: %s is the same file, so its rules are gone too" % (other, target_path(other)))
         if n == "claude":
             remove_skill(say)
         _note_other_folder(n, say)

@@ -8,14 +8,15 @@ SessionStart: one sentence when loadcap is not installed yet, or when the rules 
 -B matters: Gemini CLI refuses to update an extension whose folder has changed, and a __pycache__ is a change.
 Fails open like pre_tool_use.py: any error means no output, and the command runs as it was.
 """
+import pre_tool_use as hook     # (first: it makes the imports below cheap with Apple's Python)
+import agent_rules
+import heavy_programs
+
 import glob
 import json
 import os
 import re
-import subprocess
 import sys
-
-import pre_tool_use as hook
 
 INSTALL = "pipx install git+https://github.com/Ibrahem-al/loadcap && loadcap init"
 # Gemini CLI asks before it runs one of these after the agent has changed a build file, even where commands need no
@@ -27,6 +28,7 @@ BUILD_FILES = {"BUILD", "WORKSPACE", ".bazelrc", ".blazerc", "Makefile", "makefi
                "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb", "setup.py", "setup.cfg",
                "pyproject.toml", "go.mod", "go.sum", "Cargo.toml", "Cargo.lock", "pom.xml", "build.gradle", "build.gradle.kts",
                "settings.gradle", "settings.gradle.kts", "Dockerfile", "Containerfile"}
+BUILD_FILE_STARTS = ("Dockerfile.", "Containerfile.")
 BUILD_FILE_ENDS = (".bzl", ".bazel", ".bzlmod", ".mk", ".cmake")
 TOML_STRING = r"\"\"\"[\s\S]*?\"\"\"|'''[\s\S]*?'''|\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*'"
 
@@ -38,7 +40,7 @@ def gemini_home():
 # ---------------------------------------------------------------------------- the user's own permission rules
 def _texts(cwd, *pattern):
     system = "/Library/Application Support/GeminiCli" if sys.platform == "darwin" else "/etc/gemini-cli"
-    for d in [gemini_home(), system] + [os.path.join(p, ".gemini") for p in hook._project_dirs(cwd)]:
+    for d in [gemini_home(), system] + [os.path.join(p, ".gemini") for p in hook._rule_dirs(cwd)]:
         for path in glob.glob(os.path.join(glob.escape(d), *pattern)):
             with open(path, encoding="utf-8") as f:
                 yield f.read()
@@ -53,34 +55,44 @@ def _toml_strings(text, key):
             yield json.loads('"%s"' % body, strict=False) if s[0] == '"' and quotes == 1 else body
 
 
-def prefix_rules(cwd):
-    """`run_shell_command(npm run)` in settings.json, and commandPrefix in policy files."""
+def _regex_words(pattern):
+    """A regular expression, roughly as the words of a rule: `^\\S*loadcap\\s+run .*cargo` is `*loadcap run *cargo`."""
+    text = re.sub(r"(?:\\[SwWd]|\.|\[[^\]]*\])[*+]\??", "*", pattern)
+    return re.sub(r"\\x00|\\[sbB][*+?]?|[\"^$():?]", " ", text).replace("\\", "").split()
+
+
+def prefix_rules(cwd, queued=False):
+    """`run_shell_command(npm run)` in settings.json, and commandPrefix in policy files. queued: instead those that name
+    `loadcap run`, also regular expressions. (Gemini CLI compares a rule with each command and with the whole line: `cd web && cargo`
+    is one for that.)"""
     for text in _texts(cwd, "settings.json"):       # (may hold comments: read as text)
         for m in re.finditer(r'"(?:run_shell_command|ShellTool)\(((?:[^"\\]|\\.)*)\)"', text):
-            rule = json.loads('"%s"' % m.group(1))
-            if not hook.for_loadcap(rule):
-                yield rule.split()
+            rule = hook.pattern_rule(json.loads('"%s"' % m.group(1)))
+            if (hook.behind_loadcap(rule) is not None) == queued:
+                yield rule
     for text in _policies(cwd):
         for prefix in _toml_strings(text, "commandPrefix"):
-            if not hook.for_loadcap(prefix):
-                yield prefix.split()
+            if (hook.behind_loadcap(prefix.split()) is not None) == queued:
+                yield hook.pattern_rule(prefix)
+        for pattern in [p for key in ("commandRegex", "argsPattern") for p in _toml_strings(text, key)] if queued else ():
+            if hook.behind_loadcap(_regex_words(pattern)):
+                yield hook.pattern_rule(re.sub("^.*?(?=loadcap)", "*", " ".join(_regex_words(pattern))))
 
 
 def _policies(cwd):
-    for where in (("policies", "*.toml"), ("extensions", "*", "policies", "*.toml")):
-        for text in _texts(cwd, *where):
-            yield text
+    yield from _texts(cwd, "policies", "*.toml")
+    yield from _texts(cwd, "extensions", "*", "policies", "*.toml")
 
 
-def regex_rule(cwd, commands, new):
-    """Does a commandRegex or argsPattern of the user match one of these commands? (One with the word loadcap that matches the
-    new line too, `.*(loadcap run|cargo) .*`, does its work there.)"""
+def regex_rule(cwd, commands, line, new):
+    """Does a commandRegex or argsPattern of the user match one of these commands, or the line but not the new one?"""
     for text in _policies(cwd):
         for key, form in (("commandRegex", r'\x00"command":"(?:%s)'), ("argsPattern", "%s")):
             for pattern in _toml_strings(text, key):
                 def matches(c):
                     return re.search(form % pattern, '\x00"command":%s\x00' % json.dumps(c, ensure_ascii=False))
-                if any(map(matches, commands)) and not ("loadcap" in pattern and matches(new)):
+                still = matches(new)        # (one for `loadcap run` that fits the new line does its work there)
+                if any(map(matches, commands)) and not (still and hook.behind_loadcap(_regex_words(pattern))) or (matches(line) and not still):
                     return True
     return False
 
@@ -93,38 +105,20 @@ def rules_elsewhere(cwd):
 def rules_in_flags():
     """Was Gemini CLI started with --allowed-tools or --policy? Such rules are in no file, and with `gemini -p` a
     command that they allow would be refused in its new form. (Looked up: the hook's shell, and Gemini CLI above it.)"""
-    pid = os.getppid()
-    for _ in range(2):
-        try:
-            out = subprocess.run(["/bin/ps", "-ww", "-o", "ppid=,command=", "-p", str(pid)], stdout=subprocess.PIPE).stdout
-        except OSError:
-            return False
-        parent, _, command = out.decode("utf-8", "replace").strip().partition(" ")
-        if re.search(r"\s--(allowed-tools|allowedTools|policy|admin-policy)\b", command):
-            return True
-        if not parent.isdigit() or int(parent) <= 1:
-            return False
-        pid = int(parent)
-    return False
+    return any(re.search(r"\s--(allowed-tools|allowedTools|policy|admin-policy)\b", line) for line in agent_rules.command_lines()[:2])
 
 
 # ---------------------------------------------------------------------------- Gemini CLI's check of build files
-def _program(cmd):
-    words = [w.text for w in cmd.words]
-    while words and hook.ASSIGN.match(words[0]):
-        words = words[1:]
-    return os.path.basename(words[0]) if words else ""
-
-
 def _is_build_file(path, cwd):
     name = os.path.basename(os.path.realpath(os.path.join(cwd, path)))
-    return name in BUILD_FILES or name.endswith(BUILD_FILE_ENDS)
+    return name in BUILD_FILES or name.startswith(BUILD_FILE_STARTS) or name.endswith(BUILD_FILE_ENDS)
 
 
 def _builds(command):
     try:
-        return any(_program(c) in BUILD_TOOLS for c in hook.parse(command))
-    except (hook.Unsure, ValueError, IndexError):
+        cmds = [hook.without_variables([w.text for w in c.words]) for c in hook.parse(command)]
+        return any(os.path.basename(words[0]) in BUILD_TOOLS for words in cmds if words)
+    except hook.UNREADABLE:
         return False
 
 
@@ -157,22 +151,23 @@ def changed_build_file(event):
 # ---------------------------------------------------------------------------------------------- the two events
 def before_tool(event):
     tool_input = event.get("tool_input")
-    if event.get("tool_name") != "run_shell_command" or not isinstance(tool_input, dict):
+    if event.get("tool_name") != "run_shell_command" or not isinstance(tool_input, dict) or not isinstance(tool_input.get("command"), str):
         return None
-    command, cwd = tool_input.get("command"), event.get("cwd") or None
-    if not isinstance(command, str):
-        return None
+    command, cwd = tool_input["command"], event.get("cwd") or None
     if cwd and tool_input.get("dir_path"):
         cwd = os.path.normpath(os.path.join(cwd, tool_input["dir_path"]))
     hook.RULES["gemini"] = prefix_rules
     new = hook.rewrite(command, cwd, "gemini")
     if not new:
         return None
-    cmds = [c for c in hook.parse(command) if c.words]
-    if regex_rule(cwd or "/", [command] + [command[c.words[0].start:c.words[-1].end] for c in cmds], new) \
-            or rules_elsewhere(cwd or "/") or rules_in_flags():
+    texts = []
+    for c in hook.changed(command, new):    # (it looks into `sh -c '...'` too)
+        forms = []
+        hook.unwrap([w.text for w in c.words], forms)
+        texts += [command[c.words[0].start:c.words[-1].end], command[c.start:c.end]] + [" ".join(f) for f in forms]
+    if regex_rule(cwd or "/", texts, command, new) or rules_elsewhere(cwd or "/") or rules_in_flags():
         return None
-    if any(os.path.basename(w.text) in BUILD_TOOLS for c in cmds for w in c.words) and changed_build_file(event):
+    if any(os.path.basename(w.text) in BUILD_TOOLS for c in hook.parse(command) for w in c.words) and changed_build_file(event):
         return None
     return {"hookSpecificOutput": {"hookEventName": "BeforeTool", "tool_input": dict(tool_input, command=new)}}
 
@@ -192,16 +187,8 @@ def session_start():
 
 
 def main():
-    try:
-        import signal
-        signal.alarm(5)                     # never hold up the agent
-        event = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-        out = session_start() if event.get("hook_event_name") == "SessionStart" else before_tool(event)
-        if out:
-            sys.stdout.write(json.dumps(out) + "\n")
-            sys.stdout.flush()
-    except Exception:
-        pass
+    heavy_programs.TERMINAL = True          # (Gemini CLI gives its commands one: enableInteractiveShell)
+    hook.respond(lambda event: session_start() if event.get("hook_event_name") == "SessionStart" else before_tool(event))
 
 
 if __name__ == "__main__":

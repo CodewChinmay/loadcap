@@ -1,4 +1,4 @@
-"""`loadcap status` from inside an agent's sandbox that blocks 127.0.0.1: the short view.
+"""`loadcap status` and `loadcap limits` from inside an agent's sandbox that blocks 127.0.0.1: the short view.
 
 The coordinator keeps one small file next to the sandbox queue's (sandbox_queue.py), which the sandbox can read and not
 write: LOADCAP_HOME/run/sandbox-<port>/status.json. It is written when something in it has changed, at most once a
@@ -8,15 +8,13 @@ What is in it is all that a sandboxed command can learn here: view() is the list
 docs/SECURITY_REVIEW.md. The reading side takes every value for untrusted text all the same.
 """
 import json
-import logging
 import os
 import sys
 import time
 import urllib.error
 
-from . import run_endings, run_wait, sandbox_queue as sq, service, status_json, system
+from . import job_words, run_endings, run_wait, sandbox_queue as sq, service, slots_cmd, status_json, system
 
-LOG = logging.getLogger("loadcap")
 FILE = "status.json"
 VERSION = 1
 REFRESH_S = 20              # coordinator: written again after this time, also when nothing has changed
@@ -25,6 +23,7 @@ STALE_S = 60                # reader: older than this is not shown
 MAX_BYTES = 128 * 1024      # reader: a larger file is not ours
 MOST = 50                   # jobs listed; the others are counted
 LABEL, REASON = 120, 200    # characters
+STOPPED = "stopped: nothing of it runs any more"      # (its state is still "paused")
 UNNAMED = "a job without a label"
 
 
@@ -45,10 +44,10 @@ def command_name(j):
         words = system.split_line(j["resume_cmd"] or "")
     except ValueError:
         words = []
-    inner = words[words.index("--") + 1:] if "--" in words else words       # (run_memory.Limit.again)
+    inner = words[words.index("--") + 1:] if "--" in words else words       # (run_memory.Limit.resume)
     if label in ("", j["id"]) or label in (" ".join(words)[:120], " ".join(inner)[:120]):
         return _known(inner if label == " ".join(inner)[:120] else words)
-    return None
+    return _known(label.split()) if j.get("unnamed") else None
 
 
 def _label(core, j, boxed):
@@ -60,17 +59,35 @@ def _label(core, j, boxed):
 
 def _job_reason(r):
     """Only words that loadcap itself has for it: a job can also report a text of its own, or a failure that names a file."""
-    from .core.config import CONFIRM_STOPPED, DETACHED, DETACHED_REASON, NO_CHECKPOINT, PAUSE_REASONS, WAITING
+    from .core.config import CONFIRM_STOPPED, DETACHED, DETACHED_REASON, LEFT_RUNNING, NO_CHECKPOINT, PAUSE_REASONS, WAITING
     if not isinstance(r, str):
         return None
-    if r in PAUSE_REASONS or r in (run_endings.DIRECT_REASON, run_endings.DIRECT_ORPHAN, CONFIRM_STOPPED, NO_CHECKPOINT):
+    if r in PAUSE_REASONS or r in (run_endings.DIRECT_REASON, run_endings.DIRECT_ORPHAN, CONFIRM_STOPPED, LEFT_RUNNING, NO_CHECKPOINT):
         return r
     return DETACHED_REASON if r.startswith(DETACHED) else WAITING if r.startswith(WAITING) else None
+
+
+LIMITS = ("cores", "cores_asked", "cores_limit", "ram_gb", "ram_asked", "ram_limit", "jobs", "jobs_limit", "keep_free_gb", "locked")
+
+
+def _limits(core):
+    """Numbers only (0 jobs: no limit). No rule, no situation: which limit is in force, never why."""
+    from . import limits_cmd
+    from .core.config import LIMITS_LOCKED
+    st, now_, mac = core.settings(), core.limits_now(), core.mac
+    most = limits_cmd.totals({"settings": st, "limits": {"now": now_}, "mac": mac})
+    held = core.db.q("SELECT cpu_cores, ram_gb FROM leases WHERE status='granted' AND backend='mac'")
+    return dict(zip(LIMITS, (
+        mac["cores"], round(sum(l["cpu_cores"] or 0 for l in held), 1), most["max_cpu_cores"][0],
+        round(mac["ram_total_gb"], 1), round(sum(l["ram_gb"] or 0 for l in held), 1), most["max_ram_gb"][0],
+        len(held), min(now_["max_mac_jobs"], 10 ** 6), min(st["ram_headroom_gb"], 10 ** 6), bool(LIMITS_LOCKED))))
 
 
 def view(core, boxed):
     """boxed: {job id: was its label given} for the jobs of the sandbox queue. Those are all marked private, only to keep
     them out of the published snapshot. Of any other private job nothing is said but that it is there."""
+    from .core.held import is_held, words
+    from .core.when import unsaid
     queue = {r["job_id"]: r for r in core.queue() if r["job_id"]}
     hidden = {r["job_id"] for r in core.db.q("SELECT job_id FROM leases WHERE private=1 AND status IN ('granted','queued')")}
     jobs, private = [], 0
@@ -79,17 +96,19 @@ def view(core, boxed):
         if j["id"] not in boxed and (j["id"] in hidden or core._private_owner(job_id=j["id"])):
             private += 1
             continue
-        reasons = [_job_reason(j["reason"])]
-        if row and row["backend"] == "mac" and row["reason"] != "waiting":      # (others quote what a session reported)
-            reasons.append(run_wait.plain(row["reason"], REASON))
-        jobs.append({"label": _label(core, j, boxed.get(j["id"])), "state": "queued" if row and not j["pid"] else j["state"],
+        held = row is not None and is_held(j)
+        stopped = j["state"] == "paused" and job_words.kind(j, False) == "stopped"
+        reasons = [words(reason=j["reason"]) if held else STOPPED if stopped else _job_reason(j["reason"])]
+        if row and not held and row["backend"] == "mac" and row["reason"] != "waiting":      # (others quote what a session reported)
+            reasons.append(run_wait.plain(run_wait.said(unsaid(core, slots_cmd.without_holder(row["reason"]))), REASON))      # (labels: _label)
+        jobs.append({"label": _label(core, j, boxed.get(j["id"])), "state": "queued" if row and not j["pid"] and j["state"] != "paused" else j["state"],
                      "position": row["position"] if row else None, "reason": ", ".join(r for r in reasons if r) or None})
     jobs.sort(key=lambda j: j["position"] or 0)         # (what runs first, then the queue in its order)
-    return {"jobs": jobs[:MOST], "more": len(jobs[MOST:]), "private": private}
+    return {"jobs": jobs[:MOST], "more": len(jobs[MOST:]), "private": private, "limits": _limits(core)}
 
 
 class Writer(object):
-    """Keeps the file of a sandbox_queue.Server up to date. tick() is called about twice a second."""
+    """Keeps the file of a sandbox_server.Server up to date. tick() is called at every look for messages."""
 
     def __init__(self, server):
         self.server, self.core = server, server.core
@@ -101,13 +120,14 @@ class Writer(object):
         try:
             self._tick()
         except Exception:
-            LOG.exception("short status")
+            import logging          # (not for every `loadcap run`)
+            logging.getLogger("loadcap").exception("short status")
             self.wrote = time.monotonic()       # (tried again after REFRESH_S)
 
     def _tick(self):
         t = time.monotonic()
         due = t - self.wrote >= REFRESH_S or self.opened != self.server.opened      # (opening has removed the file)
-        changes = self.core.db.conn.total_changes       # (sqlite's own count: no write to the database is missed)
+        changes = self.core.db.writes()       # (sqlite's own count: no write to the database is missed)
         if not due and (t - self.looked < CHANGE_S or self.changes == changes):
             return
         self.looked, self.changes = t, changes
@@ -136,15 +156,17 @@ class Unavailable(Exception):
     at = None       # when the last status was written, if it is only too old
 
 
-def _count(v):
-    return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 10 ** 6
+_count, _time = sq._int(0, 10 ** 6), sq._upto(1e11)
 
 
 def _checked(doc):
     """The file as it should be, or None."""
     if not isinstance(doc, dict) or not isinstance(doc.get("jobs"), list) or len(doc["jobs"]) > MOST or \
-            not _count(doc.get("more")) or not _count(doc.get("private")) or \
-            not isinstance(doc.get("at"), (int, float)) or isinstance(doc["at"], bool) or not 0 < doc["at"] < 1e11:
+            not _count(doc.get("more")) or not _count(doc.get("private")) or not _time(doc.get("at")) or not doc["at"]:
+        return None
+    limits = doc.get("limits")          # (None: from an older coordinator)
+    if limits is not None and not (isinstance(limits, dict) and set(limits) == set(LIMITS) and isinstance(limits["locked"], bool)
+                                   and all(sq._num(limits[k]) for k in LIMITS if k != "locked")):
         return None
     jobs = []
     for j in doc["jobs"]:
@@ -199,6 +221,20 @@ def _load():
 def applies(error):
     """Is the short view the answer to this failed request?"""
     return not isinstance(error, urllib.error.HTTPError) and sq.usable()
+
+
+def show_limits(as_json=False):
+    """`loadcap limits`, only to look at. -> exit code"""
+    from . import limits_cmd
+    try:
+        doc, age = _load()
+        if doc.get("limits") is None:
+            raise Unavailable("an older coordinator runs outside the sandbox: restart it")
+    except Unavailable as e:
+        print("loadcap: the limits cannot be read in this agent's sandbox: %s\n%s" % (e, service.SANDBOX_DOC), file=sys.stderr)
+        return 1
+    limits_cmd.show_short(doc["limits"], run_wait.ago(age), as_json)
+    return 0
 
 
 def show(as_json=False):

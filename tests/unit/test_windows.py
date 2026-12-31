@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.request
 import warnings
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,11 +20,13 @@ if os.name != "nt":
 
 import psutil  # noqa: E402
 
-from loadcap import system, windows  # noqa: E402
+from loadcap import process_id, run_cmd, run_limits, run_memory, system, windows  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+import made_up  # noqa: E402
 from instance import Instance  # noqa: E402
+from windows_tree import Tree, run as run_tree  # noqa: E402
 
 PY = sys.executable
 CLI = [PY, "-m", "loadcap"]
@@ -50,13 +53,11 @@ def start(coordinator):
     def f(*args, **kw):
         kw.setdefault("env", coordinator.env())
         kw.setdefault("cwd", ROOT)
-        procs.append(subprocess.Popen(list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw))
+        procs.append(Tree(list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw))
         return procs[-1]
     yield f
     for p in procs:
-        if p.poll() is None:
-            p.kill()
-        p.communicate()
+        p.end()
 
 
 def until(f, what, seconds=30):
@@ -116,17 +117,47 @@ def test_a_command_that_does_not_exist_and_one_that_is_no_program(start, tmp_pat
     (tmp_path / "text.exe").write_text("not a program")
     p = start(*RUN, "-q", "--", str(tmp_path / "text.exe"))
     assert b"cannot run" in p.communicate(timeout=60)[1] and p.returncode == 126
+    (tmp_path / "build.sh").write_text("#!/bin/sh\necho hi\n")
+    p = start(*RUN, "-q", "--", str(tmp_path / "build.sh"))
+    assert b"loadcap run -- bash " in p.communicate(timeout=60)[1] and p.returncode == 126
+
+
+def test_a_timeout_in_these_tests_ends_what_holds_the_pipes(tmp_path):
+    """Also a process whose parent is gone, as Git Bash leaves them."""
+    (tmp_path / "child.py").write_text("import os, sys, time\nopen(sys.argv[1], 'w').write(str(os.getpid()))\ntime.sleep(120)")
+    pid = tmp_path / "pid"
+    code = "import subprocess, sys; subprocess.Popen([sys.executable] + sys.argv[1:]); print('started')"
+    t0 = time.time()
+    with pytest.raises(subprocess.TimeoutExpired) as e:
+        run_tree([PY, "-c", code, str(tmp_path / "child.py"), str(pid)], timeout=8, stdout=subprocess.PIPE)
+    assert time.time() - t0 < 60 and e.value.output.split() == [b"started"]
+    until(lambda: not alive([int(pid.read_text())]), "it to end")
 
 
 def test_a_program_in_the_current_folder_needs_a_path(start, tmp_path, coordinator):
     """As in PowerShell. A project could bring its own cargo.exe."""
     shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "whoami.exe"), str(tmp_path / "onlyhere.exe"))
     env = dict(coordinator.env(), PYTHONPATH=ROOT)
-    env.pop("NoDefaultCurrentDirectoryInExePath", None)
+    env.pop("NoDefaultCurrentDirectoryInExePath".upper(), None)         # (os.environ has all names in capitals)
     p = start(*RUN, "-q", "--", "onlyhere", cwd=str(tmp_path), env=env)
     assert b"command not found: onlyhere" in p.communicate(timeout=60)[1] and p.returncode == 127
     p = start(*RUN, "-q", "--", ".\\onlyhere", cwd=str(tmp_path), env=env)
     assert p.communicate(timeout=60)[0].strip() and p.returncode == 0
+
+
+@pytest.mark.parametrize("shell, line", [("", ".\\gradlew C:\\a"), ("MINGW64", "./gradlew 'C:\\a'")])
+def test_a_program_in_the_current_folder_is_named_with_its_path(start, tmp_path, coordinator, shell, line):
+    """cmd starts it without one, so "command not found" alone leads nowhere."""
+    (tmp_path / "gradlew.bat").write_text("@exit /b 3\n")
+    env = dict(coordinator.env(), PYTHONPATH=ROOT, MSYSTEM=shell)
+    p = start(*RUN, "-q", "--", "gradlew", "C:\\a", cwd=str(tmp_path), env=env)
+    said = p.communicate(timeout=60)[1].decode()
+    assert "command not found: gradlew (it is in this folder: loadcap run -- %s)" % line in said and p.returncode == 127, said
+    p = start(*RUN, "-q", "--", line.split()[0], "C:\\a", cwd=str(tmp_path), env=env)
+    p.communicate(timeout=60)
+    assert p.returncode == 3
+    p = start(*RUN, "-q", "--", "gradl", "build", cwd=str(tmp_path), env=env)      # (GitHub's machines have a gradle)
+    assert b"it is in this folder" not in p.communicate(timeout=60)[1] and p.returncode == 127
 
 
 def test_the_names_of_variables_keep_their_small_letters(start, coordinator):
@@ -198,20 +229,49 @@ def test_what_the_user_has_set_for_these_helpers_counts(start, coordinator):
     assert out.split() == [b"mine", b"0"], err
 
 
-def test_a_killed_loadcap_run_takes_its_command_with_it(start, tmp_path, coordinator):
+# In a step of a CI runner the same has to hold as elsewhere, without the guard of the other systems (run_guard.py). GitHub's runner
+# (src/Runner.Sdk/ProcessInvoker.cs) presses Ctrl-C and Ctrl-Break in the step's console, then kills the step with all below it.
+CI = {"GITHUB_ACTIONS": "true"}
+
+
+@pytest.mark.parametrize("ci", [{}, CI], ids=["", "ci"])
+def test_a_killed_loadcap_run_takes_its_command_with_it(start, tmp_path, coordinator, ci):
     cmd, pids = tree(tmp_path)
-    p = start(*RUN, "-q", "--label", "killed", "--", *cmd)
+    label = "killed" + " in ci" * bool(ci)
+    p = start(*RUN, "-q", "--label", label, "--", *cmd, env=coordinator.env(**ci))
     until(pids, "the tree")
-    until(lambda: job_of(coordinator, "killed")["pid"], "its pid")
+    until(lambda: job_of(coordinator, label)["pid"], "its pid")
     kids = psutil.Process(p.pid).children(recursive=True)       # (python.exe of a venv starts the real one)
     p.kill()
     until(lambda: not alive(pids() + [k.pid for k in kids]), "the tree to end", 10)
-    until(lambda: job_of(coordinator, "killed")["end_reason"] == "unknown", "the coordinator to notice")
+    until(lambda: job_of(coordinator, label)["state"] == "finished", "the coordinator to notice")
+    assert [job_of(coordinator, label)[k] for k in ("end_reason", "reason")] == ["stopped", "its loadcap run was killed"]
     assert not [l for l in coordinator.api("/leases") if l["status"] == "granted"]
 
 
-@pytest.mark.parametrize("action, state", [("stop", "paused"), ("cancel", "finished")])
-def test_stop_and_cancel_end_the_whole_tree(start, tmp_path, coordinator, action, state):
+@pytest.mark.parametrize("how, end", [("with it", "stopped"), ("alone", "unknown"), ("while we were away", "unknown")])
+def test_only_a_command_that_ended_with_its_killed_loadcap_run_was_stopped(tmp_path, monkeypatch, how, end):
+    core = made_up.coordinator(tmp_path / "q.db")
+    p = subprocess.Popen([PY, "-c", SLEEP])
+    try:
+        jid, _ = made_up.ask(core, job={"waiter": process_id.myself()})
+        core.progress(jid, {"pid": p.pid})
+        for where in ("jobs", "unwaited"):
+            monkeypatch.setattr("loadcap.core.%s.waiter_gone" % where, lambda *_: True)
+        if how == "alone":
+            core.check_jobs()           # (one look at which the command goes on)
+            assert core.job(jid)["state"] == "running"
+    finally:
+        p.kill()
+        p.wait()
+    if how == "while we were away":
+        core._ended_away.add(jid)
+    core.check_jobs()
+    assert (core.job(jid)["state"], core.job(jid)["end_reason"]) == ("finished", end)
+
+
+@pytest.mark.parametrize("action, how", [("stop", "stopped"), ("cancel", "cancelled")])
+def test_stop_and_cancel_end_the_whole_tree(start, tmp_path, coordinator, action, how):
     cmd, pids = tree(tmp_path)
     p = start(*RUN, "-q", "--label", action, "--", *cmd)
     until(pids, "the tree")
@@ -221,8 +281,9 @@ def test_stop_and_cancel_end_the_whole_tree(start, tmp_path, coordinator, action
     assert q.returncode == 0, out
     p.communicate(timeout=20)
     assert p.returncode == 143
-    until(lambda: not alive(pids()), "the tree to end", 5)
-    until(lambda: job_of(coordinator, action)["state"] in (state, "finished"), "the job to be over")
+    until(lambda: not alive(pids()), "the tree to end")
+    until(lambda: job_of(coordinator, action)["state"] == "finished", "the job to be over")
+    assert job_of(coordinator, action)["end_reason"] == how
     assert not [l for l in coordinator.api("/leases") if l["status"] == "granted"]
 
 
@@ -258,36 +319,77 @@ open(out + ".rc", "w").write(str(p.wait(40)))
 """
 
 
-def in_a_console(tmp_path, coordinator, event, *cmd):
+def in_a_console(tmp_path, coordinator, event, *cmd, **env):
     """Press Ctrl-C (0) or Ctrl-Break (1) in a console of its own as soon as <out>.ready exists. -> exit code, stderr"""
     (tmp_path / "console.py").write_text(CONSOLE)
     out = str(tmp_path / "out")
-    subprocess.run([PY, str(tmp_path / "console.py"), out, str(event)] + list(cmd), env=coordinator.env(), cwd=ROOT, timeout=90,
+    subprocess.run([PY, str(tmp_path / "console.py"), out, str(event)] + list(cmd), env=coordinator.env(**env), cwd=ROOT, timeout=90,
                    creationflags=subprocess.CREATE_NEW_CONSOLE)
     with open(out + ".err") as f, open(out + ".rc") as g:
         return int(g.read()), f.read()
 
 
-@pytest.mark.parametrize("event, name", [(0, "SIGINT"), (1, "SIGBREAK")])
-def test_ctrl_c_and_ctrl_break_reach_the_command_once_and_its_exit_code_is_kept(tmp_path, coordinator, event, name):
+@pytest.mark.parametrize("event, name, ci", [(0, "SIGINT", {}), (1, "SIGBREAK", {}), (0, "SIGINT", CI), (1, "SIGBREAK", CI)])
+def test_ctrl_c_and_ctrl_break_reach_the_command_once_and_its_exit_code_is_kept(tmp_path, coordinator, event, name, ci):
     got = ("import signal, sys, time; n = []; signal.signal(signal.%s, lambda *a: n.append(1)); open(%r, 'w').close()\n"
            "while not n: time.sleep(0.05)\n"
            "time.sleep(1); sys.exit(40 + len(n))" % (name, str(tmp_path / "out.ready")))
-    assert in_a_console(tmp_path, coordinator, event, *RUN + ["-q", "--", PY, "-c", got]) == (41, "")
+    assert in_a_console(tmp_path, coordinator, event, *RUN + ["-q", "--", PY, "-c", got], **ci) == (41, "")
 
 
-def test_ctrl_c_while_waiting_gives_up_the_place_in_the_queue(start, tmp_path, coordinator):
-    start(*RUN, "-q", "--cpu", "2", "--", PY, "-c", SLEEP)
-    until(lambda: [l for l in coordinator.api("/leases") if l["status"] == "granted"], "the first lease")
+@pytest.mark.parametrize("runs", [1, 2], ids=["", "nested"])
+def test_after_ctrl_c_what_the_command_has_started_can_clean_up(tmp_path, coordinator, runs):
+    """npm ends at once, and the program it runs a moment later."""
+    program = ("import signal, sys, time; n = []; signal.signal(signal.SIGINT, lambda *a: n.append(1)); open(%r, 'w').close()\n"
+               "while not n: time.sleep(0.05)\n"
+               "time.sleep(1); open(%r, 'w').close()" % (str(tmp_path / "out.ready"), str(tmp_path / "cleaned")))
+    npm = "import os, signal, subprocess, sys, time; signal.signal(signal.SIGINT, lambda *a: os._exit(7)); " \
+          "p = subprocess.Popen([sys.executable, '-c', %r])\nwhile p.poll() is None: time.sleep(0.05)" % program
+    assert in_a_console(tmp_path, coordinator, 0, *(RUN + ["-q", "--"]) * runs + [PY, "-c", npm]) == (7, "")
+    assert (tmp_path / "cleaned").exists()
+
+
+def test_after_ctrl_c_what_does_not_end_is_ended(monkeypatch):
+    monkeypatch.setattr(windows, "CLEAN_UP_S", 0.5, raising=False)
+    p = system.start([PY, "-c", "import subprocess, sys; subprocess.Popen([sys.executable, '-c', %r])" % SLEEP])
+    p.wait()
+    left = windows._pids(p.job)
+    windows.pass_on(p, signal.SIGINT)
+    t0 = time.monotonic()
+    system.ended(p)
+    assert left and time.monotonic() - t0 >= 0.5
+    until(lambda: not alive(left), "the end of the rest")
+
+
+@pytest.mark.parametrize("names, seconds", [(["mspdbsrv.exe"], 0.5), (["mspdbsrv.exe", "other.exe"], 5)], ids=["alone", "with another"])
+def test_after_ctrl_c_the_servers_of_visual_c_are_not_waited_for(tmp_path, monkeypatch, names, seconds):
+    """They stay until the next build comes."""
+    programs = [shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "ping.exe"), str(tmp_path / n)) for n in names]
+    p = system.start([PY, "-c", "import subprocess\nfor f in %r: subprocess.Popen([f, '-n', '60', '127.0.0.1'], stdout=subprocess.DEVNULL)" % programs])
+    p.wait()
+    until(lambda: sorted(psutil.Process(n).name() for n in windows._pids(p.job)) == names, "only these to be left")
+    left, now = windows._pids(p.job), [0]
+    windows.pass_on(p, signal.SIGINT)
+    monkeypatch.setattr(windows, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=lambda s: now.append(now.pop() + s)))
+    system.ended(p)
+    assert now[0] == pytest.approx(seconds, abs=0.06)
+    until(lambda: not alive(left), "the end of the rest")
+
+
+@pytest.mark.parametrize("ci", [{}, CI], ids=["", "ci"])
+def test_ctrl_c_while_waiting_gives_up_the_place_in_the_queue(start, tmp_path, coordinator, ci):
+    ahead = "ahead" + " in ci" * bool(ci)           # (its own lease: the one of the case before may not be given back yet)
+    start(*RUN, "-q", "--cpu", "2", "--label", ahead, "--", PY, "-c", SLEEP)
+    until(lambda: (job_of(coordinator, ahead) or {}).get("pid"), "the first command")
     watch = ("import json, subprocess, sys, time, urllib.request\n"
              "p = subprocess.Popen(sys.argv[2:])\n"
              "import signal; signal.signal(signal.SIGINT, lambda *a: None)\n"
              "while not any(l['status'] == 'queued' for l in json.load(urllib.request.urlopen(%r))): time.sleep(0.1)\n"
              "open(sys.argv[1], 'w').close(); sys.exit(p.wait())" % (coordinator.url + "/leases"))
     code, err = in_a_console(tmp_path, coordinator, 0, PY, "-c", watch, str(tmp_path / "out.ready"),
-                             *RUN + ["--cpu", "2", "--label", "gave up", "--", PY, "-c", SLEEP])
+                             *RUN + ["--cpu", "2", "--label", "gave up" + " in ci" * bool(ci), "--", PY, "-c", SLEEP], **ci)
     assert code == 130, err
-    assert job_of(coordinator, "gave up")["state"] == "finished"
+    assert job_of(coordinator, "gave up" + " in ci" * bool(ci))["state"] == "finished"
     assert not [l for l in coordinator.api("/leases") if l["status"] == "queued"]
 
 
@@ -300,7 +402,7 @@ def test_a_second_command_waits_for_the_cores_of_the_first(start, coordinator):
     until(lambda: [l for l in coordinator.api("/leases") if l["status"] == "queued"], "the second one to queue")
     p = start(*CLI, "status")
     text = p.communicate(timeout=30)[0].decode()
-    assert p.returncode == 0 and "first" in text and "second" in text and "Queued leases: 1" in text, text
+    assert p.returncode == 0 and "first" in text and "second" in text and "Jobs: 1 running, 1 waiting" in text, text
     first.communicate(b"go\n", timeout=60)
     out, err = second.communicate(timeout=60)
     assert out.strip() == b"ran" and b"queued" in err and first.poll() == 0
@@ -310,6 +412,39 @@ def test_a_nested_run_uses_the_lease_around_it(start):
     p = start(*RUN, "-q", "--cpu", "2", "--", *RUN, "--cpu", "2", "--", PY, "-c", "import sys; sys.exit(7)")
     err = p.communicate(timeout=60)[1]
     assert p.returncode == 7 and b"already inside a loadcap job" in err
+
+
+@pytest.mark.parametrize("now, last, seconds", [(5000, 2000, 3.0), (1000, 0xFFFFFFFF - 999, 2.0), (7, 7, 0.0)], ids=["", "49 days", "now"])
+def test_the_time_since_the_last_input(monkeypatch, now, last, seconds):
+    monkeypatch.setattr(windows, "_session", lambda: 1)
+    monkeypatch.setattr(windows, "_shown", lambda: True)
+    monkeypatch.setattr(windows, "_Ticks", lambda: now)
+    monkeypatch.setattr(windows, "_last_input", lambda: last)
+    assert windows.idle_seconds() == seconds
+    monkeypatch.setattr(windows, "_shown", lambda: False)               # (another user is at the computer)
+    assert windows.idle_seconds() is None
+    monkeypatch.setattr(windows, "_shown", lambda: True)
+    monkeypatch.setattr(windows, "_session", lambda: 0)                 # (a service: nobody types there)
+    assert windows.idle_seconds() is None
+
+
+def test_a_key_pressed_during_the_question_is_not_49_days_ago(monkeypatch):
+    clock = iter(range(1000, 2000))
+    for name, answer in (("_session", lambda: 1), ("_shown", lambda: True), ("_Ticks", lambda: next(clock)), ("_last_input", lambda: next(clock))):
+        monkeypatch.setattr(windows, name, answer)
+    assert windows.idle_seconds() == 0.001
+
+
+def test_nul_is_no_terminal():
+    """Vitest reads its input there, finds no terminal and runs once: `loadcap run` must not say that it watches."""
+    code = "import sys; from loadcap import system; print(sys.stdin.isatty(), system.typed_in())"
+    out = subprocess.run([PY, "-c", code], stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd=ROOT, timeout=60)
+    assert out.stdout.split() == ["True", "False"], out.stderr
+
+
+def test_windows_answers_these_questions():
+    got = windows.idle_seconds()
+    assert (got is None) == (windows._session() == 0 or not windows._shown()) and (got is None or 0 <= got < 2 ** 32 / 1000)
 
 
 def test_cpu_time_and_memory_of_a_whole_tree_are_read():
@@ -764,6 +899,29 @@ def test_the_cpu_cap_holds_the_jobs_back_shares_it_out_and_lets_them_go(start, t
     assert not coordinator.api("/state")["cpu_cap"]["active"]
 
 
+def rate(pgid):
+    """The CPU limit of a group's job object, in percent of the machine, or None."""
+    got = windows._CpuRate()
+    with windows._Job(pgid, windows._JOB_QUERY) as job:
+        assert windows._QueryJob(job, windows._CPU_RATE, ctypes.byref(got), ctypes.sizeof(got), None)
+    return got.rate / 100.0 if got.flags else None
+
+
+@pytest.mark.parametrize("flag, cores, own_group, there", [(1, 1, True, True), (None, None, True, False), (1, 1, False, False)])
+def test_a_cpu_limit_is_there_before_the_command_starts(monkeypatch, flag, cores, own_group, there):
+    before, resume = [], psutil.Process.resume
+    monkeypatch.setattr(psutil.Process, "resume", lambda p: (before.append(rate(p.pid)), resume(p)))
+    monkeypatch.setattr(os, "cpu_count", lambda: 1)         # (as with PYTHON_CPU_COUNT=1)
+    cpu = run_limits.Cpu(flag, None)
+    cpu.why_not = None              # (a coordinator is there. Without one there is no limit, and inside another job that one's)
+    for ram in (None, 1):
+        p = run_memory.Limit(ram, None, [PY], cpu).popen([PY, "-c", "pass"], own_group=own_group)
+        p.wait()
+        system.ended(p)
+        assert getattr(p, "held_cpu", None) == (cores if there else None)
+    assert before == ([pytest.approx(100.0 / psutil.cpu_count(), abs=0.01)] if there else [None]) * 2
+
+
 def test_the_cpu_cap_is_lifted_when_the_coordinator_is_killed(tmp_path):
     (tmp_path / "burn.py").write_text(BURN)
     with Instance() as inst:
@@ -786,6 +944,105 @@ def test_the_cpu_cap_is_lifted_when_the_coordinator_is_killed(tmp_path):
 
 
 # ------------------------------------------------------------------------------------- the coordinator, refusals
+# ------------------------------------------------------------------------------------------- --max-ram
+# hold(MB): asks for 10 MB at a time, and stops at 900 whatever happens
+HOLD = "import os, subprocess, sys, time\ndef hold(mb): return [bytearray(10 << 20) for _ in range(min(mb, 900) // 10)]\n"
+
+
+def limited(start, code, gb="0.3", *more, **kw):
+    t0 = time.time()
+    p = start(*RUN, "-q", "--max-ram", gb, *more, "--", PY, "-c", HOLD + code, **kw)
+    out, err = p.communicate(timeout=60)
+    print("%.1f s" % (time.time() - t0), err.decode())
+    return p.returncode, out, err.decode()
+
+
+OVER = "asked for more than the 0.3 GB it may use (--max-ram), so it was ended with all its processes (exit code 122)"
+
+
+def test_a_runaway_is_ended_with_everything_it_started_and_the_job_says_why(start, tmp_path, coordinator):
+    code = "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n" \
+           "open(%r, 'w').write('%%d %%d' %% (os.getpid(), p.pid))\nhold(900)\ntime.sleep(120)" % str(tmp_path / "pids")
+    rc, _, err = limited(start, code, "0.3", "--label", "runaway")
+    assert rc == 122 and OVER in err and "most of it: python" in err, err
+    pids = [int(p) for p in (tmp_path / "pids").read_text().split()]
+    until(lambda: not alive(pids), "the end of its processes")
+    job = job_of(coordinator, "runaway")
+    assert (job["state"], job["reason"]) == ("finished", "ended at its memory limit of 0.3 GB (--max-ram)")
+
+
+@pytest.mark.parametrize("then", ["sys.exit(0)", "time.sleep(120)"])
+def test_a_program_that_puts_up_with_the_refusal_is_ended_too(start, then):
+    rc, _, err = limited(start, "try: hold(900)\nexcept MemoryError: %s" % then)
+    assert rc == 122 and OVER in err, err
+
+
+def test_the_message_at_the_limit_has_a_line_of_its_own(start):
+    rc, _, err = limited(start, "sys.stderr.write('half a line'); sys.stderr.flush(); hold(900)")
+    assert rc == 122 and "loadcap run: memory limit: " in [line[:27] for line in err.splitlines()], err
+
+
+def test_several_processes_count_together(start):
+    code = "ps = [subprocess.Popen([sys.executable, '-c', %r]) for _ in range(3)]\n[p.wait() for p in ps]" % (HOLD + "x = hold(150); time.sleep(120)")
+    rc, _, err = limited(start, code)
+    assert rc == 122 and OVER in err, err
+
+
+def test_within_its_limit_a_command_runs_as_without_one(start):
+    assert limited(start, "x = hold(100); print('ok'); sys.exit(7)") == (7, b"ok\r\n", "")
+
+
+def test_an_inner_run_has_its_own_limit_inside_the_outer_one(start):
+    inner = [PY, "-m", "loadcap", "run", "-q", "--max-ram", "%s", "--", PY, "-c", HOLD + "x = hold(400)"]
+    code = "sys.exit(subprocess.call(%r))"
+    rc, _, err = limited(start, code % [a.replace("%s", "0.2") for a in inner], "0.8")
+    assert rc == 122 and "the 0.2 GB it may use" in err and "0.8" not in err, err
+    rc, _, err = limited(start, code % [a.replace("%s", "0.8") for a in inner], "0.3")
+    assert rc == 122 and OVER in err, err
+
+
+def test_the_limit_the_cpu_cap_and_a_pause_go_together(start, tmp_path, coordinator):
+    """One job object carries them all."""
+    go = tmp_path / "go"
+    code = "open(%r, 'w').close()\nwhile not os.path.exists(%r): pass\nhold(900)\ntime.sleep(120)" % (str(tmp_path / "up"), str(go))
+    p = start(*RUN, "-q", "--max-ram", "0.3", "--label", "all three", "--", PY, "-c", HOLD + code)
+    until(lambda: (tmp_path / "up").exists(), "the command")
+    pid = until(lambda: (job_of(coordinator, "all three") or {}).get("pid"), "its pid")
+    jid = job_of(coordinator, "all three")["id"]
+    windows.limit_cpu(pid, 50)
+    coordinator.api("/jobs/%s/pause" % jid, "POST", {})
+    until(lambda: windows.group_stopped([pid]), "the pause")
+    go.write_text("")
+    time.sleep(1)
+    assert p.poll() is None
+    coordinator.api("/jobs/%s/resume" % jid, "POST", {})
+    err = p.communicate(timeout=60)[1].decode()
+    assert p.returncode == 122 and OVER in err, err
+
+
+def test_the_limit_in_config_json_holds_without_the_coordinator(start, tmp_path, coordinator):
+    (tmp_path / "config.json").write_text('{"job_max_ram_gb": 0.3}')
+    env = coordinator.env(LOADCAP_URL="http://127.0.0.1:9")
+    env["LOADCAP_HOME"] = str(tmp_path)
+    p = start(*CLI, "run", "--", PY, "-c", HOLD + "hold(900)", env=env)
+    err = p.communicate(timeout=60)[1].decode()
+    assert p.returncode == 122 and "running the command directly" in err and "(job_max_ram_gb in " in err, err
+
+
+def test_without_a_job_object_a_limit_is_refused_and_the_default_left_out(monkeypatch, tmp_path, capfd):
+    def no(*_a):
+        raise OSError(5, "Access is denied")
+    monkeypatch.setattr(windows, "_new_job", no)
+    ran = tmp_path / "ran"
+    cmd = [PY, "-c", "import sys; open(%r, 'w').close(); sys.exit(7)" % str(ran)]
+    asked, default = run_memory.Limit(8, None, cmd), run_memory.Limit(None, None, cmd)
+    assert run_cmd._call(cmd, asked) == 69 and not ran.exists()
+    assert "--max-ram cannot be held here, so the command was not run: Windows did not allow a job object" in capfd.readouterr().err
+    default.gb = 8.0            # (config.json)
+    assert run_cmd._call(cmd, default) == 7 and ran.exists() and default.report() == {}
+    assert "the memory limit is NOT held now: Windows has not taken the limit (Windows did not allow a job object" in capfd.readouterr().err
+
+
 def test_run_starts_the_coordinator_and_shutdown_stops_it(tmp_path):
     inst = Instance(home=str(tmp_path / "home with space"))
     env = inst.env()
@@ -797,9 +1054,33 @@ def test_run_starts_the_coordinator_and_shutdown_stops_it(tmp_path):
         assert urllib.request.urlopen(inst.url + "/health", timeout=5).read() == b"ok"
     finally:
         out = subprocess.run(CLI + ["shutdown"], env=env, cwd=ROOT, stdout=subprocess.PIPE, timeout=60).stdout
-    assert b"stopped pid" in out
+    assert b"stopped loadcap" in out
     with pytest.raises((urllib.error.URLError, OSError)):
         urllib.request.urlopen(inst.url + "/health", timeout=3)
+
+
+@pytest.mark.parametrize("cap, words", [(0, "1 running job is no longer held to its CPU limit"),
+                                        (95, "2 running jobs are no longer held to their CPU limit")])
+def test_shutdown_says_that_running_jobs_lose_their_cpu_limit(tmp_path, cap, words):
+    with Instance() as inst:
+        def ask(path, body=None):
+            req = urllib.request.Request(inst.url + path, body and json.dumps(body).encode(), {"Content-Type": "application/json"},
+                                         method="PUT" if body else "GET")
+            return json.loads(urllib.request.urlopen(req, timeout=10).read().decode())
+        ask("/settings", {"cpu_cap_pct": cap, "ram_headroom_gb": 0})
+        procs = [subprocess.Popen(RUN + ["-q", "--cpu", "1", *more, "--", PY, "-c", SLEEP], env=inst.env(), cwd=ROOT)
+                 for more in (["--max-cpu", "1"], [])]
+        try:
+            until(lambda: sum(1 for j in ask("/jobs") if j["pid"]) == 2, "both commands")
+            os.makedirs(os.path.join(inst.home, "run"), exist_ok=True)
+            with open(os.path.join(inst.home, "run", "coordinator.pid"), "w") as f:
+                f.write(str(inst.proc.pid))
+            out = subprocess.run(CLI + ["shutdown"], env=inst.env(), cwd=ROOT, stdout=subprocess.PIPE, timeout=60).stdout.decode()
+            assert "stopped loadcap" in out and words in out, out
+        finally:
+            for p in procs:
+                p.kill()
+                p.wait()
 
 
 def test_after_shutdown_the_port_is_free_also_in_a_virtual_environment(tmp_path, monkeypatch):
@@ -845,7 +1126,7 @@ def test_install_starts_the_coordinator_at_login_and_uninstall_undoes_it(tmp_pat
         out = subprocess.run(CLI + ["shutdown"], env=inst.env(), cwd=ROOT, stdout=subprocess.PIPE, timeout=60).stdout
         monkeypatch.setattr(service, "stop", lambda *a, **k: True)      # (nothing of ours runs on the default port)
         install.uninstall(purge=True)
-    assert b"stopped pid" in out and entry() is None and not (home / "my data").exists()
+    assert b"stopped loadcap" in out and entry() is None and not (home / "my data").exists()
 
 
 @pytest.mark.parametrize("line, ours", [
@@ -906,6 +1187,54 @@ def test_what_does_not_work_says_so(start, args, words):
     p = start(*CLI + args)
     err = p.communicate(timeout=30)[1]
     assert p.returncode != 0 and words in err, err
+
+
+@pytest.mark.parametrize("shell, words", [({}, "$env:CI = '...' in PowerShell, set CI=... in cmd"), ({"MSYSTEM": "MINGW64"}, "put CI= in front of `loadcap run`")])
+def test_a_variable_in_front_gets_the_words_of_the_shell(shell, words):
+    env = dict({k: v for k, v in os.environ.items() if k != "MSYSTEM"}, **shell)
+    out = subprocess.run([PY, "-c", "from loadcap import run_cmd; run_cmd._not_started(['CI=1', 'npm'], FileNotFoundError())"],
+                         env=env, cwd=ROOT, stderr=subprocess.PIPE, timeout=60).stderr.decode()
+    assert words in out
+
+
+def test_a_command_of_powershell_gets_a_line_with_powershell():
+    env = {k: v for k, v in os.environ.items() if k != "MSYSTEM"}           # (Git Bash has another line)
+    out = subprocess.run([PY, "-c", "from loadcap import run_cmd; run_cmd._not_started(['Get-Date'], FileNotFoundError())"],
+                         env=env, cwd=ROOT, stderr=subprocess.PIPE, timeout=60).stderr.decode()
+    assert "command not found: Get-Date" in out and 'powershell -NoProfile -Command "..."' in out
+
+
+@pytest.mark.parametrize("first, shell", [
+    ("#!/bin/sh", "sh"), ("#! /usr/bin/env -S A=1 python3 -u", "python"), ("#!", None), ("echo", None), ("", None)])
+def test_a_script_without_an_ending_gets_the_shell_of_its_first_line(tmp_path, capsys, first, shell):
+    (tmp_path / "build").write_text(first + "\necho hi\n")
+    name = str(tmp_path / "build")
+    with pytest.raises(OSError) as e:
+        subprocess.Popen([name])
+    assert run_cmd._not_started([name], e.value) == 126
+    err = capsys.readouterr().err
+    assert "loadcap run -- %s %s)" % (shell, name) in err if shell else "needs its shell" not in err
+
+
+@pytest.mark.parametrize("console, env, encoding", [
+    (850, {}, "cp850"), (65001, {}, "utf-8"), (850, {"MSYSTEM": "MINGW64"}, "utf-8"), (None, {}, "utf-8"), (850, {"PYTHONIOENCODING": "cp1252"}, "cp1252")])
+def test_a_pipe_gets_the_characters_that_its_reader_expects(console, env, encoding):
+    """Python's own choice for a pipe, cp1252 mostly, made a path with an umlaut useless in every shell. None: no console."""
+    env = dict({k: v for k, v in os.environ.items() if k not in ("MSYSTEM", "PYTHONIOENCODING", "PYTHONUTF8")}, **env)
+    code = "import ctypes, sys; from loadcap import windows; page = %r; k = ctypes.windll.kernel32; " \
+           "k.SetConsoleOutputCP(page) if page else k.FreeConsole(); windows.prepare_output(); print('pr\\xf6j \\u65e5'); print('pr\\xf6j', file=sys.stderr)" % console
+    p = subprocess.run([PY, "-c", code], env=env, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+    assert p.stdout.rstrip() == "pr\xf6j \u65e5".encode(encoding, "backslashreplace") and p.stderr.rstrip() == "pr\xf6j".encode(encoding), p
+
+
+def test_doctor_reads_the_words_of_its_test_jobs(coordinator, monkeypatch):
+    """They come through a pipe too, whatever the console is set to."""
+    from loadcap import check
+    for k, v in dict(coordinator.env(), PYTHONPATH=ROOT, MSYSTEM="MINGW64").items():
+        monkeypatch.setenv(k, v)
+    p, _ = check._run(1, "x", "pr\xf6j-\xc1-\u65e5")
+    assert "command not found: pr\xf6j-\xc1-\u65e5 " in "".join(check._lines(p, time.monotonic() + 60))
 
 
 def test_a_users_text_file_keeps_its_characters_and_line_ends(tmp_path):

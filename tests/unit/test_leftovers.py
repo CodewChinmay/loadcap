@@ -10,9 +10,12 @@ import subprocess
 import sys
 import time
 
+import psutil
 import pytest
 
-from loadcap import cli, leftover_kinds, leftovers, process_id
+from loadcap import cli, leftover_kinds, leftover_restarts, leftovers, process_id, project_file
+
+from real_runs import until
 
 NOW = 1_000_000.0
 AGENT_GONE = {"CLAUDECODE": "1", "CLAUDE_PID": "900001", "CLAUDE_CODE_SESSION_ID": "s-gone"}
@@ -43,9 +46,11 @@ def machine(monkeypatch):
     monkeypatch.setattr(leftovers, "_init_name", lambda: "systemd")
 
 
-def find(*procs, **kw):
-    kw.setdefault("own", ())
-    return leftovers.find({p.pid: p for p in procs}, now=NOW, **kw)
+CODEX = Fake(50, ["codex"], ppid=7, env={}, age=9000)              # an agent that runs
+
+
+def find(*procs, own=(), **kw):
+    return leftovers.find({p.pid: p for p in procs}, own=own, now=NOW, **kw)
 
 
 def only(*procs, **kw):
@@ -160,19 +165,18 @@ def test_an_agent_process_that_cannot_be_read_counts_as_alive(monkeypatch):
     dict(session=1),                                                        # launchd started it, or it is an opened app
     dict(unit="preview.service"),                                           # systemd
     dict(env=dict(AGENT_GONE, XPC_SERVICE_NAME="homebrew.mxcl.web")),       # brew services, also after it has forked
+    dict(env=dict(AGENT_GONE, XPC_SERVICE_NAME="")),                        # (whose it is can't be told)
     dict(env=dict(AGENT_GONE, LOADCAP_JOB_ID="j_1")),                       # loadcap's own job
 ])
 def test_services_and_loadcap_jobs_are_not_listed(what):
     assert not find(Fake(10, VITE, **what))
+    if "env" in what:
+        assert not find(Fake(10, ["sh", "-c", "vite"], env={}), Fake(11, VITE, ppid=10, **what))     # (macOS hides the shell's own)
 
 
-def test_a_loadcap_job_below_a_shell_is_not_listed_either():
-    job = Fake(11, VITE, ppid=10, env=dict(AGENT_GONE, LOADCAP_JOB_ID="j_1"))
-    assert not find(Fake(10, ["sh", "-c", "vite"], env={}), job)        # (macOS hides the shell's own environment)
-
-
-def test_a_running_job_of_the_coordinator_is_not_listed():
+def test_what_the_coordinator_or_this_command_runs_in_is_not_listed():
     assert not find(Fake(10, VITE), jobs={10})
+    assert not find(Fake(10, VITE), Fake(11, ["sh"], ppid=10), own={11})
 
 
 def test_what_runs_in_an_open_terminal_is_not_listed_but_one_whose_terminal_closed_is(monkeypatch):
@@ -192,10 +196,6 @@ def test_only_what_was_started_through_mere_starters_is_listed(root):
 def test_a_tree_that_holds_an_agent_a_multiplexer_or_loadcap_is_not_listed():
     for inner in (["codex", "exec"], ["tmux"], ["python", "/v/bin/loadcap", "run"], ["python", "-m", "loadcap", "serve"]):
         assert not find(Fake(10, VITE), Fake(11, inner, ppid=10, env={}))
-
-
-def test_this_command_and_what_it_runs_in_are_not_listed():
-    assert not find(Fake(10, VITE), Fake(11, ["sh"], ppid=10), own={11})
 
 
 @pytest.mark.parametrize("argv", [["python", "dashboard/build.py", "--watch", "20"], ["python", "train.py"], ["bash", "keeper.sh"],
@@ -225,6 +225,97 @@ def test_an_mcp_server_is_judged_by_its_pipe():
     assert not only(Fake(10, MCP, streams={0: "null", 1: "pipe"}, connections=({8080}, []))).certain
 
 
+ESBUILD = ["/w/app/node_modules/@esbuild/linux-x64/bin/esbuild", "--service=0.25.0", "--ping"]
+
+
+def test_a_build_helper_is_left_over_only_when_nobody_can_use_its_pipe():
+    closed, held = {0: "closed pipe", 1: "closed pipe"}, {0: "pipe", 1: "pipe"}
+    assert only(Fake(10, ESBUILD, streams=closed)).certain and only(Fake(10, ESBUILD, streams=closed)).kind == "build helper"
+    assert not find(Fake(10, ESBUILD, streams=held))
+    assert not only(Fake(10, ESBUILD, env={}, streams=closed)).certain              # nothing says that an agent started it
+    assert not only(Fake(10, ESBUILD, streams={0: "null", 1: "pipe"})).certain and not only(Fake(10, ESBUILD, streams={})).certain
+    assert not find(Fake(9, ["node", "server.js"]), Fake(10, ESBUILD, ppid=9, streams=closed))         # its parent runs
+
+
+def test_an_mcp_server_named_after_a_browser_is_no_browser():
+    named = ["chrome-devtools-mcp", "--headless"]
+    gone = only(Fake(10, named, exe="/usr/bin/node", streams={0: "closed pipe", 1: "pipe"}))
+    assert gone.certain and gone.kind == "MCP server"
+    assert not find(Fake(10, named, exe="/usr/bin/node", streams={0: "pipe", 1: "pipe"}))
+    assert leftover_kinds.kind(["chrome-devtools-mcp"], "/usr/bin/node") == "MCP server"
+
+
+def test_a_program_that_named_itself_has_no_words_from_its_environment(monkeypatch):
+    monkeypatch.setattr(leftovers, "MAC", True)
+    assert leftovers._own_words(["mcp-server-we", "", "HOME=/h", "A=two\nlines"], "/opt/bin/node") == ["mcp-server-we"]
+    for argv, exe in ((["make", "CC=clang"], "/usr/bin/make"), (["python3", "a.py", "lr=1"], "/x/Python"), ([], "")):
+        assert leftovers._own_words(argv, exe) == argv
+
+
+# ------------------------------------------------------------------------------------------ what comes back when ended
+VITEST = ["node", "/w/app/node_modules/.bin/vitest", "run"]
+LOOP = ["bash", "-c", "while true; do npx vitest run; sleep 5; done"]
+
+
+def back(*procs, **kw):
+    table = {p.pid: p for p in procs}
+    return leftover_restarts.find(table, leftovers.find(table, own=(), now=NOW), **kw)
+
+
+@pytest.mark.parametrize("argv, again", [
+    (["node", "/w/node_modules/.bin/nodemon", "--exec", "vitest"], True), (["PM2 v5.3.0: God Daemon (/home/me/.pm2)"], True),
+    (["watchexec", "--", "vitest"], True), (LOOP, True), (["zsh", "-c", "eval 'until npm test; do npm run fix; done'"], True),
+    (["bash", "-c", "until curl -s localhost; do sleep 1; done; vitest run"], False),       # it only waits
+    (["bash", "-c", "vitest run"], False), (["-zsh"], False), (["vim"], False), ([], False)])
+def test_what_starts_its_command_again(argv, again):
+    assert leftover_kinds.restarts(argv) is again
+
+
+def test_a_run_that_comes_back_is_shown_with_what_starts_it_and_not_as_a_leftover():
+    procs = [CODEX, Fake(51, LOOP, ppid=50, env={}), Fake(52, ["npx", "vitest"], ppid=51), Fake(53, VITEST, ppid=52, age=5),
+             Fake(54, ["node (vitest 1)"], ppid=53, age=5)]
+    assert not find(*procs)
+    r, = back(*procs)
+    assert (r.proc.pid, r.by.pid, r.agent.pid) == (52, 51, 50)         # (npx and what is below it are one run)
+    assert "process 51 (bash" in leftover_restarts.reason(r) and "which Codex runs (process 50)" in leftover_restarts.reason(r)
+    assert not back(*procs, jobs={51}) and not back(*procs, own={52})
+
+
+@pytest.mark.parametrize("line, shown", [
+    ("npx vitest run & while ! curl -s localhost; do ls; done; wait", False),       # a loop beside the run, which starts something else
+    ("(npx vitest run > a.log) & until grep -q ok a.log; do sed -n 1p a.log; done", False),
+    ("while true; do npm test; done", False),                                       # (this one was started by npx, not by npm)
+    ("while true; do npx vitest run; done", True), ("until $CMD; do $CMD; done", True)])
+def test_a_loop_counts_only_when_it_starts_the_run(line, shown):
+    procs = [CODEX, Fake(51, ["zsh", "-c", line], ppid=50, env={}), Fake(52, ["npx", "vitest"], ppid=51), Fake(53, VITEST, ppid=52, age=5)]
+    assert bool(back(*procs)) is shown
+
+
+def test_a_run_that_nothing_restarts_or_that_is_in_an_open_terminal_is_not_shown(monkeypatch):
+    monkeypatch.setattr(leftovers.psutil, "pid_exists", lambda pid: pid == 5)
+    assert not back(CODEX, Fake(51, ["bash", "-c", "npx vitest"], ppid=50), Fake(52, VITEST, ppid=51))
+    mine = dict(terminal="/dev/ttys001", session=5)             # (5, the terminal's `login`, is root's: not in the table)
+    assert not back(Fake(6, ["nodemon"], ppid=5, **mine), Fake(7, VITEST, ppid=6, **mine))
+    assert not back(Fake(6, LOOP, ppid=5, env={"LOADCAP_JOB_ID": "j_1"}), Fake(7, VITEST, ppid=6))
+
+
+def test_a_loop_that_was_left_over_itself_is_ended_with_its_run_and_says_so():
+    procs = [Fake(10, LOOP), Fake(11, VITEST, ppid=10, age=5)]
+    assert any("process 10 starts it again" in e for e in only(*procs).evidence)
+    assert not back(*procs)
+
+
+def test_an_unknown_program_above_a_run_is_not_called_what_starts_it_again():
+    assert not back(Fake(10, ["python", "run_all.py"]), Fake(11, VITEST, ppid=10, age=60))
+
+
+def test_a_run_of_a_service_names_the_service(monkeypatch):
+    for mac, facts in ((True, dict(session=1, env={"XPC_SERVICE_NAME": "me.tests"})), (False, dict(unit="me.tests"))):
+        monkeypatch.setattr(leftovers, "MAC", mac)
+        r, = back(Fake(10, VITEST, **facts))
+        assert r.by is None and "service me.tests" in leftover_restarts.reason(r)
+
+
 def test_a_headless_browser_is_certain_and_one_with_a_window_is_not():
     chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
     quiet = {"streams": {0: "null", 1: "null"}, "exe": chrome}
@@ -233,11 +324,25 @@ def test_a_headless_browser_is_certain_and_one_with_a_window_is_not():
     assert not find(Fake(10, [chrome], **quiet)) and not find(Fake(10, [chrome, "--restore-last-session"], **quiet))
 
 
+def test_the_hook_knows_the_same_servers():
+    """The hook runs without the package and has a list of its own. A server that is new in one belongs into the other too, or here."""
+    project_file.hook_part("pre_tool_use")
+    hook = sys.modules["heavy_commands"]        # (that one loads the files beside it)
+    ours = [[n] for n in leftover_kinds.SERVERS] + [[n, w] for n, words in leftover_kinds.SERVER_COMMANDS.items() for w in words]
+    assert {" ".join(argv) for argv in ours if not hook._runs_on(argv)} == {
+        "hypercorn", "metro", "next-server", "parcel", "puma", "rackup", "react-scripts", "start-storybook",
+        "fastapi run", "flask run", "jekyll s", "php -S", "rails s", "rspack s", "webpack s"}
+    assert {n for n in hook.SERVERS if leftover_kinds.kind([n]) != leftover_kinds.DEV} - leftover_kinds.RESTARTERS == {
+        "electron", "json-server", "react-router-serve", "remix-serve", "serve", "sirv", "ts-node-dev"}
+
+
 @pytest.mark.parametrize("line, kind", [
     ("npm run dev", "dev server"), ("pnpm dev:web", "dev server"), ("npm run build", None), ("npm test", None),
     ("rspack dev", "dev server"), ("rspack serve", "dev server"), ("rspack build", None),
     ("rsbuild dev", "dev server"), ("rsbuild preview", "dev server"), ("rsbuild build", None),
     ("docusaurus start", "dev server"), ("docusaurus serve", "dev server"), ("docusaurus build", None),
+    ("vitepress dev docs", "dev server"), ("vitepress build docs", None),
+    ("python /a/bin/sphinx-autobuild docs out", "dev server"), ("sphinx-build docs out", None),
     ("gunicorn app:app", "dev server"), ("python -m gunicorn app:app", "dev server"),
     ("node /a/node_modules/next/dist/bin/next dev", "dev server"), ("next-server (v16.0.1)", "dev server"),
     ("node /a/node_modules/vite/bin/vite.js build", None), ("python3 -m http.server 80", "dev server"),
@@ -245,10 +350,27 @@ def test_a_headless_browser_is_certain_and_one_with_a_window_is_not():
     ("npm exec tsc --noEmit", "type checker"), ("node /a/node_modules/.bin/tsc --watch", "type checker"),
     ("node /a/node_modules/vitest/vitest.mjs run", "test run"), ("npx jest --watch", "test watcher"), ("node (vitest 3)", "test run"),
     ("npx -y @modelcontextprotocol/server-filesystem /x", "MCP server"), ("uvx mcp-server-git", "MCP server"),
-    ("node /home/me/mcp/index.js", None), ("python common/mlp_bridge.py loop", None), ("agent-browser-darwin-arm64 daemon", "headless browser"),
+    ("/a/node_modules/@esbuild/linux-x64/bin/esbuild --service=0.25.0 --ping", "build helper"), ("esbuild a.js --bundle", None),
+    ("node /a/node_modules/esbuild/bin/esbuild --service=0.25.0", "build helper"),
+    ("/a/dart-sass/src/dart /a/dart-sass/src/sass.snapshot --embedded", "build helper"), ("sass a.scss", None),
+    ("node /a/node_modules/.bin/typescript-language-server --stdio", "language server"), ("typescript-language-server --version", None),
+    ("webpack server", "dev server"), ("vp dev", "dev server"), ("parcel src/index.html", "dev server"),
+    ("parcel build a.html", None), ("parcel watch a.html", "build watcher"), ("vite build --watch", "build watcher"), ("rollup -cw", "build watcher"),
+    ("tsdown -w", "build watcher"), ("puma 8.2.1 (tcp://127.0.0.1:3000) [app]", "dev server"),
+    ("jekyll s", "dev server"), ("jekyll build", None), ("bundle exec rspec", "test run"),
+    ("node /home/me/mcp/index.js", None), ("python common/my_bridge.py loop", None), ("agent-browser-darwin-arm64 daemon", "headless browser"),
 ])
 def test_kinds(line, kind):
     assert leftover_kinds.kind(line.split()) == kind
+
+
+@pytest.mark.parametrize("line, who", [
+    ("crush run x", "crush"), ("pi -p x", "pi"), ("node /a/node_modules/@earendil-works/pi-coding-agent/dist/cli.js -p x", "pi"),
+    ("node /opt/homebrew/bin/pi", "pi"), ("/usr/local/bin/kiro-cli chat", "kiro"), ("junie --acp true", "junie"), ("grok", "grok"),
+    ("droid exec x", "droid"), ("agy", "antigravity"), ("/a/cursor-agent -p x", "cursor"), ("python3 pi.py", None), ("sh pi.sh", None),
+    ("node /a/node_modules/@anthropic-ai/claude-agent-sdk/cli.js -p", "claude"), ("/a/codex-acp", "codex")])
+def test_agents_by_their_program(line, who):
+    assert leftover_kinds.agent(line.split()) == who
 
 
 def test_a_program_that_named_itself_is_shown_by_its_name_alone(monkeypatch):
@@ -282,7 +404,9 @@ def test_credentials_in_a_command_line_are_not_shown():
 def run(monkeypatch, capsys, found, *argv, **kw):
     """`loadcap leftovers argv`, with `found` as the answers of find(), one after the other. -> (exit code, output, stopped)"""
     answers, stopped = list(found), []
-    monkeypatch.setattr(leftovers, "find", lambda jobs=(): answers.pop(0) if len(answers) > 1 else answers[0])
+    monkeypatch.setattr(leftovers, "processes", lambda: dict(kw.get("table") or {}))
+    monkeypatch.setattr(leftover_restarts, "AGAIN_S", 0)
+    monkeypatch.setattr(leftovers, "find", lambda table, jobs=(): answers.pop(0) if len(answers) > 1 else answers[0])
     monkeypatch.setattr(leftovers, "measure", lambda items: None)
     monkeypatch.setattr(leftovers, "stop", lambda items: stopped.extend(i.id for i in items) or
                         [{"id": i.id, "result": "ended", "pids": []} for i in items])
@@ -317,6 +441,41 @@ def test_stop_takes_only_the_certain_ones_unless_an_id_is_given(monkeypatch, cap
     assert run(monkeypatch, capsys, [two], "--stop", two[1].id, "--yes")[2] == [two[1].id]
     rc, out, stopped = run(monkeypatch, capsys, [two], "--stop", two[0].id, "10", "--yes")
     assert (rc, stopped) == (2, []) and "not in the list: 10" in out.err
+
+
+def test_stop_says_what_it_ended(monkeypatch, capsys, two):
+    out = run(monkeypatch, capsys, [two], "--stop", "--yes")[1].out
+    assert "ended\n             dev server: node node_modules/.bin/vite --port 3000, in /w/app\n" in out
+    r, = json.loads(run(monkeypatch, capsys, [two], "--stop", "--yes", "--json")[1].out)["stopped"]
+    assert (r["kind"], r["command"], r["folder"]) == ("dev server", " ".join(VITE), "/w/app")
+
+
+def test_a_run_that_comes_back_is_not_ended_by_its_pid_and_is_in_the_json(monkeypatch, capsys):
+    table = {p.pid: p for p in [CODEX, Fake(51, LOOP, ppid=50), Fake(52, VITEST, ppid=51)]}
+    rc, out, stopped = run(monkeypatch, capsys, [[]], "--stop", "52", "--yes", table=table)
+    assert (rc, stopped) == (2, []) and "52 is not ended" in out.err and "process 51" in out.err
+    got = json.loads(run(monkeypatch, capsys, [[]], "--json", table=table)[1].out)["restarted"]
+    assert [(r["pid"], r["started_by"]["pid"], r["agent"], r["agent_pid"]) for r in got] == [(52, 51, "codex", 50)]
+    assert "ending them doesn't help" in run(monkeypatch, capsys, [[]], table=table)[1].out
+
+
+def test_stop_says_when_the_same_command_runs_again_and_who_started_it(monkeypatch, capsys, two):
+    table = {}
+    monkeypatch.setattr(leftovers.time, "sleep", lambda s: table.update({
+        30: Fake(30, ["python", "keeper.py"], ppid=7, env={}), 31: Fake(31, ["sh", "-c", "vite"], ppid=30, env={}), 32: Fake(32, VITE, ppid=31)}))
+    table[10] = two[0].main
+    rc, out, stopped = run(monkeypatch, capsys, [two], "--stop", "--yes", table=table)
+    assert (rc, stopped) == (1, ["%s" % two[0].id])
+    assert "runs again as process 32, started by process 30 (python keeper.py)" in out.out
+
+
+def test_the_folder_is_that_of_the_process_that_was_ended_not_of_the_one_in_the_listing(monkeypatch, capsys):
+    """Below its shell the server was started anew while the question stood there."""
+    shell, table = Fake(10, ["sh", "-c", "..."]), {}
+    monkeypatch.setattr(leftovers.time, "sleep", lambda s: table.update({32: Fake(32, VITE)}))
+    listed, now = only(shell, Fake(11, VITE, ppid=10, cwd=None)), only(shell, Fake(12, VITE, ppid=10))
+    rc, out, stopped = run(monkeypatch, capsys, [[listed], [now]], "--stop", "--yes", table=table)
+    assert (rc, stopped) == (1, [now.id]) and "runs again as process 32" in out.out
 
 
 def test_stop_asks_first(monkeypatch, capsys, two):
@@ -369,6 +528,7 @@ class Agent(object):
 
     def end(self):
         self.p.communicate(b"\n", timeout=20)
+        return self
 
     def item(self, **kw):
         """The leftover it made, or None."""
@@ -408,13 +568,14 @@ def start(tmp_path, monkeypatch):
                 os.kill(pid, signal.SIGKILL)
 
 
-in_a_container = leftovers._init_name() not in leftovers.INITS
+needs_init = pytest.mark.skipif(leftovers._init_name() not in leftovers.INITS, reason="process 1 is no init here")
 
 
-@pytest.mark.skipif(in_a_container, reason="process 1 is no init here")
+@needs_init
 def test_a_real_dev_server_is_listed_only_once_its_agent_has_ended_and_can_be_ended(start):
     a = start("PY node_modules/.bin/vite")
-    time.sleep(1.0)
+    argv = lambda p: p.as_dict(["cmdline"])["cmdline"] or []     # noqa: E731  (one that is just starting can't be read)
+    until(lambda: any(argv(p)[1:] == ["node_modules/.bin/vite"] for p in psutil.Process(a.shell).children()), "the server")
     assert a.item() is None                     # its agent runs
     a.end()
     i = a.wait_for_item(lambda i: i.ports)
@@ -427,36 +588,30 @@ def test_a_real_dev_server_is_listed_only_once_its_agent_has_ended_and_can_be_en
     assert a.item() is None and all(process_id.is_gone(p, b) for p, b in a.births.items())
 
 
-@pytest.mark.skipif(in_a_container, reason="process 1 is no init here")
+@needs_init
 def test_a_real_one_that_ignores_sigterm_is_ended_by_force(start, monkeypatch):
     monkeypatch.setattr(leftovers, "TERM_WAIT_S", 0.5)
-    a = start("PY node_modules/.bin/vite --deaf")
-    a.end()
-    i = a.wait_for_item(lambda i: i.ports)
+    i = start("PY node_modules/.bin/vite --deaf").end().wait_for_item(lambda i: i.ports)
     assert leftovers.stop([i]) == [{"id": i.id, "result": "killed", "pids": []}]
 
 
-@pytest.mark.skipif(in_a_container or not shutil.which("nohup"), reason="needs nohup and a real init")
+@needs_init
+@pytest.mark.skipif(not shutil.which("nohup"), reason="needs nohup")
 def test_a_real_one_started_with_nohup_or_a_log_file_is_a_maybe(start):
-    a, b = start("nohup PY node_modules/.bin/vite"), start("PY node_modules/.bin/vite > dev.log 2>&1")
-    a.end()
-    b.end()
+    a, b = start("nohup PY node_modules/.bin/vite").end(), start("PY node_modules/.bin/vite > dev.log 2>&1").end()
     assert any("nohup" in d for d in a.wait_for_item(lambda i: i.ports).doubts)
     assert b.wait_for_item(lambda i: i.ports).doubts == ["its output was sent to dev.log, so it may be meant to stay"]
 
 
-@pytest.mark.skipif(in_a_container, reason="process 1 is no init here")
+@needs_init
 def test_a_real_mcp_server_whose_client_is_gone(start):
-    a = start("PY node_modules/.bin/playwright-mcp")
-    a.end()
-    i = a.wait_for_item()
+    i = start("PY node_modules/.bin/playwright-mcp").end().wait_for_item()
     assert i.kind == "MCP server" and i.certain, i.doubts
 
 
-@pytest.mark.skipif(in_a_container, reason="process 1 is no init here")
+@needs_init
 def test_a_group_that_holds_something_else_is_not_signalled_as_a_group(start):
-    a = start("PY node_modules/.bin/vite & PY -c 'import time; time.sleep(60)'")
-    a.end()
+    a = start("PY node_modules/.bin/vite & PY -c 'import time; time.sleep(60)'").end()
     late = lambda i: next((p for p in i.tree if p.argv[-1:] == ["import time; time.sleep(60)"]), None)  # noqa
     i = a.wait_for_item(lambda i: i.ports and late(i))          # (on a busy computer it is still the shell for a moment)
     vite, other = i.main, late(i)
@@ -465,11 +620,9 @@ def test_a_group_that_holds_something_else_is_not_signalled_as_a_group(start):
     assert not process_id.is_gone(other.pid, other.birth)
 
 
-@pytest.mark.skipif(in_a_container, reason="process 1 is no init here")
+@needs_init
 def test_a_process_with_another_birth_is_never_signalled(start):
-    a = start("PY node_modules/.bin/vite")
-    a.end()
-    i = a.wait_for_item(lambda i: i.ports)
+    i = start("PY node_modules/.bin/vite").end().wait_for_item(lambda i: i.ports)
     real = {p.pid: p.birth for p in i.tree}
     for p in i.tree:
         p.birth -= 1                            # what a pid that was given out again looks like

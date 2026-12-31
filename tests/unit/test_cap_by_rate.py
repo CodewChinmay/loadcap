@@ -44,6 +44,19 @@ def test_a_cap_that_is_lowered_a_little_is_lowered_for_every_job(cap):
     assert cap.limits == {101: 24.5, 102: 24.5}
 
 
+def test_a_target_for_the_jobs_alone_does_not_look_at_other_programs(cap):
+    for t in range(1000, 1004):
+        cap.machine += 0.7                  # (other programs use 70 % of the machine)
+        for g in cap.cpu:
+            cap.cpu[g] += 0.2
+        cap.machine += 0.4
+        cap.core._cap_by_rate(t, 0, 40)
+    assert cap.limits == {101: 20, 102: 20} and cap.core.cpu_cap["jobs"]["active"] and not cap.core.cpu_cap["active"]
+    assert cap.core.cpu_cap["jobs"]["action"] == "holding the jobs at 40%: they use 40% and are slowed"
+    cap.core._cap_by_rate(1004, 0, 0)
+    assert cap.limits == {101: None, 102: None} and not cap.core.cpu_cap["jobs"]["active"]
+
+
 def test_a_limit_that_cannot_be_lifted_is_tried_again_and_shown(cap):
     cap.second(1000, 50, 0)
     cap.refuse, cap.calls[:] = True, []
@@ -62,3 +75,33 @@ def test_a_limit_that_cannot_be_lifted_is_tried_again_and_shown(cap):
     cap.second(1006, 0, 0.1)
     assert cap.limits == {101: None, 102: None} and not cap.core._rates
     assert (cap.core.cpu_cap["active"], cap.core.cpu_cap["action"]) == (False, "")
+
+
+@pytest.mark.parametrize("own, pct, jobs_pct", [(0.5, 0, 0), (None, 60, 0), (None, 0, 60), (0.5, 90, 0), (1, 0, 0)])
+def test_what_a_held_job_used_is_not_learned_as_what_it_needs(cap, monkeypatch, own, pct, jobs_pct):
+    core = cap.core
+    monkeypatch.setattr(core, "active_jobs", lambda cloud=False: [{"id": g, "max_cpu": own} for g in cap.cpu])
+    monkeypatch.setattr(core, "_used_gb", lambda j: 1.0)
+    for g in cap.cpu:
+        core.groups["job %d" % g] = {"pgid": g}
+        core._learning["job %d" % g] = {"keys": [], "ram": 0.0, "n": 0, "hurt": False, "due": 0.0}
+    for t in range(1000, 1004):
+        cap.cpu[101] += (cap.limits.get(101) or 0) / 100.0      # (all that it may have)
+        cap.cpu[102] += 0.05
+        cap.machine += (cap.limits.get(101) or 0) / 100.0 + 0.05
+        core._cap_by_rate(t, pct, jobs_pct)
+        core.learn_tick()
+    assert [core._learning["job %d" % g]["hurt"] for g in (101, 102)] == [own != 1, False], cap.limits        # (1: the whole machine)
+
+
+def test_a_limit_that_the_run_has_set_itself_is_known_at_once_and_can_be_lifted(cap, monkeypatch):
+    core = cap.core
+    monkeypatch.setattr(system.os, "getpgid", lambda pid: pid, raising=False)
+    monkeypatch.setattr("loadcap.core.jobs.proc_started", lambda pid: 1.0)
+    sid = core.register_session({"name": "agent"})["session_id"]
+    jid = core.create_job({"session_id": sid, "backend": "mac", "label": "x", "max_cpu": 0.5})["job_id"]
+    core.progress(jid, {"pid": 101, "self_pid": True, "self_pgid": True, "held_cpu": 0.5, "step": 0})
+    assert core._rates[101]["pct"] == 50 and core.limit_problem(core.job(jid)) is None
+    monkeypatch.setattr(core, "active_jobs", lambda cloud=False: [{"id": 101}])     # (the user takes it away before the first round)
+    core._cap_by_rate(1000, 0)
+    assert cap.calls == [(101, None)] and not core._rates

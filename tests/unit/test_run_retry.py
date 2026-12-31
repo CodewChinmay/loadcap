@@ -14,13 +14,10 @@ import urllib.request
 
 import pytest
 
-from loadcap import cli, run_max_wait, run_retry, service, system
-from loadcap.core import Core
+from loadcap import cli, run_cmd, run_endings, run_max_wait, run_retry, service, system
 from loadcap.core.validate import ApiError
-from loadcap.db import DB
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from quick_queue import FrequentChecks, QUICK_RUN  # noqa: E402
+from quick_queue import FrequentChecks, QUICK_RUN
+from made_up import coordinator
 
 DIRECT = "loadcap run: coordinator unavailable (no answer for a minute), running the command directly\n"
 TRYING = "trying again for up to a minute"
@@ -34,8 +31,7 @@ class World(object):
         self.new_core("a")
 
     def new_core(self, name):
-        self.core = Core(DB(str(self.path / (name + ".db"))))
-        self.core.mac = dict(self.core.mac, cores=8, ram_total_gb=64.0, ram_available_gb=40.0)
+        self.core = coordinator(self.path / (name + ".db"))
         self.block()
 
     def block(self):
@@ -72,13 +68,19 @@ class World(object):
         c, p = self.core, path.strip("/").split("/")
         try:
             if (method, path) == ("GET", "/leases"):
-                return c.db.q("SELECT * FROM leases WHERE status IN ('granted','queued')")
+                return c.explain_waits(c.db.q("SELECT * FROM leases WHERE status IN ('granted','queued')"))
+            if (method, path) == ("GET", "/state"):
+                return c.build_state()
             if method == "GET" and p[0] == "jobs":
                 return c.job_view(c.job(p[1]))
+            while path == "/leases" and c.disk_looking(body):       # (app.disk_known)
+                time.sleep(0.001)
             if method == "POST" and path in ("/sessions", "/jobs", "/leases"):
                 return {"/sessions": c.register_session, "/jobs": c.create_job, "/leases": c.request_lease}[path](body)
             if method == "POST" and p[-1] == "state":
                 return c.report_state(p[1], body)
+            if method == "POST" and p[-1] == "claim":
+                return c.claim(p[1])
             if method == "POST" and p[-1] == "leave":
                 return c.leave_queue(p[1], body)
             if method == "DELETE":
@@ -96,15 +98,15 @@ def http_error(code):
 def world(tmp_path, monkeypatch, runs):
     w = World(tmp_path)
     clock = types.SimpleNamespace(sleep=w.sleep, monotonic=lambda: w.t, time=time.time)
-    monkeypatch.setattr(cli, "time", clock)
+    monkeypatch.setattr(run_cmd, "time", clock)
     monkeypatch.setattr(run_retry, "time", clock)
     monkeypatch.setattr(run_max_wait, "time", clock)
     for k in run_max_wait.AGENT_IDS + ("LOADCAP_MAX_WAIT",):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(cli, "api", w.api)
-    monkeypatch.setattr(cli, "_keep_awake_while", lambda pid: None)
+    monkeypatch.setattr(run_cmd, "_keep_awake_while", lambda pid: None)
     ups = []
-    monkeypatch.setattr(cli, "ensure_up", lambda: ups.append(1) or True)
+    monkeypatch.setattr(run_cmd, "ensure_up", lambda: ups.append(1) or True)
     monkeypatch.setattr(service, "start", lambda *a, **k: pytest.fail("started a coordinator"))
     monkeypatch.delenv("LOADCAP_SESSION_ID", raising=False)
     before = {s: signal.getsignal(s) for s in system.END_SIGNALS}
@@ -179,9 +181,32 @@ def test_every_request_before_the_wait_puts_up_with_an_outage(world, run, path):
     assert not [l for l in world.mine("leases") if l["status"] in ("granted", "queued")]
 
 
+def test_0_5_0_whose_folder_brew_upgrade_has_removed_is_only_older(monkeypatch):
+    """It answers what it doesn't know with 500 then. Every command ran without the queue until the restart."""
+    from loadcap import doctor
+
+    def no(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 500, "no", {}, io.BytesIO(b'{"error": "internal error"}'))
+    monkeypatch.setattr(service, "urlopen", no)
+    monkeypatch.setattr(cli.run_retry.time, "sleep", lambda s: pytest.fail("it waits"))
+    monkeypatch.setattr(doctor, "_server_version", lambda: "0.0.1")
+    ask = run_retry.Patient(cli.api)
+    assert ask("POST", "/jobs/j_1/claim", {}, missing_ok=True) is None
+
+    def code(path):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            cli.api("GET", path)
+        return e.value.code
+    new = ["/report?days=7", "/slots", "/disk", "/jobs/j_1/limits", "/leases/l_1/nested"]
+    assert {code(p) for p in new} == {404}
+    assert {code(p) for p in ("/sessions", "/leases", "/jobs/j_1", "/settings")} == {500}       # (what it knows can really fail)
+    monkeypatch.setattr(doctor, "_server_version", lambda: cli.__version__)
+    assert {code(p) for p in new} == {500}
+
+
 def test_a_wrong_request_is_still_an_error_and_not_run(world, run):
-    with pytest.raises(urllib.error.HTTPError):
-        run("--session", "s_unknown")
+    rc, ran, err = run("--session", "s_unknown")
+    assert (rc, ran) == (1, 0) and "; the command was NOT started" in err
     assert not world.t
 
 
@@ -247,6 +272,28 @@ def test_a_job_that_was_ended_while_it_waited_does_not_run(world, run, how):
     assert (rc, ran) == (1, 0) and "was ended while it waited; the command was not run" in err
 
 
+@pytest.mark.parametrize("options", [(), ("--strict",)])
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_job_you_paused_while_it_waited_still_waits_after_a_minute_without_an_answer(world, run, options, lost):
+    core, seen = world.core, []
+
+    def polls_fail():
+        world.fail = lambda method, path: TimeoutError("timed out") if (method, path) == ("GET", "/leases") else None
+
+    def resume():
+        jid = world.mine()[0]["id"]
+        seen.append(core.job(jid)["state"])
+        seen.append(core.request_resume(jid)["state"])
+    world.at = [(3, polls_fail), (4, lambda: core.request_pause(world.mine()[0]["id"])), (150, world.up),
+                (200, resume), (210, world.free)]
+    if lost:            # (and its place in the queue as well)
+        world.at.append((149, lambda: [core.release_lease(x["id"], "no heartbeat for 2 min") for x in world.mine("leases")]))
+    rc, ran, err = run(*options)
+    assert (rc, ran) == (5, 1), err
+    assert seen == ["paused", "running"] and world.t >= 200 and "the job is paused, so it keeps waiting" in err
+    assert [(j["end_reason"], j["reason"]) for j in world.mine()] == [("failed", "exit code 5")]       # (run in the queue, not directly)
+
+
 def test_another_program_on_the_port_does_not_stop_the_command(world, run):
     world.at = [(3, lambda: world.down(http_error(404)))]
     assert run()[:2] == (5, 1)
@@ -261,6 +308,21 @@ def test_interrupted_while_it_tries_again_the_command_does_not_run(world, run, s
     assert isinstance(rc, KeyboardInterrupt) if code is None else rc.code == code
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the current folder can't be deleted there")
+@pytest.mark.parametrize("launcher", ["-c", "../loadcap"])
+def test_a_current_folder_that_was_deleted_is_no_reason_not_to_run(world, run, tmp_path, monkeypatch, launcher):
+    world.free()
+    (tmp_path / "loadcap").touch(mode=0o755)
+    monkeypatch.setattr(sys, "argv", [launcher])
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    monkeypatch.setenv("PWD", str(gone))
+    gone.rmdir()
+    rc, ran, err = run()
+    assert (rc, ran) == (5, 1) and "Errno" not in err and world.mine()[0]["cwd"] == str(gone)
+
+
 def test_a_command_that_does_not_exist(world, capfd, runs):
     runs[0] = 1
     world.down(http_error(503))
@@ -268,10 +330,136 @@ def test_a_command_that_does_not_exist(world, capfd, runs):
     assert "command not found: /no/such/program" in capfd.readouterr().err
 
 
+def test_a_command_that_is_not_installed_does_not_wait_for_its_turn(world, capfd, runs):
+    runs[0] = 1
+    world.at = [(50, world.free)]
+    assert cli.cmd_run(cli.build_parser().parse_args(["run", "--", "golangci-lint-is-missing", "run"])) == 127
+    err = capfd.readouterr().err
+    assert "command not found: golangci-lint-is-missing" in err and "leasing" not in err and "queued" not in err
+    assert ("POST", "/leases") not in world.log and world.t < 50
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_nobody_answers_at_the_end(world, run, monkeypatch, queued):
+    """One request is enough to know that. Three in a row, 10 s each, kept the prompt back for 30 s when the coordinator hung."""
+    def hangs(method, path):
+        return TimeoutError("timed out") if path.endswith("/state") or method == "DELETE" else None
+    world.fail, late = hangs, []
+    if queued:
+        monkeypatch.setattr(run_max_wait.Limit, "nap", lambda *a: sys.exit(143))       # (as SIGTERM does)
+    else:
+        world.free()
+    monkeypatch.setattr(run_endings, "leave", lambda jid, *a: late.append(jid))
+    rc, ran, _err = run()
+    assert (rc.code, ran) == (143, 0) if queued else (rc, ran) == (5, 1)
+    assert late == [world.mine()[0]["id"]] and [r for r in world.log if hangs(*r)] == [("POST", "/jobs/%s/state" % late[0])]
+
+
 def test_a_command_run_directly_gets_our_signals_and_keeps_its_exit_code():
     before = signal.getsignal(signal.SIGTERM)
     assert run_retry.call(["sh", "-c", 'trap "exit 7" TERM; kill -TERM $PPID; while :; do sleep 0.05; done']) == 7
     assert signal.getsignal(signal.SIGTERM) is before
+
+
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
+def test_a_paused_command_gets_the_signal_that_ends_it(tmp_path, sig):
+    """`loadcap pause`, then Ctrl-C in its terminal: nothing happened until somebody resumed it."""
+    up = tmp_path / "up"
+    p = system.start([sys.executable, "-c", "import signal, sys, time\nsignal.signal(%d, lambda *_: sys.exit(7))\nopen(%r, 'w').close()\n"
+                                            "while True: time.sleep(0.05)" % (sig, str(up))])
+    try:
+        while not up.exists():
+            assert p.poll() is None
+            time.sleep(0.05)
+        os.killpg(p.pid, signal.SIGSTOP)
+        assert os.WIFSTOPPED(os.waitpid(p.pid, os.WUNTRACED)[1])
+        system.pass_on(p, sig)
+        assert p.wait(10) == 7
+    finally:
+        p.kill()
+        p.wait()
+
+# A terminal of its own, and the command started by a process in its foreground or background
+KEYS = """import fcntl, os, sys, termios
+from loadcap import run_memory
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+if sys.argv[1] == "background" and os.fork():
+    sys.exit(os.waitstatus_to_exitcode(os.wait()[1]))
+if sys.argv[1] == "background": os.setpgid(0, 0)
+cmd = [sys.executable, "-c", "import sys; print('read', repr(sys.stdin.readline()), flush=True)"]
+sys.exit(run_memory.Limit(float(sys.argv[2]) or None, None, cmd).popen(cmd).wait())
+"""
+
+
+@pytest.mark.parametrize("max_ram", ["0", "4"])
+@pytest.mark.parametrize("where, read", [("foreground", "read 'typed\\n'"), ("background", "read ''")])
+def test_a_command_in_the_background_does_not_take_what_is_typed(where, read, max_ram):
+    import pty
+    import termios
+    mine, its = pty.openpty()
+    try:
+        mode = termios.tcgetattr(its)
+        mode[3] &= ~termios.ECHO        # (macOS: the end of the session waits until somebody has read the echo)
+        termios.tcsetattr(its, termios.TCSANOW, mode)
+        os.write(mine, b"typed\n")
+        p = subprocess.run([sys.executable, "-c", KEYS, where, max_ram], stdin=its, stdout=subprocess.PIPE, universal_newlines=True,
+                           start_new_session=True, timeout=60)
+    finally:
+        os.close(mine)
+        os.close(its)
+    assert p.stdout == read + "\n"
+
+
+# ------------------------------------------------------------------------------------------------ a refusal is final
+def refuse_and_reset(world):
+    """`loadcap limits --cpu 1`, and `loadcap limits reset` before `loadcap run` looks again."""
+    world.core.update_settings({"max_cpu_cores": 1})
+    world.core.update_settings({"max_cpu_cores": 0})
+    world.free()
+
+
+def never_ran(world, result):
+    rc, ran, err = result
+    j, = world.mine()
+    assert (rc, ran) == (1, 0) and "lease refused: asks for 2 CPU cores, more than your cap of 1" in err
+    assert (j["state"], j["end_reason"], j["reason"]) == ("finished", "refused", "asks for 2 CPU cores, more than your cap of 1")
+    assert [l["status"] for l in world.mine("leases")] == ["refused"]
+
+
+def older_coordinator(world, monkeypatch):
+    """It gives a second lease to a job whose first one was refused."""
+    request = world.core.request_lease
+
+    def as_before(body):
+        world.core.db.x("UPDATE jobs SET waiter_pid=NULL WHERE id=?", (body["job_id"],))
+        return request(body)
+    monkeypatch.setattr(world.core, "request_lease", as_before)
+
+
+@pytest.mark.parametrize("older", [False, True])
+@pytest.mark.parametrize("options, at", [((), 3), (("--max-wait", "9"), 3), (("--max-wait", "9"), 9)])
+def test_a_command_whose_lease_was_refused_while_it_waited_never_runs(world, run, monkeypatch, options, at, older):
+    if older:
+        older_coordinator(world, monkeypatch)
+    world.at = [(at, lambda: refuse_and_reset(world))]
+    never_ran(world, run(*options))
+    assert world.log.count(("POST", "/leases")) == 1
+
+
+def test_an_older_loadcap_run_that_asks_again_gets_the_refusal_again(world, run, monkeypatch):
+    monkeypatch.setattr(run_retry, "refused", lambda ask, lid: None)
+    world.at = [(3, lambda: refuse_and_reset(world))]
+    never_ran(world, run())
+    assert world.log.count(("POST", "/leases")) == 2
+
+
+def test_a_client_that_is_no_loadcap_run_may_ask_for_less_after_a_refusal(world):
+    world.free()
+    c = world.core
+    sid = c.register_session({"name": "training"})["session_id"]
+    jid = c.create_job({"session_id": sid, "backend": "mac", "label": "t"})["job_id"]
+    ask = {"session_id": sid, "job_id": jid, "backend": "mac", "ram_gb": 1}
+    assert [c.request_lease(dict(ask, cpu_cores=n))["status"] for n in (99, 1)] == ["refused", "granted"]
 
 
 def test_what_is_left_behind_is_cleaned_up_when_it_is_back():
@@ -286,6 +474,28 @@ def test_what_is_left_behind_is_cleaned_up_when_it_is_back():
     assert [t.once(), t.once(), t.once(), t.once()] == [False, False, True, True]
     assert log == [("POST", "/jobs/j1/state")] * 2 + [("DELETE", "/leases/l1")] * 2 + [("DELETE", "/sessions/s1")]
     assert run_retry.Tidy(api, None, None, None).once()
+
+
+def test_that_the_command_runs_is_said_until_it_is_heard(world, runs, monkeypatch, tmp_path):
+    """One report that got lost (a restart at that moment, or an answer after more than 10 s) left a command that Pause, Stop and
+    --max-cpu never reached, while the job was shown as paused or ended."""
+    world.free()
+    heard, tries = tmp_path / "heard", []
+
+    def api(method, path, body=None, timeout=10):
+        if not path.endswith("/progress"):
+            return world.api(method, path, body, timeout)
+        tries.append(body["pid"])
+        if len(tries) < 3:
+            raise OSError("no answer")
+        heard.touch()
+        return {}
+    monkeypatch.setattr(cli, "api", api)
+    monkeypatch.setattr(run_retry, "PAUSE_S", 0.01)
+    waits = "for i in $(seq 60); do [ -e '%s' ] && exit 7; sleep 0.05; done; exit 1" % heard
+    runs[0] += 1
+    assert cli.cmd_run(cli.build_parser().parse_args(["run", "--cpu", "1", "--ram", "1", "--", "sh", "-c", waits])) == 7
+    assert len(tries) == 3 and len(set(tries)) == 1
 
 
 def test_a_real_coordinator_killed_and_started_again(tmp_path):

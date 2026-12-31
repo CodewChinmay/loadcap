@@ -1,12 +1,11 @@
 """Bugs found by the simulation in liveness_sim.py (and by reading beside it), each as the smallest case that
 shows it: a queue that stands still, a job left frozen, too much running at once, a stop nobody follows up."""
-import json
 import re
-import time
 
 import pytest
 
 from liveness_sim import Client, machine
+from loadcap.core import ApiError
 
 
 @pytest.fixture
@@ -61,8 +60,8 @@ def test_a_worker_left_frozen_without_its_leader_is_ended_by_stop_and_cancel(sim
     getattr(sim.core, how)(a.jid)
     ticks(sim, 5)
     assert not sim.w.group(a.pid) and not sim.core._frozen
-    assert (sim.core.job(a.jid)["state"], sim.core.job(a.jid)["exited"]) == \
-        ("paused" if how == "request_stop" else "finished", True)
+    assert (sim.core.job(a.jid)["state"], sim.core.job(a.jid)["end_reason"], sim.core.job(a.jid)["exited"]) == \
+        ("finished", "stopped" if how == "request_stop" else "cancelled", True)
 
 
 def test_a_frozen_process_that_stop_cannot_reach_runs_on(sim):
@@ -173,12 +172,14 @@ def test_a_paused_job_is_frozen_again_after_a_restart(sim, crash):
     assert a.proc.stopped is None and sim.core.job(a.jid)["state"] == "running"
 
 
-def test_a_job_paused_while_it_was_queued_does_not_run_once_it_is_granted(sim):
-    first, second = _client(sim, cores=8, life=5), _client(sim, cores=8)
+def test_a_job_paused_while_it_was_queued_does_not_start_before_resume(sim):
+    first, second, third = _client(sim, cores=8, life=10), _client(sim, cores=8), _client(sim, cores=8, life=5)
     sim.core.request_pause(second.jid)
-    ticks(sim, 15)                                      # the first one ends, the second one's command starts
-    assert first.stage == "over" and second.running()
-    assert second.proc.stopped == "us"
+    ticks(sim, 20)                                      # the first one ends, and the third one has its turn
+    assert first.stage == third.stage == "over" and second.proc is None and status(sim, second) == "queued"
+    sim.core.request_resume(second.jid)
+    ticks(sim, 2)
+    assert second.running() and not second.proc.stopped
 
 
 def test_cancel_reaches_a_training_client_that_was_frozen_while_it_did_not_answer(sim):
@@ -270,6 +271,43 @@ def test_a_plain_command_is_stopped_before_sleep_and_goes_on_after_it(sim):
     sim.core.finish_sleep(waiting)
     sim.core.on_wake()
     assert sim.core.job(a.jid)["state"] == "running" and a.running()
+
+
+def _minutes_asleep(sim, minutes, up=5):
+    """The computer sleeps and is up for some seconds; only the clock says so."""
+    sim.w.t += minutes * 60 + up
+    sim.w.mono += up
+    sim.core.clock_tick(sim.w.t, sim.w.mono)
+    sim.core.check_awake()
+
+
+def test_a_mac_that_gets_up_for_moments_with_its_lid_closed_resumes_nothing(sim):
+    a = _client(sim)
+    sim.core.clock_tick(sim.w.t, sim.w.mono)
+    sim.core.finish_sleep(sim.core.on_sleep())
+    for _ in range(20):                                 # (100 seconds up in all)
+        _minutes_asleep(sim, 8)
+        assert sim.core.job(a.jid)["state"] == "paused" and a.proc.stopped == "us" and not sim.core.mac_awake
+    sim.core.on_wake()                                  # the lid is opened: the sleep watcher says so
+    assert sim.core.job(a.jid)["state"] == "running" and a.running()
+
+
+def test_a_missed_word_of_the_wake_is_made_up_for_after_a_minute(sim):
+    a = _client(sim)
+    sim.core.clock_tick(sim.w.t, sim.w.mono)
+    sim.core.finish_sleep(sim.core.on_sleep())
+    _minutes_asleep(sim, 480)
+    _minutes_asleep(sim, 0, up=61)
+    assert sim.core.job(a.jid)["state"] == "running" and sim.core.mac_awake
+
+
+@pytest.mark.parametrize("hours", [8, -8])
+def test_without_a_sleep_watcher_the_clock_tells_and_the_timers_start_again(sim, hours):
+    c = sim.core
+    c.clock_tick(sim.w.t, sim.w.mono)
+    c.last_wake_at = c.guard["last_action_at"] = sim.w.t
+    _minutes_asleep(sim, 60 * hours)                    # (less than 0: the clock was set back)
+    assert c.last_wake_at == sim.w.t and c._heat["stepped"] == sim.w.t and c.guard["last_action_at"] <= sim.w.t
 
 
 def test_the_fan_limit_pauses_a_job_that_runs_and_not_one_that_is_queued(sim):
@@ -400,7 +438,7 @@ def test_a_job_that_runs_alone_is_still_stopped_when_memory_runs_out(sim):
     assert not a.running()
     sim.w.sys_ram = 11.0                                # and the next one is not sent after it at once
     ticks(sim, 60)
-    assert status(sim, b) == "queued" and re.search(r"it starts alone in about \d+ min, as the guard stopped a job lately", _lease(sim, b)["reason"])
+    assert status(sim, b) == "queued" and re.search(r"it starts alone in about \d min, as the guard stopped a job lately", _lease(sim, b)["reason"])
     ticks(sim, 300)
     assert status(sim, b) == "granted"
 
@@ -412,7 +450,7 @@ def test_a_job_that_the_guard_picked_but_did_not_stop_makes_nobody_wait_ten_minu
     a = _client(sim, ram=4.0, grow=4, life=20)
     sim.w.sys_ram = 11.0
     ticks(sim, 4)
-    assert sim.core.guard["status"] == "tripped" and "asked '%s'" % sim.core.job(a.jid)["label"] in sim.core.guard["last_action"]
+    assert sim.core.guard["status"] == "tripped" and sim.core.guard["asked"]["job_id"] == a.jid
     sim.w.sys_ram = 8.0 if spared else 11.0
     ticks(sim, 30)
     assert a.stage == "over" and sim.core.job(a.jid)["end_reason"] == "done"
@@ -429,8 +467,8 @@ def test_a_job_that_does_not_fit_the_free_memory_waits_and_says_what_to_do(sim):
     a = _client(sim, ram=4.0)
     ticks(sim, 60)
     assert status(sim, a) == "queued"
-    assert _lease(sim, a)["reason"] == "needs 4.0 GB, and other programs leave 2.5 GB for a job: waiting is unlikely to " \
-                                       "help, close some of them, ask for less RAM"
+    assert _lease(sim, a)["reason"] == "needs 4.0 GB, and other programs leave 2.5 GB for a job: waiting is unlikely to help. " \
+                                       "Close some of them (an agent asks its user first), or ask for less RAM if the command needs less"
     sim.w.sys_ram = 11.5
     ticks(sim, ALONE_TICKS)
     assert status(sim, a) == "granted"
@@ -479,16 +517,14 @@ def test_a_guess_that_was_cut_to_the_headroom_is_not_stopped_for_using_what_it_u
     assert sim.core.guard["status"] != "tripped" and sim.core.job(a.jid)["state"] == "running"
 
 
-@pytest.mark.parametrize("used, stopped", [(None, False), (6.0, False), (9.0, True)])
-def test_a_guess_larger_than_the_free_memory_is_stopped_only_when_it_is_known_not_to_fit(sim, used, stopped):
+@pytest.mark.parametrize("used, stopped", [(0, False), (6.0, False), (9.0, True)])
+def test_a_guess_larger_than_the_free_memory_is_stopped_only_when_it_is_known_not_to_fit(sim, monkeypatch, used, stopped):
     """The usual 8 GB of `cargo build` on a small machine: it got what was free next to the headroom, and was stopped in every run
     that used more, where the same size typed by hand ran to its end."""
+    monkeypatch.setattr(sim.core, "used_before", lambda jid: (used, False))
     sim.w.sys_ram = 9.0                                 # 7 GB free
     ticks(sim, 1)
-    if used:
-        sim.core.db.insert("command_sizes", {"key": "a" * 64, "name": "cargo", "data": json.dumps({"full": [], "low": [used, 1, 8]}),
-                                             "updated_at": time.time()}, replace=True)
-    a = _client(sim, ram=8.0, guessed=["cpu_cores", "ram_gb"], size_keys=["a" * 64])
+    a = _client(sim, ram=8.0, guessed=["cpu_cores", "ram_gb"])
     assert _lease(sim, a)["ram_gb"] == 4.6 and _lease(sim, a)["alone"] == (None if stopped else 0.48)     # (a fifth of the headroom)
     a.ram, a.proc.ram = 6.0 / 0.9, 6.0
     ticks(sim, 10)
@@ -507,6 +543,16 @@ def test_swap_that_grows_with_memory_free_does_not_stop_a_guess_that_was_cut(sim
     sim.w.swap += 500
     ticks(sim, 10)
     assert sim.core.guard["status"] != "tripped" and sim.core.job(a.jid)["state"] == "running"
+
+
+def test_a_waiting_guess_is_shown_with_the_size_that_its_reason_speaks_of(sim):
+    sim.w.sys_ram = 14.8                                # 1.2 GB free, and a guess wants 1 at least
+    ticks(sim, 1)
+    a = _client(sim, ram=6.0, guessed=["cpu_cores", "ram_gb"])
+    ticks(sim, 60)
+    shown = sim.core.explain_waits([_lease(sim, a)])[0]
+    assert shown["reason"].startswith("needs 1.0 GB, and other programs leave 0.7 GB") and shown["ram_gb"] == 1.0
+    assert _lease(sim, a)["ram_gb"] == 6.0              # (what it asks for is kept)
 
 
 # ---- macOS: "available" contains memory of the jobs that run
@@ -543,33 +589,38 @@ def _in_background(sim):
     return sorted(p.pid for p in sim.w.procs.values() if p.bg)
 
 
-def _capped(sim, kind="run", **kw):
+def _fans(sim):
+    sim.core.update_settings({"fan_limit": "quiet"})
+    sim.w.rpm = 5000
+    ticks(sim, 10)
+
+
+def _slowed(sim, kind="run", **kw):
     a = _client(sim, kind, **kw)
-    sim.core.update_settings({"cpu_cap_pct": 10})
-    ticks(sim, 3)
+    _fans(sim)
     assert a.proc.bg
     return a
 
 
-def _uncap(sim):
-    sim.core.update_settings({"cpu_cap_pct": 0})
+def _let_go(sim):
+    sim.core.update_settings({"cpu_cap_pct": 0, "fan_limit": "full"})
     ticks(sim, 3)
 
 
 @pytest.mark.parametrize("kind", ["run", "train"])
 @pytest.mark.parametrize("wait", [0, 5])
 def test_a_process_started_while_its_job_is_slowed_is_at_normal_priority_afterwards(sim, kind, wait):
-    a = _capped(sim, kind)
+    a = _slowed(sim, kind)
     child = sim.w.spawn(a.jid, pgid=a.pid, ppid=a.pid)
     grandchild = sim.w.spawn(a.jid, pgid=a.pid, ppid=child)
     assert sim.w.procs[grandchild].bg
     ticks(sim, wait)
-    _uncap(sim)
+    _let_go(sim)
     assert _in_background(sim) == []
 
 
-def test_a_process_started_while_the_cap_is_taken_off_is_at_normal_priority_too(sim, monkeypatch):
-    a = _capped(sim)
+def test_a_process_started_while_the_limit_is_taken_off_is_at_normal_priority_too(sim, monkeypatch):
+    a = _slowed(sim)
     real, born = sim.core._taskpolicy, []
 
     def taskpolicy(pid, started, on):
@@ -579,16 +630,16 @@ def test_a_process_started_while_the_cap_is_taken_off_is_at_normal_priority_too(
         return real(pid, started, on)
 
     monkeypatch.setattr(sim.core, "_taskpolicy", taskpolicy)
-    _uncap(sim)
+    _let_go(sim)
     assert len(born) == 3 and _in_background(sim) == []
 
 
 def test_a_process_whose_parent_has_exited_is_at_normal_priority_afterwards(sim):
-    a = _capped(sim)
+    a = _slowed(sim)
     shell = sim.w.spawn(a.jid, pgid=a.pid, ppid=a.pid)
     sim.w.spawn(a.jid, pgid=a.pid, ppid=shell)
     sim.w.kill(shell)
-    _uncap(sim)
+    _let_go(sim)
     assert _in_background(sim) == []
 
 
@@ -597,35 +648,58 @@ def test_what_somebody_else_put_in_the_background_stays_there_with_its_children(
     kid = next(p for p in sim.w.group(a.pid) if p.pid != a.pid)
     kid.bg = kid.bg_theirs = True
     before = sim.w.spawn(a.jid, pgid=a.pid, ppid=kid.pid)
-    sim.core.update_settings({"cpu_cap_pct": 10})
-    ticks(sim, 3)
+    _fans(sim)
     after = sim.w.spawn(a.jid, pgid=a.pid, ppid=kid.pid)
     ours = sim.w.spawn(a.jid, pgid=a.pid, ppid=a.pid)
     ticks(sim, 3)
     assert sim.w.procs[ours].bg
-    _uncap(sim)                                         # (the simulation raises if one of theirs is touched)
+    _let_go(sim)                                         # (the simulation raises if one of theirs is touched)
     assert _in_background(sim) == sorted([kid.pid, before, after])
 
 
 def test_children_of_a_slowed_agent_process_are_at_normal_priority_afterwards(sim, monkeypatch):
+    """A CPU target gives them background priority too, but not the job: that one is only stopped for moments."""
     from loadcap.core import throttle
-    _capped(sim)
+    a = _client(sim)
+    sim.core.update_settings({"cpu_cap_pct": 10})
     build = sim.w.spawn("agent")
 
-    def found(exclude_pids=(), exclude_pgids=()):
-        return {build: (throttle.psutil.Process(build), sim.w.procs[build].started)} if build in sim.w.procs else {}
+    def found(exclude_pids=(), exclude_pgids=()):       # (the agent has started the job too)
+        return {p: (throttle.psutil.Process(p), sim.w.procs[p].started) for p in {build, a.pid} - set(exclude_pgids) if p in sim.w.procs}
 
     monkeypatch.setattr(throttle, "discover_agent_children", found)
     ticks(sim, 5)
     assert sim.w.procs[build].bg and sim.core.cpu_cap["tier3_bg"] == 1
+    assert not a.proc.bg and sim.core.throttle_plan
+    sim.core.update_settings({"cpu_cap_pct": 95})
+    ticks(sim, 12)              # at full speed again, and the others are still held at the low priority
+    assert sim.w.procs[build].bg and not a.proc.bg and not sim.core.throttle_plan and sim.core.throttle_of(a.jid) == 0
     sim.w.spawn("agent", pgid=build, ppid=build)
-    _uncap(sim)
+    _let_go(sim)
     assert _in_background(sim) == []
+
+
+def test_a_job_of_an_agent_that_has_to_save_does_so_at_full_speed(sim, monkeypatch):
+    """The CPU target lets go of a job that the guard asks to save and stop. It is no command outside the queue then."""
+    from loadcap.core import throttle
+    a = _client(sim, "train", stubborn=True)
+    sim.core.update_settings({"cpu_cap_pct": 10})
+
+    def found(exclude_pids=(), exclude_pgids=()):
+        return {} if a.pid in set(exclude_pids) | set(exclude_pgids) else {a.pid: (throttle.psutil.Process(a.pid), a.proc.started)}
+
+    monkeypatch.setattr(throttle, "discover_agent_children", found)
+    ticks(sim, 3)
+    assert a.jid in sim.core._throttled
+    sim.core.request_pause(a.jid, "guard", exit_after_save=True)
+    for _ in range(5):
+        ticks(sim, 1)
+        assert sim.core.job(a.jid)["state"] == "pausing" and not a.proc.bg
 
 
 def test_an_agent_process_that_becomes_busy_later_is_still_noticed(sim, monkeypatch):
     from loadcap.core import throttle
-    _capped(sim)
+    _slowed(sim)
     build = sim.w.spawn("agent")
     calls = []
 
@@ -647,3 +721,53 @@ def test_nothing_stands_still_in_a_random_run(seed):
     from liveness_sim import run
     problem = run(seed, ticks=150)
     assert problem is None, problem
+
+
+@pytest.mark.parametrize("seed", [2, 7, 11, 15, 24])        # (each of them finds an important line of the queue that is broken)
+def test_the_queue_keeps_its_promises_in_a_random_run(seed):
+    """Slots, disk space, priorities, turns, rules, kept places, pauses, late cancels, older clients and restarts, all mixed: see QueueSim."""
+    from liveness_sim import QueueSim, run
+    problem = run(seed, ticks=80, kind=QueueSim)
+    assert problem is None, problem
+
+
+def test_resume_takes_no_stop_back_while_the_command_starts(sim):
+    a = Client(sim, "run", delay=1, claims=False)
+    sim.clients.append(a)
+    assert sim.core.request_stop(a.jid)["final"]        # (granted, and not known yet whether the command runs)
+    with pytest.raises(ApiError, match="stopped for good"):
+        sim.core.request_resume(a.jid)
+    ticks(sim, 6)
+    j = sim.core.job(a.jid)
+    assert a.proc and not a.running() and (j["state"], j["end_reason"]) == ("finished", "stopped")      # (it had started, and was ended)
+    assert sim.core.db.one("SELECT status FROM leases WHERE id=?", (a.lid,))["status"] == "released"
+
+
+def test_a_guess_whose_command_started_while_it_waited_holds_no_more_than_the_cap(sim):
+    sim.core.update_settings({"max_cpu_cores": 2, "max_ram_gb": 3})
+    Client(sim, "run", cores=2)
+    a = Client(sim, "run", cores=6, ram=8.0, guessed=["cpu_cores", "ram_gb"], claims=False)
+    assert a.status == "queued"
+    sim.core.progress(a.jid, {"pid": sim.w.spawn(a.jid), "self_pid": True, "self_pgid": True, "step": 0})
+    l = sim.core.db.one("SELECT * FROM leases WHERE id=?", (a.lid,))
+    assert (l["status"], l["cpu_cores"], l["ram_gb"]) == ("granted", 2, 3)
+
+
+@pytest.mark.parametrize("reported", [True, False])
+def test_a_training_entered_again_after_a_stop_waits_for_resume(sim, reported):
+    a = _client(sim, "train")
+    sim.core.request_pause(a.jid)
+    ticks(sim, 2)
+    sim.core.request_stop(a.jid)
+    assert not a.running()
+    if reported:                                        # (it says so itself, or it is entered again before anybody has noticed)
+        sim.core.report_state(a.jid, {"state": "paused", "exited": True, "reason": "user"})
+    a.pid = sim.w.spawn(a.jid)
+    a.proc = sim.w.procs[a.pid]
+    ctl = sim.core.report_state(a.jid, {"state": "running", "pid": a.pid, "self_pid": True})
+    assert ctl["desired"] == "paused" and not ctl["exit_after_save"]        # (it was told to end at once, every time)
+    ticks(sim, 5)
+    assert a.running() and sim.core.job(a.jid)["state"] == "paused"
+    sim.core.request_resume(a.jid)
+    ticks(sim, 2)
+    assert a.running() and sim.core.job(a.jid)["state"] == "running"

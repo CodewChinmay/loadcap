@@ -1,7 +1,7 @@
 """How much memory a command and everything it started use, and the watcher of `loadcap run --max-ram`.
 
 The watcher is a small process of its own beside the job. It asks nobody: not the coordinator, which may be down or slow,
-and not `loadcap run`, which may be stopped (Ctrl-Z) or killed while the command runs on. run_memory.py starts this file
+and not `loadcap run`, which may be stopped (Ctrl-Z), or killed after nohup, while the command runs on. run_memory.py starts this file
 as a program (`python -I -S`), so it uses the standard library only and imports nothing of loadcap.
 """
 import ctypes
@@ -24,11 +24,14 @@ class Mac(object):
     """libproc. (Not the process table of sysctl, as in ps and psutil: Codex's sandbox does not let a command read that.)"""
     INFO = struct.Struct("<2I8xI28x16s32s4xI16x2Q")         # of struct proc_bsdinfo
     REGION = struct.Struct("<16xQ16x2I4xI4x4I4x2Q8xQ")      # of struct proc_regionwithpathinfo
-    # The system's libraries are mapped here in every process: hundreds of regions and next to no memory of its own
-    SYSTEM = ((0x180000000, 0xFC0000000), (0x7FF800000000, 0x7FFFFE000000))
+    # The system's libraries are mapped here in every process: hundreds of regions and next to no memory of its own. By the kind
+    # of program (mach/shared_region.h): where one for Apple chips has them, one for Intel has its own memory.
+    INTEL = (0x7FF800000000, 0x7FFFFE000000)
 
     def __init__(self):
         self.lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+        kernel = tuple(int(n) for n in os.uname().release.split(".")[:2])       # (23.4 is macOS 14.4)
+        self.apple = (0x180000000, 0xFC0000000 if kernel >= (27,) else 0x300000000 if kernel >= (23, 4) else 0x280000000)
 
     def pids(self):
         room = 4096
@@ -85,17 +88,19 @@ class Mac(object):
             for thing, pages in parts[pid][1]:
                 times += pages
                 once[thing] = max(once.get(thing, 0), pages)
-        page, all_once, total = os.sysconf("SC_PAGE_SIZE"), sum(once.values()), sum(own.values())
+        page, all_once, total = kernel_page(), sum(once.values()), sum(own.values())
         # (the first is right when every process has touched what it shares, the second when not all have)
         return min(total, max(total - (times - all_once) * page, (alone + all_once) * page))
 
     def _regions(self, pid):
-        at, buf = 0, ctypes.create_string_buffer(1272)
+        at, buf, kind = 0, ctypes.create_string_buffer(1272), (ctypes.c_int32 * 2)()
+        self.lib.proc_pidinfo(pid, 19, ctypes.c_uint64(0), kind, 8)         # PROC_PIDARCHINFO
+        first, end = self.INTEL if kind[0] == 0x01000007 else self.apple    # (CPU_TYPE_X86_64)
         while self.lib.proc_pidinfo(pid, 8, ctypes.c_uint64(at), buf, 1272) == 1272:       # PROC_PIDREGIONPATHINFO
             offset, moved, swapped, refs, mode, private, shared, thing, start, size, inode = self.REGION.unpack_from(buf)
-            at = next((end for first, end in self.SYSTEM if first <= start < end), 0)
-            if not at:
-                at = start + size
+            libraries = first <= start < end
+            at = max(end, start + size) if libraries else start + size      # (one may reach over the end: always go on)
+            if not libraries:
                 yield moved, swapped, refs, mode, private, shared, (thing, offset), inode
 
 
@@ -135,6 +140,15 @@ class Linux(object):
 
     def join(self, own, parts):
         return sum(most if parts[pid] is None else min(parts[pid], most) for pid, most in own.items())
+
+
+def kernel_page():
+    """Bytes in a page as macOS counts them. An Intel Python on an Apple chip has pages of 4 KB (sysconf), the system of 16."""
+    return ctypes.c_size_t.in_dll(ctypes.CDLL(None), "vm_kernel_page_size").value
+
+
+def here():
+    return Mac() if sys.platform == "darwin" else Linux()
 
 
 _libproc = None
@@ -186,6 +200,12 @@ class Job(object):
         there = self.system.pids()
         self.members = {p: m for p, m in self.members.items() if p in there}
         self.outside &= there
+        # `loadcap run` in the job may have started the coordinator: it is everybody's, with what it starts
+        c = self.coordinator()
+        if c in there and c != self.root:
+            self.members.pop(c, None)
+            self.ids.discard(c)
+            self.outside.add(c)
         new = {}
         for p in there - self.outside - set(self.members):
             i = self.system.info(p)
@@ -203,12 +223,6 @@ class Job(object):
                 self.members[p] = i[3:] + i[2:3]
                 self.ids.add(p)
         self.outside.update(new)
-        # `loadcap run` in the job may have started the coordinator: it is everybody's
-        c = self.coordinator()
-        if c in self.members and c != self.root:
-            del self.members[c]
-            self.ids.discard(c)
-            self.outside.add(c)
         # As long as a group or session exists, no process gets its number. After that, one that has nothing to do with the job may.
         sessions = {m[2] for m in self.members.values()}
         self.ids = {i for i in self.ids if i in self.members or i in sessions or group_exists(i)}
@@ -252,6 +266,11 @@ class Job(object):
         self.twice = sum(still.values()) - used
         return used
 
+    def name(self, pid):
+        """What the process is now: `env node` and a launcher script were something else when they were first seen."""
+        i = self.system.info(pid)
+        return i[4] if i and i[3] == self.members[pid][0] else self.members[pid][1]
+
     def signal(self, pid, sig):
         """Only to the very process that was seen in the job."""
         i = self.system.info(pid)
@@ -286,29 +305,31 @@ def rest(used, limit, took):
     return max(SOONEST_S, REST * took, min(LATEST_S, (limit - used) / float(GROWTH)))
 
 
-def watch(job, limit, wait):
-    """Until the job's first process has ended or wait(seconds) says that it has. -> what was ended, or None."""
+def watch(job, limits, wait):
+    """Until the job's first process has ended or wait(seconds) says that it has. limits: [bytes], which wait may change.
+    -> what was ended, or None."""
     while True:
+        limit = limits[0]
         t = time.perf_counter()
         job.look()
         if job.root not in job.members or not job.system.info(job.root):
             return None
         used, own = job.used(limit)
         if used > limit:
-            seen = dict(job.members)
-            left = job.end()
-            top = sorted(own.items(), key=lambda x: -x[1])[:3]
-            return {"used": used, "processes": len(seen), "left": left,
-                    "top": [[seen[p][1], p, b] for p, b in top]}
+            wait(0)
+            if limits[0] > limit:       # (raised while this looked: then it is not over it)
+                continue
+            top = [[job.name(p), p, b] for p, b in sorted(own.items(), key=lambda x: -x[1])[:3]]
+            return {"used": used, "left": job.end(), "top": top}
         if wait(max(job.took, rest(used, limit, time.perf_counter() - t - job.took))):
             return None
 
 
 def main(limit, pid_file):
     """Says "ready" when it can measure, reads the pid of the command, and says what it ended, as one line of JSON.
-    `x` from `loadcap run`: the command has ended. Without that word the end of the pipe only means that `loadcap run`
-    is gone, and the limit stays."""
-    system = Mac() if sys.platform == "darwin" else Linux()
+    `m123` and a line end from `loadcap run`: the limit is now 123 bytes. `x`: the command has ended. Without that word the end of the pipe
+    only means that `loadcap run` is gone, and the limit stays."""
+    system = here()
     me = system.info(os.getpid())
     if not me or me[:3] != (os.getppid(), os.getpgrp(), os.getsid(0)) or not system.own(os.getpid()) or \
             os.getpid() not in system.pids():
@@ -320,15 +341,20 @@ def main(limit, pid_file):
         if not got:
             return
         root += got
-    alone = []
+    alone, limits, said = [], [limit], [b""]
 
     def wait(seconds):
         if alone:
             time.sleep(seconds)
         elif select.select([0], [], [], seconds)[0]:
-            if os.read(0, 1):
-                return True
-            alone.append(True)
+            got = os.read(0, 200)
+            if not got:
+                alone.append(True)
+            *lines, said[0] = (said[0] + got).split(b"\n")
+            for line in lines:
+                if line[:1] == b"m" and line[1:].isdigit():
+                    limits[0] = int(line[1:])
+            return said[0][:1] == b"x"
         return False
 
     def coordinator():
@@ -337,7 +363,7 @@ def main(limit, pid_file):
                 return int(f.read())
         except (OSError, ValueError):
             return None
-    over = watch(Job(system, int(root), coordinator), limit, wait)
+    over = watch(Job(system, int(root), coordinator), limits, wait)
     if over:
         os.write(1, json.dumps(over).encode() + b"\n")
 

@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "loadcap"
 dynamic = ["version"]
-description = "A local compute governor that keeps parallel AI coding agents and heavy dev builds from melting your laptop."
+description = "Local build queue for parallel coding agents: builds and tests wait until CPU and RAM are free."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.9"
 authors = [{ name = "the loadcap authors" }]
-keywords = ["ai-agents", "codex", "claude-code", "scheduler", "resource-governor", "throttle", "swap", "macos", "linux"]
+keywords = ["build-queue", "job-queue", "coding-agents", "codex", "claude-code", "git-worktrees", "scheduler", "macos", "linux"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
@@ -36,12 +36,14 @@ client = ["requests>=2.28"]
 dev = ["pytest>=7", "requests>=2.28", "ruff==0.17.7"]   # ruff pinned: CI and `make lint` agree
 
 [project.urls]
-Homepage = "https://github.com/Ibrahem-al/loadcap"
+Homepage = "https://ibrahem-al.github.io/loadcap/"
+Repository = "https://github.com/Ibrahem-al/loadcap"
+Documentation = "https://github.com/Ibrahem-al/loadcap/blob/main/docs/README.md"
 Issues = "https://github.com/Ibrahem-al/loadcap/issues"
 Changelog = "https://github.com/Ibrahem-al/loadcap/blob/main/CHANGELOG.md"
 
 [project.scripts]
-loadcap = "loadcap.cli:main"
+loadcap = "loadcap.__main__:main"
 loadcap-coordinator = "loadcap.server:main"
 
 [tool.hatch.version]
@@ -52,8 +54,13 @@ packages = ["loadcap"]
 # loadcap/dashboard is the committed output of `npm run build` in web/ (CI checks it is up to date)
 
 [tool.hatch.build.targets.sdist]
+# The tests shipped here also read the agent manifests and check the website and README against their sources.
 include = ["loadcap", "tests", "web", "docs", "bench", "relay", "packaging", "README.md", "LICENSE", "NOTICE",
-           "CHANGELOG.md", "Makefile", "pyproject.toml", "server.json", "scripts/mcpb.py"]
+           "CHANGELOG.md", "Makefile", "pyproject.toml", "server.json", "scripts/mcpb.py",
+           ".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json", "gemini-extension.json", "hooks/hooks.json",
+           "qwen-extension.json", "skills/loadcap/SKILL.md",
+           "scripts/check_docs_links.py", "scripts/indexnow.py", "scripts/readme_demo.py",
+           "site/**/index.html", "site/sitemap.xml", "site/*.txt", "site/assets/readme-demo-*.svg"]
 exclude = ["web/node_modules", "relay/node_modules", "relay/dist"]
 
 [tool.pytest.ini_options]

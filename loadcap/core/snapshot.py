@@ -4,7 +4,10 @@ import os
 import re
 import socket
 
-from .config import (ALLOW_RELAUNCH, DETACHED, DETACHED_REASON, JOB_STATES, LOWER_IS_BETTER, RELAUNCH_SOURCE, VERSION,
+import psutil
+
+from .. import job_words, limits_cmd, system
+from .config import (ALLOW_RELAUNCH, DETACHED, DETACHED_REASON, GB, JOB_STATES, LOWER_IS_BETTER, RELAUNCH_SOURCE, VERSION,
     WAITING)
 from .scrub import (SECRET_KEYS, _APP_RE, _AUTH_HEADER_RE, _BEARER_RE, _COOKIE_HEADER_RE, _EMAIL_RE, _HEX_RE,
     _IP4_RE, _IP6_RE, _JWT_RE, _KEYQUOTE_RE, _KEYVAL_RE, _OPAQUE_RE, _OPTION_RE, _PATH_RE, _PREFIX_RE, _QPATH_RE,
@@ -15,6 +18,10 @@ from .validate import (ApiError, clean_baseline, clean_health_item, clean_idea, 
     text)
 from .anomalies import (METRIC_RULES, _METRIC_FLAG_RE)
 
+
+# How many finished jobs the state lists, the newest ones. The dashboard gets all of it again after every change, and
+# a week of short commands made that several MB each time.
+MOST_FINISHED = 300
 
 # Who may appear in public, as SQL over the stored owners (used for metric rows and, through the same
 # sets, for every other record in Core.public_snapshot). A missing (deleted) owner hides the record.
@@ -41,29 +48,28 @@ def _num(v):
     return repr(f) if math.isfinite(f) else ("NaN" if math.isnan(f) else ("+Inf" if f > 0 else "-Inf"))
 
 
-def _bytes(v, scale=1073741824.0):
+def _bytes(v, scale=GB):
     """A value in GB (or `scale` bytes per unit) as bytes, or None."""
     return None if v is None else float(v) * scale
 
 
-class SnapshotMixin(object):
-    """The dashboard state, job views, metric series and the allow-listed public snapshot."""
+def _any_private(db):
+    return db.one("SELECT 1 AS x WHERE EXISTS (SELECT 1 FROM sessions WHERE private=1) OR "
+                  "EXISTS (SELECT 1 FROM tabs WHERE private=1) OR EXISTS (SELECT 1 FROM jobs WHERE private=1)") is not None
 
+
+class SnapshotMixin(object):
     def _visible_sql(self, db=None):
         """SQL over metrics rows (alias m): the row is one the public snapshot publishes (public_metric_series).
         Its stored owners are public now (PUBLIC_ROW); while anything is private, it is not an old batch that
-        names no owner (legacy_metrics_before); and unless the user included them, it is not from before the
-        visibility boundary. Every public number made from metric rows (the series, the anomaly flags) uses
-        exactly these rows."""
-        db = db or self.db
+        names no owner (legacy_metrics_before: whose it was cannot be established); and unless the user included them,
+        it is not from before the visibility boundary. Every public number made from metric rows (the series, the
+        anomaly flags) uses exactly these rows."""
         rows = PUBLIC_ROW
-        if db.one("SELECT 1 AS x WHERE EXISTS (SELECT 1 FROM sessions WHERE private=1) OR "
-                  "EXISTS (SELECT 1 FROM tabs WHERE private=1) OR EXISTS (SELECT 1 FROM jobs WHERE private=1)"):
-            # an old batch that names no owner (see legacy_metrics_before): whose it was cannot be established
+        if _any_private(db or self.db):
             rows = ("(%s AND NOT (m.id < %d AND COALESCE(m.session_id,'')='' AND COALESCE(m.tab_id,'')='' "
                     "AND COALESCE(m.job_id,'')=''))" % (PUBLIC_ROW, int(self.legacy_metrics_before)))
         if not self.settings()["publish_pre_2026_11_30"]:
-            # rows from before the visibility boundary, also those under a public owner
             rows = "(%s AND m.id >= %d)" % (rows, int(self.boundary["metrics"]))
         return rows
 
@@ -84,7 +90,7 @@ class SnapshotMixin(object):
         at most ~400 downsampled points; `last` and `best` come from the whole series, not from the
         points that survived downsampling."""
         agg = db.one("SELECT COUNT(*) AS n, MIN(value) AS lo, MAX(value) AS hi, MAX(tab_id) AS tab_id, "
-                     "MAX(source) AS source, MAX(private) AS private FROM metrics m WHERE run=? AND name=?" + where,
+                     "MAX(source) AS source, MAX(private) AS private, GROUP_CONCAT(DISTINCT job_id) AS jobs FROM metrics m WHERE run=? AND name=?" + where,
                      (run, name))
         if not agg or not agg["n"]:
             return None
@@ -96,6 +102,7 @@ class SnapshotMixin(object):
                       "ORDER BY step DESC, id DESC LIMIT 1" % where, (run, name))
         lower = bool(LOWER_IS_BETTER.search(name))
         return {"run": run, "name": name, "tab_id": agg["tab_id"], "source": agg["source"],
+                "job_ids": sorted(filter(None, (agg["jobs"] or "").split(","))),
                 "private": bool(agg["private"]), "points": [[p["step"], p["value"]] for p in pts],
                 "last": last["value"] if last else None, "best": agg["lo"] if lower else agg["hi"]}
 
@@ -130,61 +137,92 @@ class SnapshotMixin(object):
                     out.append(m)
         return out
 
-    def build_state(self):
+    def line_view(self):
+        """For GET /line: the counts, and what the running jobs asked for of what they may have, as `loadcap limits` shows it."""
+        db = self.rdb
+        place = {q["job_id"]: q["position"] for q in self.queue(db) if q["job_id"]}
+        jobs = db.q("SELECT id, state, pid, cwd, exited, released, relaunch_wait FROM jobs WHERE state != 'finished'")
+        st = {"mac": self.mac_view(), "settings": self.settings(), "limits": self.limits_view(),
+              "leases": db.q("SELECT * FROM leases WHERE status IN ('granted','queued')")}
+        n = job_words.counts(jobs, st["leases"])
+        waiting = [{"position": place.get(j["id"]), "cwd": j["cwd"]} for j in jobs if job_words.kind(j, j["id"] in place) == "waiting"]
+        waiting += [{"position": None, "cwd": None}] * (n["waiting"] - len(waiting))        # (asked for without a job)
+        cores = limits_cmd.cores(st)
+        # Keep the same precision on both sides of a RAM limit given in MB.
+        ram = [limits_cmd.requested(st, "ram_gb"), limits_cmd.totals(st)["max_ram_gb"][0]]
+        return {"running": n["running"], "paused": n["paused"], "waiting": waiting,
+                "cores": [cores["asked"], cores["limit"]], "ram_gb": ram}
+
+    def build_state(self, all_jobs=False):
         """The full local state. Reads go through the read-only connection, so this can run in a
-        worker thread without holding up the event loop."""
+        worker thread without holding up the event loop. Of the jobs that finished in the last 7 days it has the newest
+        MOST_FINISHED, the newest of each tab, and those that still hold or wait for something; jobs_left_out counts the
+        others. all_jobs: all."""
         t = now()
         db = self.rdb
-        sessions = db.q("SELECT * FROM sessions WHERE status != 'ended' OR ended_at > ? ORDER BY created_at",
+        sessions = db.q("SELECT * FROM sessions WHERE status != 'ended' OR ended_at > ? ORDER BY created_at, rowid",
                         (t - 86400,))
-        jobs = db.q("SELECT * FROM jobs WHERE state != 'finished' OR updated_at > ? ORDER BY created_at DESC",
-                    (t - 7 * 86400,))
-        leases = db.q("SELECT * FROM leases WHERE status IN ('granted','queued') OR released_at > ? ORDER BY created_at",
+        week = t - 7 * 86400
+        jobs = db.q("SELECT * FROM jobs WHERE state != 'finished' OR (updated_at > ? AND (id IN "
+                    "(SELECT job_id FROM leases WHERE status IN ('granted','queued')) OR id IN "
+                    "(SELECT id FROM jobs WHERE state='finished' AND updated_at > ? "
+                    "ORDER BY COALESCE(ended_at, updated_at) DESC, rowid DESC LIMIT ?) OR id IN "
+                    "(SELECT id FROM (SELECT id, MAX(COALESCE(ended_at, updated_at)) FROM jobs WHERE state='finished' AND updated_at > ? "
+                    "AND tab_id IN (SELECT id FROM tabs) GROUP BY tab_id)))) ORDER BY created_at DESC, rowid DESC",
+                    (week, week, -1 if all_jobs else MOST_FINISHED, week))
+        finished = db.one("SELECT COUNT(*) AS n FROM jobs WHERE state='finished' AND updated_at > ?", (week,))["n"]
+        left_out = max(0, finished - sum(j["state"] == "finished" for j in jobs))
+        leases = db.q("SELECT * FROM leases WHERE status IN ('granted','queued') OR released_at > ? ORDER BY created_at, rowid",
                       (t - 3600,))
         tabs = db.q("SELECT * FROM tabs ORDER BY created_at")
         recaps = db.q("SELECT * FROM recaps ORDER BY created_at")
         decisions = db.q("SELECT * FROM decisions ORDER BY created_at")
-        baselines = []
-        for b in db.q("SELECT * FROM baselines ORDER BY created_at"):
-            d = dict(b["data"] or {})
-            d.update({"id": b["id"], "tab_id": b["tab_id"], "session_id": b["session_id"], "source": b["source"],
-                      "private": b["private"], "created_at": b["created_at"]})
-            baselines.append(d)
+        baselines = [dict(b["data"] or {}, **{k: b[k] for k in ("id", "tab_id", "session_id", "source", "private", "created_at")})
+                     for b in db.q("SELECT * FROM baselines ORDER BY created_at")]
         for j in jobs:
             self.job_view(j)
+            j["use"], j["paused"] = None, self.paused.get(j["id"]) if j["state"] == "paused" else None
+        by_id = {j["id"]: j for j in jobs}
         for l in leases:
-            l["waiting_since"] = l["created_at"] if l["status"] == "queued" else None
+            l["waiting_since"] = None
+            if l["status"] == "queued":
+                l["waiting_since"] = l["created_at"]
+                self.fit_guess(l)
+            elif l["status"] == "granted" and l["backend"] == "mac" and l["job_id"] in by_id:
+                by_id[l["job_id"]]["use"] = self.use_view(l)
+            elif l["status"] == "refused" and l["job_id"] in by_id:
+                j = by_id[l["job_id"]]
+                # (its `loadcap run` finds out at its next look, unless it has given up on the queue and runs directly)
+                if j["state"] == "running" and not j["pid"] and self.plain_run(j) and not j["runs_directly"]:
+                    j.update(state="finished", end_reason="refused", reason=l["reason"], ended_at=l["released_at"])
+        # (sorted by session once: every `loadcap run` is a session with a job, and going through all jobs for each session
+        # took a second with a busy week of them)
+        mine = {s["id"]: s for s in sessions}
         for s in sessions:
-            s["leases"] = [l["id"] for l in leases if l["session_id"] == s["id"] and l["status"] == "granted"]
-            s["jobs"] = [j["id"] for j in jobs if j["session_id"] == s["id"]]
-            s["tab_ids"] = [tb["id"] for tb in tabs if tb["session_id"] == s["id"]]
+            s["leases"], s["jobs"], s["tab_ids"] = [], [], []
+        for key, rows in (("leases", [l for l in leases if l["status"] == "granted"]), ("jobs", jobs), ("tab_ids", tabs)):
+            for r in rows:
+                if r["session_id"] in mine:
+                    mine[r["session_id"]][key].append(r["id"])
         for tb in tabs:
-            tb["plan"] = tb["plan"] or []
-            tb["health"] = tb["health"] or []
-            tb["facts"] = tb["facts"] or []
-            tb["recap"] = [r for r in recaps if r["tab_id"] == tb["id"]]
-            tb["decisions"] = [d for d in decisions if d["tab_id"] == tb["id"]]
-            tb["baselines"] = [b for b in baselines if b["tab_id"] == tb["id"]]
+            tb.update({k: tb[k] or [] for k in ("plan", "health", "facts")})
+            tb.update({k: [r for r in rows if r["tab_id"] == tb["id"]] for k, rows in (
+                ("recap", recaps), ("decisions", decisions), ("baselines", baselines))})
         caps = {r["backend"]: dict(r["data"] or {}, session_id=r["session_id"], private=bool(r.get("private")))
                 for r in db.q("SELECT * FROM capacity")}
         versions = db.q("SELECT * FROM versions ORDER BY created_at DESC LIMIT 500")
         for v in versions:
             v["where"] = v.pop("where_", None)
         try:
-            import resource
-            rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1048576.0
-        except Exception:
-            rss = None
-        try:
-            import psutil
             rss = psutil.Process().memory_info().rss / 1048576.0
-        except Exception:
-            pass
+        except Exception:           # (a number for people: the state never fails for it)
+            rss = None
         st = self.settings()
         return {
             "server": {"version": VERSION, "started_at": self.started_at, "pid": os.getpid(),
                        "rss_mb": round(rss, 1) if rss else None, "uptime_s": round(t - self.started_at),
                        "relay_quarantined": db.one("SELECT COUNT(*) AS n FROM quarantine")["n"],
+                       "disk_full": self.disk_full(), "unsupported": dict(system.UNSUPPORTED),
                        "mac_awake": self.mac_awake, "last_wake_at": self.last_wake_at, "public": False,
                        "publish": {"last_at": self.publish.get("last_at"), "last_ok": self.publish.get("last_ok"),
                                    "last_error": self.publish.get("last_error"), "site_url": st["public_site_url"],
@@ -192,9 +230,10 @@ class SnapshotMixin(object):
                        # read-only here: only the user turns it on, outside the API (config.ALLOW_RELAUNCH)
                        "relaunch": {"allowed": ALLOW_RELAUNCH, "source": RELAUNCH_SOURCE}},
             "mac": self.mac_view(), "guard": dict(self.guard), "heat": dict(self.heat),
-            "cpu_cap": dict(self.cpu_cap),
+            **self._live_limits(),
             "cloud": {"colab": caps.get("colab"), "kaggle": caps.get("kaggle")},
-            "settings": st, "sessions": sessions, "tabs": tabs, "jobs": jobs, "leases": leases,
+            "settings": st, "sessions": sessions, "tabs": tabs, "jobs": jobs, "jobs_left_out": left_out,
+            "leases": leases,
             "queue": self.queue(db), "places": self.places_view(db),
             "events": db.q("SELECT * FROM events ORDER BY id DESC LIMIT 200"),
             "flags": db.q("SELECT * FROM flags WHERE resolved_at IS NULL ORDER BY id DESC"),
@@ -203,59 +242,57 @@ class SnapshotMixin(object):
             "metrics": self.metric_series(),
         }
 
+    def _live_limits(self):
+        """A rule may have changed since the last CPU sample, or the first sample may still be due.
+        Show today's targets alongside the measured duty. Drop explanations about a previous target."""
+        limits = self.limits_view()
+        cap = dict(self.cpu_cap, jobs=dict(self.cpu_cap["jobs"]))
+        for key, reading in (("cpu_cap_pct", cap), ("jobs_cap_pct", cap["jobs"])):
+            target = limits["now"][key]
+            if target != reading["limit_pct"]:
+                reading.update(limit_pct=target, action="")
+                if key == "cpu_cap_pct":
+                    reading["unreachable"] = 0 < target <= reading["uncontrolled_pct"]
+        return {"limits": limits, "cpu_cap": cap}
+
+    def live_view(self):
+        """The rest of the `sys` event: what moves without a change of the state. use: {job id: its jobs[].use}"""
+        return {**self._live_limits(), "use": {l["job_id"]: self.use_view(l) for l in self.db.q(
+            "SELECT * FROM leases WHERE status='granted' AND backend='mac' AND job_id IS NOT NULL")}}
+
     def prometheus(self):
         """GET /prometheus: machine, guard, cap and queue numbers in the Prometheus text exposition
         format. Low cardinality only: no job, session or backend labels, no free text (a reason or a
         name) in a label value. Local matters (the fan limit, the CPU cap, the guard) are here as
         plain numbers: this endpoint is local-only, like the rest of the API, and is never published."""
-        db = self.rdb
-        mac, guard, heat, cap = self.mac, self.guard, self.heat, self.cpu_cap
-
-        def g(name, value, help_):
-            if value is None:
-                return []
-            return ["# HELP %s %s" % (name, help_), "# TYPE %s gauge" % name, "%s %s" % (name, _num(value))]
-
+        db, mac, guard, heat, cap = self.rdb, self.mac, self.guard, self.heat, self.cpu_cap
+        guard_active = guard.get("status") == "tripped" or db.one(
+            "SELECT 1 AS x FROM jobs WHERE state != 'finished' AND reason='guard' LIMIT 1")
         lines = []
-        lines += g("loadcap_cpu_percent", mac.get("cpu_pct"), "CPU used, in percent of the whole machine.")
-        lines += g("loadcap_ram_available_bytes", _bytes(mac.get("ram_available_gb")),
-                   "RAM available now, in bytes.")
-        lines += g("loadcap_ram_total_bytes", _bytes(mac.get("ram_total_gb")), "RAM on the machine, in bytes.")
-        lines += g("loadcap_swap_used_bytes", _bytes(mac.get("swap_used_mb"), 1048576.0),
-                   "Swap in use, in bytes.")
-        lines += g("loadcap_swap_total_bytes", _bytes(mac.get("swap_total_mb"), 1048576.0),
-                   "Swap configured, in bytes.")
-        # memory pressure as one number: 0 normal, 1 warn, 2 critical (the same scale the guard uses)
-        lines += g("loadcap_memory_pressure", _PRESSURE.get(mac.get("pressure")),
-                   "Memory pressure: 0 normal, 1 warn, 2 critical.")
-        # the guard: 0 ok, 1 watch, 2 tripped; and 1 while any job is paused for it
-        lines += g("loadcap_guard_status", _GUARD.get(guard.get("status")),
-                   "Swap/RAM guard: 0 ok, 1 watch, 2 tripped.")
-        lines += g("loadcap_guard_active",
-                   1 if guard.get("status") == "tripped" or db.one(
-                       "SELECT 1 AS x FROM jobs WHERE state != 'finished' AND reason='guard' LIMIT 1") else 0,
-                   "1 while the guard is tripped or has paused a job.")
-        lines += g("loadcap_guard_ram_headroom_bytes", _bytes(guard.get("headroom_gb")),
-                   "Free RAM the guard wants kept, in bytes.")
-        lines += g("loadcap_guard_ram_free_bytes", _bytes(guard.get("free_gb")), "Free RAM at the last sample, in bytes.")
-        # the CPU cap: its limit (0: none) and the duty the capped processes run at (1 = full speed)
-        lines += g("loadcap_cpu_cap_limit_percent", cap.get("limit_pct"), "The CPU cap, in percent (0: no cap).")
-        lines += g("loadcap_cpu_cap_duty", cap.get("duty"), "How much of the time capped processes run (1: always).")
-        lines += g("loadcap_cpu_cap_active", 1 if cap.get("active") else 0, "1 while the CPU cap holds anything back.")
-        # the fan limit: the RPM limit (0: none) and its level 0-5 (0: not slowing anything)
-        limit = self.fan_limit_rpm()
-        lines += g("loadcap_fan_limit_rpm", limit or 0, "The fan limit, in RPM (0: no limit).")
-        lines += g("loadcap_fan_limit_level", heat.get("level") or 0, "How far the fan limit slows jobs, 0-5.")
-        # jobs and leases per state: one series each, the state (a fixed word from JOB_STATES, or the
-        # lease status) is the only label
-        lines += ["# HELP loadcap_jobs Jobs per state.", "# TYPE loadcap_jobs gauge"]
-        for state in sorted(JOB_STATES):
-            lines.append('loadcap_jobs{state="%s"} %d' % (state, db.one(
-                "SELECT COUNT(*) AS n FROM jobs WHERE state=?", (state,))["n"] or 0))
-        lines += ["# HELP loadcap_leases Leases granted and queued.", "# TYPE loadcap_leases gauge"]
-        for status in ("granted", "queued"):
-            lines.append('loadcap_leases{status="%s"} %d' % (status, db.one(
-                "SELECT COUNT(*) AS n FROM leases WHERE status=?", (status,))["n"] or 0))
+        for name, value, help_ in (
+                ("cpu_percent", mac.get("cpu_pct"), "CPU used, in percent of the whole machine."),
+                ("ram_available_bytes", _bytes(mac.get("ram_available_gb")), "RAM available now, in bytes."),
+                ("ram_total_bytes", _bytes(mac.get("ram_total_gb")), "RAM on the machine, in bytes."),
+                ("swap_used_bytes", _bytes(mac.get("swap_used_mb"), 1048576.0), "Swap in use, in bytes."),
+                ("swap_total_bytes", _bytes(mac.get("swap_total_mb"), 1048576.0), "Swap configured, in bytes."),
+                ("memory_pressure", _PRESSURE.get(mac.get("pressure")), "Memory pressure: 0 normal, 1 warn, 2 critical."),
+                ("guard_status", _GUARD.get(guard.get("status")), "Swap/RAM guard: 0 ok, 1 watch, 2 tripped."),
+                ("guard_active", 1 if guard_active else 0, "1 while the guard is tripped or has paused a job."),
+                ("guard_ram_headroom_bytes", _bytes(guard.get("headroom_gb")), "Free RAM the guard wants kept, in bytes."),
+                ("guard_ram_free_bytes", _bytes(guard.get("free_gb")), "Free RAM at the last sample, in bytes."),
+                ("cpu_cap_limit_percent", cap.get("limit_pct"), "The CPU cap, in percent (0: no cap)."),
+                ("cpu_cap_duty", cap.get("duty"), "How much of the time capped processes run (1: always)."),
+                ("cpu_cap_active", 1 if cap.get("active") else 0, "1 while the CPU cap holds anything back."),
+                ("fan_limit_rpm", self.fan_limit_rpm() or 0, "The fan limit, in RPM (0: no limit)."),
+                ("fan_limit_level", heat.get("level") or 0, "How far the fan limit slows jobs, 0-5.")):
+            if value is not None:
+                lines += ["# HELP loadcap_%s %s" % (name, help_), "# TYPE loadcap_%s gauge" % name, "loadcap_%s %s" % (name, _num(value))]
+        for table, column, words, help_ in (("jobs", "state", sorted(JOB_STATES), "Jobs per state."),
+                                            ("leases", "status", ("granted", "queued"), "Leases granted and queued.")):
+            lines += ["# HELP loadcap_%s %s" % (table, help_), "# TYPE loadcap_%s gauge" % table]
+            for word in words:
+                n = db.one("SELECT COUNT(*) AS n FROM %s WHERE %s=?" % (table, column), (word,))["n"]
+                lines.append('loadcap_%s{%s="%s"} %d' % (table, column, word, n))
         return "\n".join(lines) + "\n"
 
     def job_view(self, j):
@@ -265,10 +302,13 @@ class SnapshotMixin(object):
         j["progress"] = self.job_progress(j)
         j["throttle"] = self.throttle_of(j["id"])
         j["frozen"] = j["id"] in self._frozen
+        self.job_limits_view(j)
         j["stop_after_save"] = bool(j.get("stop_after_epoch"))     # "Stop after next save" (local only)
         j["relaunches"] = int(j.get("relaunches") or 0)
         j["ended_at"] = (j.get("ended_at") or j["updated_at"]) if j["state"] == "finished" else None
         j["can_stop_after_save"] = self.can_stop_after_save(j)
+        j["runs_directly"] = self.runs_directly(j)                  # (outside the queue: it takes no request, so no buttons)
+        j["unwaited"] = self.unwaited.get(j["id"]) if j["state"] != "finished" and not j["exited"] else None      # (unwaited.py)
         # A `loadcap run`: when its command started, how long that had waited, how long it ran (null: not known, or never)
         start, ran = self._run_start(j), j.get("run_s")
         if ran is None and start is not None and j["ended_at"] and j["end_reason"] != "unknown":
@@ -280,11 +320,11 @@ class SnapshotMixin(object):
         j["waiting_since"] = j.get("waiting_since") if j.get("relaunch_wait") and j["state"] == "resuming" else None
         return j
 
-    def jobs_page(self, state=None, before=None, limit=None):
+    def jobs_page(self, state=None, before=None, limit=None, before_id=None):
         """GET /jobs with parameters: jobs in `state` (any, if not given) that ended, or last changed,
         before `before` (a unix time), newest first, `limit` at most (default 50, 200 at most). The state
         lists finished jobs for 7 days only; this pages through all of them: ask again with `before` set
-        to the last row's ended_at."""
+        to the last row's ended_at or updated_at and before_id to its id to include older ties."""
         if state is not None and state not in JOB_STATES:
             raise ApiError(400, "state must be one of %s" % sorted(JOB_STATES))
         limit = 50 if limit is None else limit
@@ -295,9 +335,16 @@ class SnapshotMixin(object):
         if state is not None:
             sql += " AND state=?"
             args.append(state)
+        if before_id is not None and before is None:
+            raise ApiError(400, "before_id requires before")
         if before is not None:
-            sql += " AND %s < ?" % when
-            args.append(float(before))
+            if before_id is None:
+                sql += " AND %s < ?" % when
+                args.append(float(before))
+            else:
+                # Match both sort keys. If the cursor job was removed, still return earlier times.
+                sql += " AND (%s, rowid) < (?, (SELECT rowid FROM jobs WHERE id=?))" % when
+                args.extend((float(before), before_id))
         return [self.job_view(j) for j in self.db.q(sql + " ORDER BY %s DESC, rowid DESC LIMIT ?" % when, args + [int(limit)])]
 
     @staticmethod
@@ -374,7 +421,7 @@ class SnapshotMixin(object):
                     for k, x in v.items()}
         return v
 
-    def public_snapshot(self, state=None):
+    def public_snapshot(self):
         """Everything is read in one read transaction: owners, records and metric rows all come from
         the same state of the database."""
         # the Computer Name and host name as they are now (the Mac may have been renamed); asked before
@@ -382,10 +429,10 @@ class SnapshotMixin(object):
         machine_names(refresh=True)
         self.hostname = _try(socket.gethostname) or self.hostname
         with self.rdb.read_tx():
-            return self._public_snapshot(state)
+            return self._public_snapshot()
 
-    def _public_snapshot(self, state):
-        s = state or self.build_state()
+    def _public_snapshot(self):
+        s = self.build_state(all_jobs=True)
         db = self.rdb
         from ..sandbox_status import command_name
         self.scrub_literals()
@@ -396,7 +443,7 @@ class SnapshotMixin(object):
         # change afterwards), and not from the state, which lists only recent sessions and jobs.
         pub_s = {r["id"] for r in db.q(_PUB_S)}
         pub_t = {r["id"] for r in db.q(_PUB_T)}
-        all_jobs = db.q("SELECT id, label, resume_cmd FROM jobs")
+        all_jobs = db.q("SELECT id, label, resume_cmd, unnamed FROM jobs")
         pub_j = {r["id"] for r in db.q(_PUB_J)}
 
         def hidden(r):
@@ -420,8 +467,7 @@ class SnapshotMixin(object):
         # are withheld. Anomaly flags from that time were stored without their metric's privacy: one whose
         # series has any row that is not publishable is withheld, and its activity line with it.
         cut = self.legacy_rows_before
-        any_private = bool(db.one("SELECT 1 AS x WHERE EXISTS (SELECT 1 FROM sessions WHERE private=1) OR "
-                                  "EXISTS (SELECT 1 FROM tabs WHERE private=1) OR EXISTS (SELECT 1 FROM jobs WHERE private=1)"))
+        any_private = _any_private(db)
 
         def orphan(r, at):
             return any_private and (r.get(at) or 0) < cut and not (r.get("session_id") or r.get("tab_id") or r.get("job_id"))
@@ -434,7 +480,7 @@ class SnapshotMixin(object):
         hidden_flag_lines = {"Anomaly flag: %s" % f["msg"] for f in old_flags}
         # (a relaunch that waited for its lease used to quote why: a quota or a reservation that may have been private)
         quoted = lambda e: e["id"] < self.quoted_events_before and "; waiting: its lease is queued (" in (e["msg"] or "")  # noqa
-        old_ok = bool((s.get("settings") or self.settings()).get("publish_pre_2026_11_30"))     # the user's word (a local setting)
+        old_ok = bool(s["settings"]["publish_pre_2026_11_30"])     # the user's word (a local setting)
         # An anomaly computed from metric rows is published only while all of its inputs would be (_inputs_public);
         # a line from before that was recorded is told by its words, and withheld
         made_public = lambda lo: self._inputs_public(lo, any_private, old_ok)  # noqa
@@ -446,26 +492,24 @@ class SnapshotMixin(object):
         events = [e for e in db.q("SELECT * FROM events ORDER BY id DESC LIMIT 600")
                   if not hidden(e) and not legacy(e) and not quoted(e) and not any(l in (e["msg"] or "") for l in hidden_labels)
                   and not (e["id"] < self.legacy_events_before and e["msg"] in hidden_flag_lines) and anomaly_ok(e)][:150]
-        # the queue as the public sees it: positions count publishable leases only, and a reason that
-        # was decided by a private capacity report is not quoted
-        # ...nor is the stored reason published at all: it may have been worked out from a capacity
-        # report or a lease that is private (or was, when it was written). The public reason is worked
-        # out here, from what this snapshot itself shows: the publishable capacity cards and leases, the
-        # Mac's numbers and the guard.
-        pub_caps = {b: (c if c and not hidden({"session_id": c.get("session_id"), "private": c.get("private")}) else None)
-                    for b, c in s["cloud"].items()}
+        # The queue as the public sees it: positions count publishable leases only, and the stored reason is not published: it may
+        # have been worked out from a capacity report or a lease that is private (or was, when it was written). The public reason
+        # is worked out here, from what this snapshot itself shows: the publishable capacity cards and leases, the Mac's numbers
+        # and the guard.
+        pub_caps = {b: c if c and not hidden({k: c.get(k) for k in ("session_id", "private")}) else None for b, c in s["cloud"].items()}
         pub_granted = [l for l in ok(s["leases"]) if l["status"] == "granted"]
         queue, ahead = [], set()
         for l in ok(s["queue"]):
-            l = dict(l, position=len(queue) + 1)
-            fits, why = self._can_grant(l, pub_granted, caps=pub_caps)
-            if l["backend"] in ahead:
+            if self.lease_held(l):
+                why = "paused"
+            elif l["backend"] in ahead:
                 why = "waiting behind an earlier request"
-            elif fits:      # what holds it back is not something this snapshot shows
-                why = "waiting for %s quota" % {"kaggle": "Kaggle", "colab": "Colab"}[l["backend"]] \
-                    if l["backend"] in ("kaggle", "colab") else "waiting"
-            ahead.add(l["backend"])
-            queue.append(dict(l, reason=why))
+            else:
+                ahead.add(l["backend"])
+                fits, why = self._admit(l, pub_granted, caps=pub_caps)
+                if fits:        # what holds it back is not something this snapshot shows
+                    why = {"kaggle": "waiting for Kaggle quota", "colab": "waiting for Colab quota"}.get(l["backend"], "waiting")
+            queue.append(dict(l, position=len(queue) + 1, reason=why))
         # (`loadcap run` reports the label of its job as what the session holds)
         private_labels = {j["label"] for j in all_jobs if j["id"] not in pub_j and j["label"]}
         held = lambda x: "" if (x.get("holding") or "")[:200] in private_labels else x.get("holding")  # noqa
@@ -489,10 +533,8 @@ class SnapshotMixin(object):
             "mac": pick(s["mac"], ("cpu_pct", "cores", "ram_total_gb", "ram_available_gb", "ram_used_pct", "pressure",
                                    "swap_used_mb", "swap_total_mb", "gpu_pct", "ts")),
             "guard": pick(s["guard"], ("mode", "status", "reason", "headroom_gb", "free_gb")),
-            "cloud": {b: (pick(c, ("gpu", "gpu_count", "vram_total_gb", "vram_used_gb", "runtime_left_min",
-                                   "weekly_quota_left_h", "weekly_quota_total_h", "reported_at"))
-                          if c and not hidden({"session_id": c.get("session_id"), "private": c.get("private")}) else None)
-                      for b, c in s["cloud"].items()},
+            "cloud": {b: pick(c, ("gpu", "gpu_count", "vram_total_gb", "vram_used_gb", "runtime_left_min", "weekly_quota_left_h",
+                                  "weekly_quota_total_h", "reported_at")) if c else None for b, c in pub_caps.items()},
             "sessions": [pick(dict(x, holding=unquoted(held(x)), task=unquoted(x["task"])), ("id", "name", "task", "priority", "status", "last_heartbeat", "created_at",
                                   "holding", "leases", "jobs", "tab_ids")) for x in ok(s["sessions"])],
             "tabs": [],
@@ -551,9 +593,13 @@ class SnapshotMixin(object):
                           for p in ok(s["panels"]) if not orphan(p, "updated_at")]
         # the key repeats the run name, so build it from the scrubbed parts (panels look series up by
         # "<run>|<metric>" from their own scrubbed spec)
-        snap["metrics"] = {"%s|%s" % (self.scrub(m["run"]), self.scrub(m["name"])):
-                           pick(m, ("run", "name", "tab_id", "source", "points", "last", "best"))
-                           for m in self.public_metric_series()}
+        for m in self.public_metric_series():
+            # (numbers reported without a `run` are kept under the job's label)
+            m = dict(m, run=commands.get(m["run"], m["run"]), job_ids=[i for i in m["job_ids"] if i in job_ids])
+            key = "%s|%s" % (self.scrub(m["run"]), self.scrub(m["name"]))
+            while key in snap["metrics"]:       # (two jobs without a label)
+                key += "'"
+            snap["metrics"][key] = pick(m, ("run", "name", "tab_id", "source", "job_ids", "points", "last", "best"))
         return snap
 
     @staticmethod
@@ -563,14 +609,6 @@ class SnapshotMixin(object):
         may be private). A relaunch that waits: only that it waits (what for can be a local matter: a cap). A job
         that was refused or could not be started: none (it names a cap, or a program)."""
         r = j.get("reason")
-        if j.get("end_reason") in ("refused", "not_started"):
+        if r is None or r == "heat" or j.get("end_reason") in ("refused", "not_started"):
             return None
-        if not isinstance(r, str):
-            return r
-        if r == "heat":
-            return None
-        if r.startswith(DETACHED):
-            return DETACHED_REASON
-        if r.startswith(WAITING):
-            return WAITING
-        return r
+        return DETACHED_REASON if r.startswith(DETACHED) else WAITING if r.startswith(WAITING) else r

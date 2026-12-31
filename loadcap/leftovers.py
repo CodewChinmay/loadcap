@@ -18,7 +18,7 @@ import time
 import psutil
 
 from . import leftover_kinds as kinds
-from . import process_id
+from . import process_id, run_wait
 from .core import procs as core_procs
 from .core import scrub
 
@@ -27,6 +27,8 @@ MIN_AGE_S = 600.0           # younger: its agent may be restarting right now
 TERM_WAIT_S, KILL_WAIT_S = 8.0, 3.0
 INITS = {"launchd", "systemd", "init", "openrc-init", "runit"}
 ERRORS = core_procs.PROC_ERRORS + (ValueError, IndexError, AttributeError, KeyError)
+# Claude Code sends what its background commands print to a file of its own
+AGENTS_FILE = re.compile(r"/claude-\d+/.*/tasks/[^/]+\.output(?: \(deleted\))?$")
 
 
 def _try(fn, default=None):
@@ -64,7 +66,7 @@ class Proc(object):
         return _try(lambda: os.getsid(self.pid))
 
     def terminal(self):
-        return _try(self.ps.terminal)
+        return _try(lambda: process_id.terminal(self.ps))
 
     def in_open_terminal(self):
         """The first process of the terminal's session still runs. In macOS's Terminal that is `login`, which is root's."""
@@ -72,17 +74,16 @@ class Proc(object):
 
     def unit(self):
         """Linux: the systemd service it belongs to, or ""."""
-        if MAC:
-            return ""
-        with open("/proc/%d/cgroup" % self.pid) as f:
-            return _unit(f.read())
+        return _unit_of(self.pid)
 
     def ignores_hangup(self):
         """Started with nohup (or it ignores the signal itself). None: can't tell."""
         return _try(lambda: _ignores_hangup(self.pid))
 
     def streams(self):
-        return _streams(self.pid)
+        """What standard input and output are: {0: ..., 1: ...} with "pipe", "closed pipe" (nobody is left at its other
+        end), "terminal", "null" or a file's path."""
+        return (_streams_mac if MAC else _streams_linux)(self.pid)
 
     def connections(self):
         """(ports it listens on, connections others have to them), or None."""
@@ -108,6 +109,13 @@ def _own_words(argv, exe):
     return argv[:1] if MAC and named and all(re.match(r"[^-=][^=]*=|$", a) for a in argv[1:]) else argv
 
 
+def _unit_of(pid):
+    if MAC:
+        return ""
+    with open("/proc/%s/cgroup" % pid) as f:
+        return _unit(f.read())
+
+
 def _unit(text):
     """The service in the text of /proc/<pid>/cgroup. The user's own manager (user@1000.service) holds everything."""
     parts = [p for line in text.splitlines() for p in line.split(":", 2)[-1].split("/")]
@@ -129,33 +137,38 @@ def _ignores_hangup(pid):
     return bool(int.from_bytes(buf.raw[232:236], sys.byteorder) & 1)    # p_sigignore
 
 
-def _streams(pid):
-    """What standard input and output are: {0: ..., 1: ...} with "pipe", "closed pipe" (nobody is left at its other
-    end), "terminal", "null" or a file's path."""
-    out = {}
-    if not MAC:
-        for fd in (0, 1):
-            path = _try(lambda: os.readlink("/proc/%d/fd/%d" % (pid, fd)))
-            if path and path.startswith(("pipe:", "socket:")):
-                out[fd] = "closed pipe" if fd == 0 and _other_end_closed(path) else "pipe"
-            elif path:
-                out[fd] = "null" if path == "/dev/null" else "terminal" if path.startswith(("/dev/pts/", "/dev/tty")) else path
-        return out
+def _output(*cmd):
     try:
-        text = subprocess.run(["/usr/sbin/lsof", "-n", "-P", "-w", "-a", "-p", str(pid), "-d", "0,1", "-F", "ftn"],
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout.decode("utf-8", "replace")
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError):
-        return out
-    fd = typ = None
-    for line in text.splitlines():
-        if line[:1] == "f":
-            fd = int(line[1:]) if line[1:].isdigit() else None
-        elif line[:1] == "t":
-            typ = line[1:]
-        elif line[:1] == "n" and fd is not None:
-            name = line[1:]
-            out[fd] = (("closed pipe" if name in ("", "->(none)") else "pipe") if typ in ("PIPE", "unix") else "null" if name == "/dev/null"
-                       else "terminal" if name.startswith("/dev/tty") else name)
+        return ""
+
+
+def _file(path):
+    return "null" if path == "/dev/null" else "terminal" if path.startswith(("/dev/pts/", "/dev/tty")) else path
+
+
+def _streams_linux(pid):
+    out = {}
+    for fd in (0, 1):
+        path = _try(lambda: os.readlink("/proc/%d/fd/%d" % (pid, fd)))
+        if path and path.startswith(("pipe:", "socket:")):
+            out[fd] = "closed pipe" if fd == 0 and _other_end_closed(path) else "pipe"
+        elif path:
+            out[fd] = _file(path)
+    return out
+
+
+def _streams_mac(pid):
+    out, fd, typ = {}, None, None
+    for line in _output("/usr/sbin/lsof", "-n", "-P", "-w", "-a", "-p", str(pid), "-d", "0,1", "-F", "ftn").splitlines():
+        what, value = line[:1], line[1:]
+        if what == "f":
+            fd = int(value) if value.isdigit() else None
+        elif what == "t":
+            typ = value
+        elif what == "n" and fd is not None:
+            out[fd] = _file(value) if typ not in ("PIPE", "unix") else "closed pipe" if value in ("", "->(none)") else "pipe"
     return out
 
 
@@ -163,12 +176,8 @@ def _other_end_closed(link):
     """Linux: has everybody closed the other end of this "pipe:[inode]" or "socket:[inode]" (a socket pair)?"""
     inode = link.split("[")[1].rstrip("]")
     if link.startswith("socket:"):
-        try:
-            text = subprocess.run(["ss", "-xnaH"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout.decode()
-        except (OSError, subprocess.SubprocessError):
-            return False
         # ... "<local path or *> <its inode> <peer path or *> <the peer's inode, 0 when it is closed>"
-        return any(w[-3] == inode and w[-1] == "0" for w in (line.split() for line in text.splitlines()) if len(w) >= 8)
+        return any(w[-3] == inode and w[-1] == "0" for w in map(str.split, _output("ss", "-xnaH").splitlines()) if len(w) >= 8)
     for pid in psutil.pids():
         try:
             for fd in os.listdir("/proc/%d/fd" % pid):
@@ -200,6 +209,14 @@ def processes():
     return table
 
 
+def children(table):
+    """{pid: the processes it is the parent of}"""
+    kids = {}
+    for p in table.values():
+        kids.setdefault(p.ppid, []).append(p)
+    return kids
+
+
 def adopters(table):
     """The pids that take in processes whose parent has ended: pid 1 and, on Linux, the user's own systemd."""
     return {1} | {p.pid for p in table.values() if not MAC and p.name == "systemd" and p.ppid == 1}
@@ -222,16 +239,12 @@ class Leftover(object):
 
 def find(table=None, own=None, jobs=(), now=None, min_age=None):
     """Every leftover, the certain ones first. own: pids never to list (this command and what it runs in);
-    jobs: pids and process groups of
-    loadcap's running jobs."""
+    jobs: the pids and process groups of loadcap's running jobs."""
     table = processes() if table is None else table
     own = set(process_id.ancestors()) | {os.getpid()} if own is None else set(own)
     now, min_age = now or time.time(), MIN_AGE_S if min_age is None else min_age
-    kids = {}
-    for p in table.values():
-        kids.setdefault(p.ppid, []).append(p)
-    agents = Agents(table, kids)
-    out = []
+    kids = children(table)
+    agents, out = Agents(table, kids), []
     for root in [p for a in adopters(table) for p in kids.get(a, [])]:
         got = _recognise(root, kids)
         if got is None:
@@ -246,65 +259,57 @@ def find(table=None, own=None, jobs=(), now=None, min_age=None):
     return sorted(out, key=lambda i: (not i.certain, i.root.started or 0))
 
 
-def _tree(root, kids):
+def _tree(root, kids, through=lambda p: True):
+    """The process and what it has started, the nearest first; what is below one only if `through` says so."""
     out, todo = [], [root]
     while todo:
         p = todo.pop(0)
         if p not in out:
             out.append(p)
-            todo.extend(kids.get(p.pid, []))
+            todo += kids.get(p.pid, []) if through(p) else []
     return out
 
 
 def _recognise(root, kids):
     """(process, kind) of the first program known by name, reached from the root only through programs that are there
     to start it. Below any other program it is that program's business: a process manager's, a container's, a script's."""
-    todo = [root]
-    while todo:
-        p = todo.pop(0)
+    reached = _tree(root, kids, lambda p: kinds.is_wrapper(p.argv) or (p is root and kinds.shell_script(p.argv)))
+    for p in reached:
         k = kinds.kind(p.argv, p.exe)
         if k:
             return p, k
-        if kinds.is_wrapper(p.argv) or (p is root and kinds.shell_script(p.argv)):
-            todo.extend(kids.get(p.pid, []))
     return None
 
 
 def _unknown(root, main, kids, ports):
     """The programs that would be ended too although we don't know them: beside a dev server, or instead of one in
     `npm start`. What a known program has started itself is its own business."""
-    out, known, todo = [], False, [root]
-    while todo:
-        p = todo.pop(0)
-        if kinds.is_wrapper(p.argv) or kinds.runs_dev_script(p.argv) or (kinds.shell_script(p.argv) and kids.get(p.pid)):
-            todo.extend(kids.get(p.pid, []))
-        elif kinds.kind(p.argv, p.exe):
-            known = True
-        elif kinds.script(p.argv)[0] not in kinds.HARMLESS:
-            out.append(p)
+    def starts_others(p):
+        return kinds.is_wrapper(p.argv) or kinds.runs_dev_script(p.argv) or (kinds.shell_script(p.argv) and kids.get(p.pid))
+    programs = [p for p in _tree(root, kids, starts_others) if not starts_others(p)]
+    known = any(kinds.kind(p.argv, p.exe) for p in programs)
+    out = [p for p in programs if not kinds.kind(p.argv, p.exe) and kinds.script(p.argv)[0] not in kinds.HARMLESS]
     # `npm run dev` -> `node server.js` with a port, `npx tsc` -> the program itself: that one is what is listed
     if len(out) == 1 and not known and (ports or not kinds.runs_dev_script(main.argv)):
         return []
     return out
 
 
+def service_label(p):
+    """The name launchd gave the service that this process belongs to, or None. (An app's children have "application...".)"""
+    label = p.read_env().get("XPC_SERVICE_NAME", "0")
+    return None if label == "0" or label.startswith("application.") else label
+
+
 def _on_purpose(root, tree):
     """A service, something in an open terminal, or something that holds an agent, a multiplexer or loadcap."""
     for p in tree:
-        env = p.read_env()
         if (kinds.agent(p.argv, p.exe) or kinds.is_multiplexer(p.argv, p.exe) or kinds.is_loadcap(p.argv)
-                or env.get("LOADCAP_JOB_ID")):
-            return True
-        service = env.get("XPC_SERVICE_NAME", "0")          # (launchd's label; an app's children have "application...")
-        if service != "0" and not service.startswith("application."):
+                or p.read_env().get("LOADCAP_JOB_ID") or service_label(p) is not None):
             return True
     if root.session() == 1:                                 # started by launchd itself: a service, or an app that was opened
         return True
-    try:
-        unit = root.unit()
-    except ERRORS:
-        return True
-    if unit and unit != _own_unit():
+    if _try(root.unit, "one that can't be read") not in ("", _own_unit()):
         return True
     # a terminal whose shell is still there: its user sees it, and tmux and screen keep theirs open
     return any(p.in_open_terminal() for p in tree)
@@ -312,13 +317,7 @@ def _on_purpose(root, tree):
 
 def _own_unit():
     """The service this command itself runs in (a terminal or an agent can be one): being in it too says nothing."""
-    if MAC:
-        return ""
-    try:
-        with open("/proc/self/cgroup") as f:
-            return _unit(f.read())
-    except OSError:
-        return ""
+    return _try(lambda: _unit_of("self"), "")
 
 
 def _real(folder):
@@ -363,22 +362,19 @@ class Agents(object):
         for pid, birth in pids:
             now = self.table.get(pid)
             born = now.birth if now else process_id.birth(pid)
-            if born is None:
-                alive = psutil.pid_exists(pid)          # (one that can't be read may be the agent)
-            else:                                       # (a later birth: the pid was given out again)
-                alive = born <= birth or bool(now and kinds.agent(now.argv, now.exe))
-            if alive:
+            if born is None and psutil.pid_exists(pid):         # (one that can't be read may be the agent)
                 return False
-        older = [p for a, p in self.live if a in names and p.birth <= item.root.birth]
+            if born is not None and (born <= birth or (now and kinds.agent(now.argv, now.exe))):    # (else the pid was given out again)
+                return False
         who = kinds.AGENT_NAMES.get(item.agent, item.agent)
         if not names:
-            if item.kind != kinds.MCP:
+            if item.kind != kinds.MCP:          # (only agents have MCP servers)
                 item.doubts.append("nothing says that an agent started it")
         elif pids and names == {"claude"}:
             item.evidence.append("started by %s (process %s), which has ended" % (who, ", ".join(str(p) for p, _ in sorted(pids))))
-        elif item.kind == kinds.MCP:        # (its own client is gone, whatever else runs: see _weigh)
+        elif item.kind in kinds.PIPED:      # (its own client is gone, whatever else runs: see _weigh)
             item.evidence.append("started by %s" % who)
-        elif not older:
+        elif not any(a in names and p.birth <= item.root.birth for a, p in self.live):
             item.evidence.append("started by %s; no %s from that time still runs" % (who, who))
         else:
             item.doubts.append("started by %s, and one that was running then still is" % who)
@@ -389,39 +385,20 @@ def _weigh(item, agents, kids, now, min_age):
     """The facts for the listing, and everything that speaks against "certain". False: somebody still uses it."""
     main, doubts = item.main, item.doubts
     item.evidence.insert(0, "its parent has ended (now under %s)" % ("launchd" if MAC else "process %d" % item.root.ppid))
-    ports, clients, unread = set(), [], False
-    for p in item.tree:
-        got = p.connections()
-        unread = unread or got is None
-        ports |= got[0] if got else set()
-        clients += got[1] if got else []
-    item.ports = sorted(ports)
+    loop = next((p for p in item.tree if kinds.restarts(p.argv)), None)
+    if loop:
+        item.evidence.append("process %d starts it again when it ends; both are ended together" % loop.pid)
+    conns = [p.connections() for p in item.tree]
+    item.ports = sorted({port for c in conns if c for port in c[0]})
     # (the tree's own connections to itself have both ends in it; they are counted too, which only makes it a "maybe")
-    item.clients = len(clients)
-    if clients:
-        doubts.append("%d open connection%s to its port" % (len(clients), "" if len(clients) == 1 else "s"))
-    elif unread:
+    item.clients = sum(len(c[1]) for c in conns if c)
+    if item.clients:
+        doubts.append("%d open connection%s to its port" % (item.clients, "" if item.clients == 1 else "s"))
+    elif None in conns:
         doubts.append("its connections can't be read")
     streams = main.streams()
-    out = streams.get(1)
-    if item.kind == kinds.MCP:
-        if streams.get(0) == "pipe":        # (whoever started it has ended, and has passed it on)
-            return False
-        if streams.get(0) == "closed pipe":
-            item.evidence.append("its client is gone: the pipe it reads from is closed at the other end")
-            if ports:
-                doubts.append("it also listens on a port")
-        else:
-            doubts.append("it is a server of its own, not tied to one client")
-    elif item.kind != kinds.BROWSER:        # (what drives a browser often starts it with no output)
-        if out is None:
-            doubts.append("can't tell where its output goes")
-        elif out == "null" or not (out in ("pipe", "closed pipe", "terminal") or _agents_file(out)):
-            doubts.append("its output was sent to %s, so it may be meant to stay"
-                          % ("/dev/null" if out == "null" else os.path.basename(out)))
-    elif not kinds.has_option(main.argv, "--headless", "-headless") and "headless" not in (main.exe or "").lower():
-        if not kinds.words(main.argv)[0].rsplit("/", 1)[-1].startswith("agent-browser"):
-            doubts.append("it has a window")
+    if not _weigh_streams(item, streams):
+        return False
     hup = [p.ignores_hangup() for p in item.tree]
     if any(hup):
         doubts.append("it ignores the end of its terminal, as after nohup")
@@ -430,7 +407,7 @@ def _weigh(item, agents, kids, now, min_age):
     script = kinds.shell_script(item.root.argv)
     if script:
         doubts.append("a script runs it (%s)" % os.path.basename(script))
-    others = [_line(p.argv, p.cwd(), 80) for p in _unknown(item.root, main, kids, ports)]
+    others = [_line(p.argv, p.cwd(), 80) for p in _unknown(item.root, main, kids, item.ports)]
     if others:
         doubts.append("this would be ended too: " + ", ".join(others[:3]) + (" and %d more" % (len(others) - 3) if others[3:] else ""))
     if streams.get(0) != "closed pipe" and agents.in_same_folder(main.cwd()):
@@ -442,9 +419,29 @@ def _weigh(item, agents, kids, now, min_age):
     return True
 
 
-def _agents_file(path):
-    """Claude Code sends what its background commands print to a file of its own."""
-    return bool(re.search(r"/claude-\d+/.*/tasks/[^/]+\.output(?: \(deleted\))?$", path))
+def _weigh_streams(item, streams):
+    """What its input and output say. False: somebody still holds the other end of the pipe it works through."""
+    doubts, out = item.doubts, streams.get(1)
+    if item.kind in kinds.PIPED:
+        if streams.get(0) == "pipe":        # (whoever started it has ended, and has passed it on)
+            return False
+        if streams.get(0) == "closed pipe":
+            item.evidence.append("its client is gone: the pipe it reads from is closed at the other end")
+            if item.ports:
+                doubts.append("it also listens on a port")
+        else:
+            doubts.append("it is a server of its own, not tied to one client" if item.kind == kinds.MCP else
+                          "it doesn't read from a pipe, so it can't be told whom it works for")
+    elif item.kind == kinds.BROWSER:        # (what drives a browser often starts it with no output, so that is no sign)
+        argv, exe = item.main.argv, item.main.exe or ""
+        if not (kinds.has_option(argv, "--headless", "-headless") or "headless" in exe.lower() or
+                kinds.words(argv)[0].rsplit("/", 1)[-1].startswith("agent-browser")):
+            doubts.append("it has a window")
+    elif out is None:
+        doubts.append("can't tell where its output goes")
+    elif out not in ("pipe", "closed pipe", "terminal") and not AGENTS_FILE.search(out):
+        doubts.append("its output was sent to %s, so it may be meant to stay" % ("/dev/null" if out == "null" else os.path.basename(out)))
+    return True
 
 
 def _init_name():
@@ -458,43 +455,54 @@ def _init_name():
 
 
 # ---------------------------------------------------------------------------------------------------- showing
-def measure(items, wait=0.3):
+def measure(items):
     """Processor use now and memory, for the listing."""
-    for final in (False, True):
-        for i in items:
-            use = [_try(lambda p=p: p.ps.cpu_percent(None), 0.0) for p in i.tree]
-            if final:
-                i.cpu, i.memory = sum(use), sum(p.memory() or 0 for p in i.tree)
-        if not final and items:
-            time.sleep(wait)
+    def cpu(item):
+        return sum(_try(lambda: p.ps.cpu_percent(None), 0.0) for p in item.tree)
+    for i in items:
+        cpu(i)              # (psutil counts from one call to the next)
+    if items:
+        time.sleep(0.3)
+    for i in items:
+        i.cpu, i.memory = cpu(i), sum(p.memory() or 0 for p in i.tree)
 
 
 _SECRET_NAME = r"[\w-]*(?:token|secret|passw(?:or)?d|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|auth)[\w-]*"
 _SECRET_OPTION = re.compile(r"(?i)--?%s$" % _SECRET_NAME)
+_SECRET_WORD = re.compile(r"(?i)(--?%s=)." % _SECRET_NAME)         # (one argument: what comes after a space belongs to the value too)
 _SECRET_VALUE = re.compile(r"(?i)((?:^|\s|--?)%s=)\S+" % _SECRET_NAME)
+
+_SCRUB = ((scrub._USERINFO_RE, r"\1[secret]@"), (scrub._WEBHOOK_RE, "[secret]"), (scrub._URL_ANY_RE, scrub._url_sub),
+          (scrub._AUTH_HEADER_RE, r"\1: [secret]"), (scrub._COOKIE_HEADER_RE, r"\1: [secret]"), (scrub._BEARER_RE, r"\1 [secret]"),
+          (scrub._JWT_RE, "[secret]"), (scrub._PREFIX_RE, "[secret]"), (scrub._HEX_RE, "[secret]"), (scrub._KEYVAL_RE, r"\1=[secret]"),
+          (scrub._OPTION_RE, r"\1[secret]"), (scrub._USER_OPTION_RE, r"\1[secret]"), (scrub._OPAQUE_RE, scrub._opaque))
 
 
 def command(argv):
     """The command line without the credentials in it (the rules of core/scrub.py). Its paths stay: it is shown to the
     user of this machine only, who has to recognise it."""
+    return without_credentials(kinds.words(argv), shlex.quote)
+
+
+def without_credentials(words, quote=str):
     out, secret = [], False
-    for w in kinds.words(argv):
-        out.append("[secret]" if secret and not w.startswith("-") else w)
+    for w in words:
+        value = _SECRET_WORD.match(w)
+        out.append("[secret]" if secret and not w.startswith("-") else value.group(1) + "[secret]" if value else quote(w))
         secret = bool(_SECRET_OPTION.match(w))
-    text = _SECRET_VALUE.sub(r"\1[secret]", " ".join(w if w == "[secret]" else shlex.quote(w) for w in out))
-    text = scrub._URL_ANY_RE.sub(scrub._url_sub, scrub._WEBHOOK_RE.sub("[secret]", scrub._USERINFO_RE.sub(r"\1[secret]@", text)))
-    text = scrub._AUTH_HEADER_RE.sub(r"\1: [secret]", text)
-    text = scrub._COOKIE_HEADER_RE.sub(r"\1: [secret]", text)
-    text = scrub._BEARER_RE.sub(r"\1 [secret]", text)
-    for rx in (scrub._JWT_RE, scrub._PREFIX_RE, scrub._HEX_RE):
-        text = rx.sub("[secret]", text)
-    text = scrub._OPAQUE_RE.sub(scrub._opaque, scrub._KEYVAL_RE.sub(r"\1=[secret]", text))
-    return "".join(c if c.isprintable() else "?" for c in text)     # (nothing in it may steer the terminal)
+    text = _SECRET_VALUE.sub(r"\1[secret]", " ".join(out))
+    for rule, instead in _SCRUB:
+        text = rule.sub(instead, text)
+    return _printable(text)
+
+
+def _printable(text):
+    """(Nothing in it may steer the terminal.)"""
+    return "".join(c if c.isprintable() else "?" for c in text)
 
 
 def _home(path):
-    home = os.path.expanduser("~")
-    path = "".join(c if c.isprintable() else "?" for c in path or "")
+    home, path = os.path.expanduser("~"), _printable(path or "")
     return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
 
 
@@ -511,12 +519,11 @@ def _line(argv, folder, width=150):
 
 
 def _age(seconds):
-    m = int(seconds // 60)
-    return "%d min" % m if m < 60 else "%d h %d min" % (m // 60, m % 60) if m < 1440 else "%d d %d h" % (m // 1440, m % 1440 // 60)
+    return run_wait.ago(seconds) if seconds >= 60 else "0 min"
 
 
-def record(item, now=None):
-    age = (now or time.time()) - item.root.started if item.root.started else None
+def record(item):
+    age = time.time() - item.root.started if item.root.started else None
     return {"id": item.id, "pid": item.root.pid, "kind": item.kind, "certain": item.certain, "command": command(item.main.argv),
             "folder": item.main.cwd(), "ports": item.ports, "connections": item.clients, "agent": item.agent,
             "age_s": None if age is None else round(age), "cpu_pct": round(item.cpu, 1),
@@ -565,7 +572,6 @@ class Stopping(object):
         self.item = item
         self.births = {p.pid: p.birth for p in item.tree}
         self.safe = set(process_id.ancestors()) | {0, 1, os.getpid()}
-        self.forced = False
         self.groups = set()
         for pid in self.births:
             group = _try(lambda: os.getpgid(pid))
@@ -624,15 +630,14 @@ def stop(items):
     for s in all_:
         s.send(signal.SIGTERM)
     _wait(all_, TERM_WAIT_S)
-    for s in all_:
-        if s.left():
-            s.forced = True
-            s.send(signal.SIGKILL)
-    _wait([s for s in all_ if s.forced], KILL_WAIT_S)
+    deaf = [s for s in all_ if s.left()]
+    for s in deaf:
+        s.send(signal.SIGKILL)
+    _wait(deaf, KILL_WAIT_S)
     out = []
     for s in all_:
         left = s.left()
-        out.append({"id": s.item.id, "result": "still running" if left else "killed" if s.forced else "ended", "pids": left})
+        out.append({"id": s.item.id, "result": "still running" if left else "killed" if s in deaf else "ended", "pids": left})
     return out
 
 
@@ -640,43 +645,87 @@ WORDS = {"ended": "ended", "killed": "ended by force (it did not react to SIGTER
          "changed": "left alone: it is gone, or no longer what was listed"}
 
 
-def main(args, jobs=lambda: ()):
-    """`loadcap leftovers`. args.stop: None (list), [] (every certain one) or ids. jobs: gives the pids of loadcap's jobs."""
-    items = find(jobs=jobs())
+def main(args, jobs=lambda: (), unwaited=lambda: ()):
+    """`loadcap leftovers`. args.stop: None (list), [] (every certain one) or ids. jobs: gives the pids of loadcap's jobs,
+    unwaited: those jobs that nobody waits for any more (core/unwaited.py). They are only named, never stopped here."""
+    from . import leftover_restarts as restarts
+    table, busy = processes(), jobs()
+    items = find(table, jobs=busy)
     if args.stop is None:
         measure(items)
+        comes_back = restarts.find(table, items, busy, own=set(process_id.ancestors()) | {os.getpid()})
         if args.json:
-            print(json.dumps({"leftovers": [record(i) for i in items]}, indent=2))
+            print(json.dumps({"leftovers": [record(i) for i in items], "restarted": [restarts.record(r) for r in comes_back],
+                              "jobs": [{k: j.get(k) for k in ("id", "label", "unwaited")} for j in unwaited()]}, indent=2))
         else:
             show(items)
+            restarts.show(comes_back)
+            for j in unwaited():
+                print("loadcap job %s '%s': %s" % (j["id"], run_wait.plain(j["label"], 60), run_wait.unwaited(j["unwaited"], j["id"])))
         return 0
     known = {i.id: i for i in items}
     unknown = [x for x in args.stop if x not in known]
     if unknown:
         print("loadcap leftovers: not in the list: %s (ids look like 4821-3fa1; run `loadcap leftovers` again)" % ", ".join(unknown),
               file=sys.stderr)
+        for r in restarts.find(table, items, busy):
+            if str(r.proc.pid) in unknown:
+                print("loadcap leftovers: %d is not ended, because it would come back: %s" % (r.proc.pid, restarts.reason(r)), file=sys.stderr)
         return 2
     chosen = [known[x] for x in dict.fromkeys(args.stop)] if args.stop else [i for i in items if i.certain]
     if chosen and not args.yes:
         if args.json or not sys.stdin.isatty():
             print("loadcap leftovers: nothing was stopped: there is nobody to ask here, so add --yes", file=sys.stderr)
             return 2
-        measure(chosen)
-        for i in chosen:
-            print("\n".join(lines(i)))
-        if input("End %s? [y/N] " % ("this one" if len(chosen) == 1 else "these %d" % len(chosen))).strip().lower() not in ("y", "yes"):
+        if not _asked(chosen):
             print("Nothing was stopped.")
             return 0
-    # Time has passed since the listing. Everything is judged again, and what is no longer the same is left alone.
-    again = {i.id: i for i in find(jobs=jobs())} if chosen else {}
-    ready = [again[i.id] for i in chosen if i.id in again and (args.stop or again[i.id].certain)]
-    results = stop(ready) + [{"id": i.id, "result": "changed", "pids": []} for i in chosen if i.id not in {r.id for r in ready}]
+    results = _end(chosen, args.stop, jobs) if chosen else []
     if args.json:
         print(json.dumps({"stopped": results}, indent=2))
     elif not chosen:
         print("Nothing is certainly left over, so nothing was stopped. `loadcap leftovers` lists the doubtful ones.")
     else:
         for r in results:
-            print("%s  %s%s" % (r["id"].ljust(11), WORDS[r["result"]],
-                                ": process %s" % ", ".join(str(p) for p in r["pids"]) if r["pids"] else ""))
-    return 1 if any(r["result"] in ("still running", "changed") for r in results) else 0
+            _show_result(r, known[r["id"]].main.argv)
+    return 1 if any(r["result"] in ("still running", "changed") or r.get("again") for r in results) else 0
+
+
+def _asked(chosen):
+    measure(chosen)
+    for i in chosen:
+        print("\n".join(lines(i)))
+    return input("End %s? [y/N] " % ("this one" if len(chosen) == 1 else "these %d" % len(chosen))).strip().lower() in ("y", "yes")
+
+
+def _end(chosen, by_id, jobs):
+    """-> what stop() says of each, with its kind, command and folder. Time has passed since the listing, so everything is judged
+    again, and what is no longer the same is left alone. `again`: its command runs again as this process, which `by` started."""
+    from . import leftover_restarts as restarts
+    shown = {i.id: record(i) for i in chosen}       # (while it runs: its folder can't be read afterward)
+    before = processes()
+    now = {i.id: i for i in find(before, jobs=jobs())}
+    ready = {i.id: now[i.id] for i in chosen if i.id in now and (by_id or now[i.id].certain)}
+    runs = {i: (r.main.argv, r.main.cwd()) for i, r in ready.items()}      # (its command can be another process by now than in the listing)
+    results = stop(list(ready.values()))
+    ended = [r for r in results if r["result"] != "still running"]
+    if ended:
+        time.sleep(restarts.AGAIN_S)
+        after = processes()
+        for r in ended:
+            p = restarts.again(*runs[r["id"]], before, after)
+            if p:
+                by = restarts.starter(p, after)
+                r.update(again=p.pid, by=restarts.name(by) if by else None)
+    results += [{"id": i.id, "result": "changed", "pids": []} for i in chosen if i.id not in ready]
+    for r in results:
+        r.update({k: shown[r["id"]][k] for k in ("kind", "command", "folder")})
+    return results
+
+
+def _show_result(r, argv):
+    print("%s  %s%s" % (r["id"].ljust(11), WORDS[r["result"]], ": process %s" % ", ".join(str(p) for p in r["pids"]) if r["pids"] else ""))
+    print("             %s: %s%s" % (r["kind"], _line(argv, r["folder"]), ", in " + _home(r["folder"]) if r["folder"] else ""))
+    if r.get("again"):
+        print("             but the same command runs again as process %d, %s" % (
+            r["again"], "started by %s" % r["by"] if r["by"] else "and what started it has ended already"))

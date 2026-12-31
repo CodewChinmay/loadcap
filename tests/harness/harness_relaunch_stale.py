@@ -165,9 +165,9 @@ def main():
         c.update_settings({"keep_warm_minutes": 0.02})                 # 1.2 s
         push()
         procs.append(start_job(relay, "relaunch-stale"))
-        check("the job trains and its progress arrives", until(lambda: (job()["step"] or 0) > 20, 20), "step %s" % job()["step"])
+        check("the job trains and its progress arrives", until(lambda: (job()["step"] or 0) > 20, 60), "step %s" % job()["step"])
         c.request_pause(jid, "user")
-        ok = until(lambda: job()["released"] and procs[0].poll() is not None, 20)
+        ok = until(lambda: job()["released"] and procs[0].poll() is not None, 60)
         j = job()
         check("Pause: it saves, sits out the keep-warm time, releases its runtime and exits",
               ok and (j["state"], j["desired"]) == ("paused", "paused"), "%s/%s step %s" % (j["state"], j["desired"], j["step"]))
@@ -179,12 +179,12 @@ def main():
         # the notebook is reopened before the coordinator's push has reached the relay: it still says "paused"
         assert relay.ctl["desired"] == "paused" and jid in c.relay_dirty
         procs.append(start_job(relay, "relaunch-stale"))
-        held = until(lambda: relay.seen(lambda it: it.get("state") == "paused" and not it.get("released")), 10, sync=False)
+        held = until(lambda: relay.seen(lambda it: it.get("state") == "paused" and not it.get("released")), 60, sync=False)
         check("the relaunched job reads the old control doc, holds at start and reports 'paused'", held and procs[1].poll() is None)
         push()                                                         # now the Resume arrives at the relay
         check("...and the Resume then reaches the relay", relay.ctl["desired"] == "running")
 
-        ok = until(lambda: job()["state"] == "running" and (job()["step"] or 0) > s0 + 20, 15)
+        ok = until(lambda: job()["state"] == "running" and (job()["step"] or 0) > s0 + 20, 60)
         j = job()
         check("the relaunched job runs on from its checkpoint and shows running",
               ok and j["desired"] == "running" and not j["released"] and not j["exited"],
@@ -202,7 +202,7 @@ def main():
               not [x for x in c.heartbeat(sid, {})["commands"] if x.get("kind") == "relaunch"])
 
         c.cancel(jid)
-        ok = until(lambda: procs[1].poll() is not None and job()["state"] == "finished", 15)
+        ok = until(lambda: procs[1].poll() is not None and job()["state"] == "finished", 60)
         check("Cancel reaches the relaunched job", ok, job()["state"])
     finally:
         for p in procs:

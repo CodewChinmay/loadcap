@@ -31,14 +31,13 @@ def _comes_from(chain, pid):
 
 
 class PlacesMixin(object):
-    """`loadcap run --max-wait`: leaving the queue, and coming back to the same place."""
-
     def places(self, db=None):
         t = now()
         return [p for p in (db or self.db).kv_get(KV, None) or [] if t < p["until"] <= t + PLACE_KEEP_S]
 
     def places_view(self, db=None):
-        return [{k: p[k] for k in ("id", "label", "asked_at", "until", "position", "private")} for p in self.places(db)]
+        return [dict({k: p[k] for k in ("id", "label", "asked_at", "until", "position", "private")}, held=p.get("held", False))
+                for p in self.places(db)]
 
     def leave_queue(self, lid, b):
         """Give up waiting: ends the lease and its job, unless the lease has been granted meanwhile (then the answer is
@@ -51,9 +50,11 @@ class PlacesMixin(object):
             p = next((p for p in self.places() if p["id"] == lid), None)
             if p:
                 return {"status": "left", "position": p["position"], "reason": p["reason"], "kept_s": p["until"] - now()}
-            return {k: l[k] for k in ("status", "reason", "cpu_cores", "ram_gb", "alone")}
-        j = self.job(l["job_id"], must=False) if l["job_id"] else None
+            return {k: l[k] for k in ("status", "reason", "cpu_cores", "ram_gb", "alone", "slots")}
+        j = self.job(l["job_id"], must=False)
         place = next((q["position"] for q in self.queue() if q["id"] == lid), None)
+        if self.lease_held(l):
+            l["reason"] = "paused"          # (not how it goes on: this job ends now)
         out = {"status": "left", "position": place, "reason": l["reason"], "kept_s": 0}
         who = _who(b.get("place"))
         if who and j:
@@ -61,8 +62,9 @@ class PlacesMixin(object):
             chain = [x for x in chain if x[1] is not None]
             if chain or (who["agent"] and not who["boxed"]):
                 kept = self.places() + [dict(
-                    who, id=lid, chain=chain, asked_at=l["created_at"], until=now() + PLACE_KEEP_S, label=j["label"],
-                    private=bool(j["private"] or l["private"]), position=place, reason=l["reason"])]
+                    who, id=lid, chain=chain, asked_at=l["created_at"], passed=l.get("passed"), until=now() + PLACE_KEEP_S, label=j["label"],
+                    private=bool(j["private"] or l["private"]), position=place, reason=l["reason"],
+                    held=self.lease_held(l) and j["reason"] == "user")]
                 boxed = [p["id"] for p in kept if p["boxed"]][:-MOST_BOXED]
                 self.db.kv_set(KV, [p for p in kept if p["id"] not in boxed][-MOST:])
                 out["kept_s"] = PLACE_KEEP_S
@@ -75,7 +77,8 @@ class PlacesMixin(object):
         return out
 
     def take_place(self, v, jid):
-        """Since when the command of job `jid` has really waited, if a place is kept for it (it is used up), or None."""
+        """The place that is kept for the command of job `jid` (it is used up), or None: {asked_at: since when it has really
+        waited, passed: see when.only_a_rule, ...}"""
         who = _who(v)
         if not who or not jid:
             return None
@@ -84,5 +87,7 @@ class PlacesMixin(object):
             if p["key"] == who["key"] and ((who["agent"] and not who["boxed"] and not p["boxed"])
                                            or (pid and _comes_from(p["chain"], pid))):
                 self.db.kv_set(KV, [q for q in kept if q["id"] != p["id"]])
-                return p["asked_at"]
+                if p.get("held"):       # (it gave up while it was paused, and nobody could resume it since)
+                    self.request_pause(jid)
+                return p
         return None

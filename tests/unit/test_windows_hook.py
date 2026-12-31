@@ -1,0 +1,276 @@
+"""The hooks on Windows: how they are written into the agents' files (tried on every system), and that Claude Code's works
+(Windows only; Codex's: test_windows_codex.py)."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from loadcap import agent_hooks, check, cli, client, disk_cmd, init_asks, system
+
+quiet = {"say": lambda *_: None}
+OTHER = '{"matcher": "PowerShell", "hooks": [{"type": "command", "command": "mine"}]}'
+CMD = system.CMD_EXE or "C:\\Windows\\System32\\cmd.exe"
+real = pytest.mark.skipif(os.name != "nt", reason="Windows only")
+
+
+@pytest.fixture(autouse=True)
+def settings(home, monkeypatch):
+    for k in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(system, "WINDOWS", True)
+    if os.name != "nt":
+        monkeypatch.setattr(system, "CMD_EXE", CMD)
+    (home / ".claude").mkdir()
+    return home / ".claude" / "settings.json"
+
+
+def groups(path):
+    return json.loads(path.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+
+
+def test_no_shell_is_involved(settings, monkeypatch):
+    monkeypatch.setattr(agent_hooks.sys, "executable", "C:\\Program Files\\Python\\python.exe")
+    assert agent_hooks.install("claude", **quiet) == "added"
+    g, = groups(settings)
+    h, = g["hooks"]
+    assert g["matcher"] == "PowerShell" and h["command"] == "C:\\Program Files\\Python\\python.exe" and h["onFailure"] == "continue"
+    assert h["args"][:3] == ["-I", "-S", "-c"] and h["args"][4:] == [agent_hooks.SCRIPT, "claude", "loadcap:hook:3"]
+    assert agent_hooks.install("claude", **quiet) == "unchanged"
+    assert agent_hooks.uninstall("claude", **quiet) == "removed" and not settings.exists()
+    assert agent_hooks.uninstall("claude", **quiet) == "absent"
+
+
+@pytest.mark.parametrize("text", ["{}", '{\r\n  "a": "\u00e9"\r\n}\r\n', '{"hooks": {"PreToolUse": []}}', '{\n\t"hooks": {\n\t\t"PreToolUse": [\n\t\t\t%s\n\t\t]\n\t}\n}\n' % OTHER])
+def test_uninstall_gives_back_the_exact_bytes(settings, text):
+    settings.write_bytes(text.encode("utf-8"))
+    agent_hooks.install("claude", **quiet)
+    assert agent_hooks.installed("claude")["matcher"] == "PowerShell" and agent_hooks.install("claude", **quiet) == "unchanged"
+    agent_hooks.uninstall("claude", **quiet)
+    assert settings.read_bytes() == text.encode("utf-8")
+
+
+@pytest.mark.parametrize("old", ["another python", "from macOS"])
+def test_a_hook_of_another_installation_is_replaced(settings, monkeypatch, old):
+    settings.write_text(json.dumps({"hooks": {"PreToolUse": [json.loads(OTHER)]}}))
+    with monkeypatch.context() as m:
+        m.setattr(*((agent_hooks.sys, "executable", "C:\\old\\python.exe") if old == "another python" else (system, "WINDOWS", False)))
+        agent_hooks.install("claude", **quiet)
+    assert agent_hooks.install("claude", **quiet) == "updated"
+    mine, ours = groups(settings)
+    assert mine == json.loads(OTHER) and ours == agent_hooks.group("claude", 0)
+
+
+def test_a_changed_timeout_is_left_alone(settings):
+    agent_hooks.install("claude", **quiet)
+    doc = json.loads(settings.read_text())
+    doc["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] = 30
+    settings.write_text(json.dumps(doc))
+    assert agent_hooks.install("claude", **quiet) == "unchanged"
+
+
+# ------------------------------------------------------------------------------------------------------ Codex
+@pytest.fixture
+def codex(home, monkeypatch):
+    monkeypatch.setattr(agent_hooks.sys, "executable", "C:\\Users\\J Doe\\venv\\Scripts\\python.exe")
+    monkeypatch.setattr(agent_hooks, "SCRIPT", "C:\\Users\\J Doe\\venv\\Lib\\pre_tool_use.py")
+    (home / ".codex").mkdir()
+    return home / ".codex" / "hooks.json"
+
+
+def test_codex_gets_one_line_for_cmd_and_powershell(codex):
+    assert agent_hooks.install("codex", **quiet) == "added"
+    g, = groups(codex)
+    h, = g["hooks"]
+    assert g["matcher"] == "Bash" and set(h) == {"type", "command", "timeout"}
+    assert h["command"] == CMD + ' /d /c call "C:\\Users\\J Doe\\venv\\Scripts\\python.exe" -I -S -c "%s" ' \
+                           '"C:\\Users\\J Doe\\venv\\Lib\\pre_tool_use.py" codex loadcap:hook:3' % agent_hooks._START
+    assert not set(agent_hooks._START) & set('"%^&|<>`$!\\\n')       # (cmd or PowerShell would read these inside the quotes)
+    assert agent_hooks.install("codex", **quiet) == "unchanged" and agent_hooks.installed("codex")["depth"] == 3
+    assert agent_hooks.uninstall("codex", **quiet) == "removed" and not codex.exists()
+
+
+@pytest.mark.parametrize("script, cmd", [(f, "C:\\Windows") for f in ("100%", "a&b", "a^b", "$x", "a`b", "it\u2019s", "a,b", "a;b", "a!b")] + [
+    ("x", "C:\\My Windows"), ("x", "C:\\a&b")])       # (PowerShell takes a quoted path for a text)
+def test_a_path_that_a_shell_would_change_is_refused(codex, monkeypatch, script, cmd):
+    monkeypatch.setattr(agent_hooks, "SCRIPT", "C:\\%s\\pre_tool_use.py" % script)
+    monkeypatch.setattr(system, "CMD_EXE", cmd + "\\cmd.exe")
+    if script != "x":
+        assert "a character that cmd or PowerShell would change" in agent_hooks.obstacle("codex")
+    with pytest.raises(agent_hooks.HookFileError):
+        agent_hooks.install("codex", **quiet)
+    assert not codex.exists()
+
+
+@real
+def test_a_cmd_exe_in_the_path_is_not_taken_for_windows_own(tmp_path):
+    """.venv\\Scripts of a project is in the PATH, and anybody who can write there could put a cmd.exe into it."""
+    (tmp_path / "p.cs").write_text('public class P { public static void Main() { System.Console.WriteLine("planted"); } }')
+    made = subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -Path p.cs -OutputType ConsoleApplication -OutputAssembly cmd.exe"],
+                          cwd=str(tmp_path), timeout=120)
+    assert made.returncode == 0 and (tmp_path / "cmd.exe").exists()
+    env = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ["PATH"])
+
+    def said(line):
+        return subprocess.run(["powershell", "-NoProfile", "-Command", line], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=60).stdout.strip()
+    assert said("cmd /c echo windows") == b"planted"        # (the test can fail)
+    assert said(agent_hooks.windows_line([sys.executable, "-c", "print(7)"])) == b"7"
+
+
+def test_doctor_tries_the_hook_with_windows_own_cmd(settings):
+    assert check._as_started({"command": "x"}) == '"%s" /d /s /c "x"' % CMD
+
+
+def test_the_training_client_asks_no_ps_on_windows(monkeypatch):
+    def no_proc(path):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(client, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(client, "open", no_proc, raising=False)
+    monkeypatch.setattr(client.subprocess, "run", lambda *_a, **_kw: pytest.fail("it started a program"))
+    assert client._proc_start(1) in ("", None)
+
+
+@real
+def test_no_program_of_a_project_is_started_for_git_cmd_ps_or_loadcap(tmp_path, monkeypatch):
+    """Windows looks in the current folder before the PATH, and `loadcap disk` and `loadcap doctor` are typed in a project's folder."""
+    (tmp_path / "p.cs").write_text('public class P { public static void Main() { System.IO.File.WriteAllText("ran", ""); } }')
+    made = subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -Path p.cs -OutputType ConsoleApplication -OutputAssembly git.exe"],
+                          cwd=str(tmp_path), timeout=120)
+    assert made.returncode == 0
+    for name in ("cmd.exe", "ps.exe", "loadcap.exe"):
+        shutil.copy(str(tmp_path / "git.exe"), str(tmp_path / name))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)     # (Claude Code sets it for its commands)
+    subprocess.run(["git", "--version"], timeout=60)
+    assert (tmp_path / "ran").exists()         # (the test can fail)
+    (tmp_path / "ran").unlink()
+    disk_cmd.worktrees(str(tmp_path))
+    client._proc_start(os.getpid())
+    assert b"7" in subprocess.run(check._as_started({"command": "echo 7"}), stdout=subprocess.PIPE, timeout=60).stdout
+    monkeypatch.setenv("PATH", "." + os.pathsep + str(tmp_path / "none"))
+    assert disk_cmd.worktrees(str(tmp_path)) == [] and not (tmp_path / "ran").exists()
+    said = json.dumps({"hookSpecificOutput": {"updatedInput": {"command": "loadcap run -- x"}}})        # (Codex's line)
+    assert "not found" in check.try_hook("codex", {"command": sys.executable, "args": ["-c", "print(%r)" % said]})[1]
+    assert not (tmp_path / "ran").exists()
+
+
+def test_a_hook_file_of_codex_gets_its_bytes_back(codex):
+    text = '{\r\n  "hooks": {"PreToolUse": [%s]}\r\n}\r\n' % OTHER
+    codex.write_bytes(text.encode())
+    agent_hooks.install("codex", **quiet)
+    assert agent_hooks.installed("codex")["group"] == 1
+    agent_hooks.uninstall("codex", **quiet)
+    assert codex.read_bytes() == text.encode()
+
+
+def test_both_agents_at_once(codex, settings, capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["agents", "install", "--hooks", "--codex", "--claude"])
+    assert not e.value.code and settings.exists() and codex.exists() and "/hooks" in capsys.readouterr().out
+
+
+def test_init_sees_a_hook_that_is_there_without_rules(codex, settings):
+    assert init_asks.new_agents() == ["codex", "claude"]
+    for name in agent_hooks.AGENTS:
+        agent_hooks.install(name, **quiet)
+    assert init_asks.new_agents() == []
+
+
+def test_doctor_knows_when_codexs_sandbox_keeps_the_queue_away(codex, monkeypatch):
+    agent_hooks.install("codex", **quiet)
+    config = codex.parent / "config.toml"
+    monkeypatch.setattr(check, "try_hook", lambda name, handler: ("loadcap run -- x", ""))
+    config.write_text('[windows]\nsandbox = "elevated"\n')
+    state, words = check.agent("codex")
+    assert state == check.NOTE and 'leaves every command alone: with its sandbox "elevated"' in words
+    trusted = "[hooks.state.'%s:pre_tool_use:0:0']\ntrusted_hash = \"%s\"\n" % (codex, check.hook_hash(agent_hooks.installed("codex")))
+    config.write_text('[windows]\nsandbox = "unelevated"\n' + trusted)
+    assert check.agent("codex") == (check.OK, "ready: the hook that queues heavy commands works and is trusted")
+
+
+@pytest.mark.parametrize("name", ["pre_tool_use", "powershell_line", "project_commands"])
+def test_doctor_can_load_each_part_of_the_hook_by_itself(name):
+    """In a process that has none of the hook's files yet, and doesn't have their folder on the import path."""
+    p = subprocess.run([sys.executable, "-c", "from loadcap import project_file; project_file.hook_part(%r)" % name],
+                       cwd=os.path.dirname(os.path.dirname(check.__file__)), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
+    assert p.returncode == 0, p.stderr
+
+
+# --------------------------------------------------------------------------------------------------- both
+@pytest.mark.parametrize("name", ["codex", "claude"])
+@pytest.mark.parametrize("depth", range(4))
+def test_the_installed_hook_answers_for_its_own_agent(monkeypatch, name, depth):
+    """With all the arguments of the installed handler, the marker for uninstall too."""
+    import importlib
+    import io
+    monkeypatch.syspath_prepend(os.path.dirname(agent_hooks.SCRIPT))
+    hook, asked = importlib.import_module("pre_tool_use"), []
+    monkeypatch.setattr(hook, "answer", lambda agent, event: asked.append((agent, event)))
+    monkeypatch.setattr(agent_hooks.sys, "executable", "C:\\python.exe")
+    if name == "claude":
+        args = agent_hooks.handler(name, depth)["args"]
+    else:
+        monkeypatch.setattr(agent_hooks, "windows_line", lambda argv: argv)
+        args = agent_hooks.handler(name, depth)["command"][1:]
+    assert args[:4] == ["-I", "-S", "-c", agent_hooks._START] and args[-1] == "loadcap:hook:%d" % depth
+    monkeypatch.setattr(sys, "argv", ["-c"] + args[4:])
+    monkeypatch.setattr(sys, "stdin", type("In", (), {"buffer": io.BytesIO(b"{}")}))
+    if os.name == "nt":
+        import threading
+        monkeypatch.setattr(threading, "Timer", lambda *a: threading.Thread(target=int))
+    else:
+        import signal
+        monkeypatch.setattr(signal, "alarm", lambda s: None)
+    exec(args[3])
+    assert asked == [(name, {})]
+
+
+def test_which_tool_the_matcher_must_name():
+    assert [check.for_shell_commands(m, "PowerShell") for m in ("PowerShell", "Bash|PowerShell", "*", "Power.*", "Bash", "Power")] == [True] * 4 + [False] * 2
+    assert (agent_hooks.tool("claude"), agent_hooks.tool("codex")) == ("PowerShell", "Bash")
+
+
+@pytest.mark.parametrize("line,program", [
+    ("C:\\a\\loadcap.exe run -- x", "C:\\a\\loadcap.exe"), ("& 'C:\\a b\\it''s\\loadcap.exe' run -- x", "C:\\a b\\it's\\loadcap.exe")])
+def test_the_program_of_a_powershell_line(line, program):
+    assert check._program(line) == program
+
+
+def start(handler, event=b"{}", **more):
+    return subprocess.run([handler["command"]] + handler["args"], input=event, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, **more)
+
+
+def test_it_is_silent_when_loadcap_is_gone(monkeypatch, tmp_path):
+    """A missing script would be exit code 2, which blocks the agent's command."""
+    monkeypatch.setattr(agent_hooks, "SCRIPT", str(tmp_path / "gone.py"))
+    p = start(agent_hooks.handler("claude", 0))
+    assert (p.returncode, p.stdout, p.stderr) == (0, b"", b"")
+
+
+def test_nothing_is_imported_from_the_project(tmp_path):
+    for n in ("os", "json", "pre_tool_use", "re"):
+        (tmp_path / (n + ".py")).write_text("print('taken from the project')")
+    p = start(agent_hooks.handler("claude", 0), cwd=str(tmp_path))
+    assert (p.returncode, p.stdout, p.stderr) == (0, b"", b"")
+
+
+@real
+def test_doctor_tries_it(settings, monkeypatch, tmp_path):
+    sys.path.insert(0, os.path.join(agent_hooks.HERE, "..", "tests"))
+    from instance import Instance
+    with Instance() as inst:
+        monkeypatch.setenv("LOADCAP_URL", inst.url)
+        monkeypatch.setenv("LOADCAP_PORT", str(inst.port))
+        monkeypatch.setenv("LOADCAP_HOME", inst.home)
+        monkeypatch.setenv("PATH", os.path.dirname(sys.executable) + os.pathsep + os.path.join(os.path.dirname(sys.executable), "Scripts") +
+                           os.pathsep + os.environ["PATH"])
+        monkeypatch.setattr(check, "_get", lambda path: {})
+        agent_hooks.install("claude", **quiet)
+        assert check.agent("claude") == (check.OK, "ready: the hook that queues heavy commands works, for commands of its PowerShell tool only, not of Bash")
+        settings.write_text(settings.read_text().replace('"PowerShell"', '"Bash"'))
+        state, words = check.agent("claude")
+        assert state == check.TODO and 'set its "matcher" to "PowerShell"' in words

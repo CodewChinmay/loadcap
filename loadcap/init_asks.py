@@ -48,7 +48,7 @@ def files(name):
     out = [(agents.target_path(name), "rules")]
     if name == "claude":
         out.append((os.path.join(agents.skill_dir(), "SKILL.md"), "skill"))
-    if name in agent_hooks.AGENTS:
+    if name in agent_hooks.AGENTS and (_has(agent_hooks.hook_path(name), agent_hooks.MARKER) or not agent_hooks.moved(name)):
         out.append((agent_hooks.hook_path(name), "hook"))
     return out
 
@@ -69,12 +69,14 @@ def _typed():
         termios.tcsetattr(fd, termios.TCSANOW, was)
 
 
+def person_reads():
+    """Does a person see the output, as far as one can tell? Not an agent, a script or CI."""
+    return bool(sys.stdin and sys.stdout and sys.stdin.isatty() and sys.stdout.isatty()) and \
+        not any(os.environ.get(k, "").lower() not in ("", "0", "false") for k in NOBODY)
+
+
 def somebody_there():
-    if system.refuse("hooks"):      # Windows: the hook that the question is about does not work there yet
-        return False
-    if not (sys.stdin and sys.stdout and sys.stdin.isatty() and sys.stdout.isatty()):
-        return False
-    if any(os.environ.get(k, "").lower() not in ("", "0", "false") for k in NOBODY):
+    if system.WINDOWS or not person_reads():        # (the question needs a POSIX terminal)
         return False
     try:
         if os.tcgetpgrp(sys.stdin.fileno()) != os.getpgrp():        # in the background: only touching the terminal stops us
