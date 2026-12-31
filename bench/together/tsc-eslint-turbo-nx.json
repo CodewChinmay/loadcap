@@ -1,0 +1,388 @@
+{
+ "name": "tsc, ESLint, Prettier, Biome, Turborepo, Nx",
+ "title": "tsc, ESLint, Prettier, Turborepo and Nx twice at once",
+ "heading": "Can two tsc, ESLint or Turborepo runs share a folder?",
+ "description": "tsc and the linters gave right answers twice at once. Turborepo and Nx can cache an incomplete build, and a cache can hide an edit made during a run.",
+ "answer": [
+  "Yes for `tsc`, and for ESLint, Prettier and Biome when they only check: every run was right.",
+  "No for two tools that rewrite files, such as `eslint --fix` beside `prettier --write`. And no for two Turborepo or Nx builds in one folder whose build script first deletes `dist`: in 3 of 10 rounds each, an incomplete `dist` got into the cache, and later runs restored it."
+ ],
+ "related": [
+  "typescript-eslint-memory-worktrees",
+  "monorepo-concurrency-turbo-nx-pnpm",
+  "shared-build-cache-git-worktrees"
+ ],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "TypeScript (tsc)",
+   "version": "7.1.2 (some cases also with 6.0.3)",
+   "command": "tsc -p . (incremental) and tsc -b",
+   "do": "Running tsc twice is fine; don't start tests or a server from dist while tsc writes it: wait for the build, or build into a new folder and switch a link to it.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Each folder has its own output and `.tsbuildinfo`; every run succeeded with the right files (10 rounds with `tsc -p`, 10 with `tsc -b`).",
+    "rounds": 20,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Both do the whole work and write the same files; exit codes, output and the next run were right (10 rounds with `tsc -p`, 10 with `tsc -b`, and 10 with `tsc -b` of 6.0.3).",
+    "rounds": 30,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`tsc --noEmit`, same tsconfig and `.tsbuildinfo`",
+     "verdict": "safe",
+     "says": "A type error was reported by both and by the next run, and its repair too.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "editing a source file between the starts of two compilers",
+     "verdict": "safe",
+     "says": "The new JavaScript was there after both had finished (10 rounds with 7.1.2, 10 with 6.0.3).",
+     "rounds": 20,
+     "bad": 0
+    },
+    {
+     "with": "a program or test that reads dist meanwhile",
+     "verdict": "breaks",
+     "says": "tsc rewrites files in place: in 5 of 8 builds a reader met files that were empty or cut (92 of 395,747 reads). Node itself failed on this in 6 of 52 starts in a first trial, but in none of 587 starts in the ten rounds after it.",
+     "rounds": 8,
+     "bad": 5
+    }
+   ],
+   "messages": [
+    "SyntaxError: The requested module './m166.js' does not provide an export named 'f166'"
+   ],
+   "tried": "Build into a new folder, then replace the link dist by a rename: 0 failed starts of 438 in 10 builds. Weak proof, because without it 0 of 587 failed in the comparable ten rounds.",
+   "shares": [
+    "`outDir`",
+    "`*.tsbuildinfo`"
+   ],
+   "read": [
+    "The documentation says `.tsbuildinfo` files can be safely deleted; the two pages linked say nothing about two compilers at once."
+   ],
+   "numbers": {
+    "modules": 1500,
+    "alone_s": 1.3,
+    "two_at_once_same_folder_s": 1.51,
+    "tsc_b_alone_s": 1.77,
+    "tsc_b_two_at_once_s": 2.27,
+    "memory_mb_per_run": 1000
+   },
+   "docs": [
+    "https://www.typescriptlang.org/tsconfig/incremental.html",
+    "https://www.typescriptlang.org/docs/handbook/project-references.html"
+   ],
+   "scripts": [
+    "scripts/js-check-run.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough; GOMAXPROCS=2 for every tool"
+  },
+  {
+   "tool": "ESLint",
+   "version": "10.17.0",
+   "command": "eslint --cache src",
+   "do": "Lint a copy nobody is editing, or run once without `--cache` before you trust a clean result; run `eslint --fix` and `prettier --write` one after the other; give each part its own `--cache-location`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Each folder has its own `.eslintcache`; every run found the same three errors.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Both lint everything and write the same cache file; every run and the next one found the same three errors.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "a file being edited while ESLint runs with `--cache`",
+     "verdict": "wrong-result",
+     "says": "The cache can record the new contents as clean although only the old ones were linted; every later run with `--cache` then says 0 errors. 2 of 10 with the default strategy, 1 of 10 with `--cache-strategy content`, 3 of 10 with `--concurrency 2`; a script without timing luck shows it every time.",
+     "rounds": 30,
+     "bad": 6
+    },
+    {
+     "with": "`eslint --cache` for another part of the same folder",
+     "verdict": "slower",
+     "says": "Both use one `.eslintcache`, and the last one to finish throws away the other's half: 200 of 400 files were known afterwards.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`prettier --write`",
+     "verdict": "breaks",
+     "says": "Both read a file, then write it: one undoes the other's change. After every round some files were unformatted or had lost ESLint's fixes, also when both exited 0; once ESLint read a half-written file and reported a parsing error.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`eslint --fix`, twice",
+     "verdict": "safe",
+     "says": "Both make the same fixes; the result was right.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "Parsing error: Unexpected token"
+   ],
+   "tried": "A run without `--cache` found the hidden error in 30 of 30 rounds. Own `--cache-location` for each half: 400 of 400 files known in 10 of 10 rounds. First `eslint --fix`, then `prettier --write`: both checks pass.",
+   "shares": [
+    "`.eslintcache` in the current folder"
+   ],
+   "read": [
+    "In the source, setCachedLintResults() reads size and time (or hash) of the file after linting it; the main branch had the same code on 30 December 2026."
+   ],
+   "numbers": {
+    "files": 400,
+    "alone_s": 2.5,
+    "two_at_once_same_folder_s": 3.0,
+    "with_cache_s": 0.19,
+    "memory_mb_per_run": 407
+   },
+   "docs": [
+    "https://eslint.org/docs/latest/use/command-line-interface#--cache"
+   ],
+   "scripts": [
+    "scripts/js-check-run.py",
+    "scripts/js-check-eslint-repro.mjs"
+   ],
+   "system": "macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough; GOMAXPROCS=2 for every tool"
+  },
+  {
+   "tool": "Prettier",
+   "version": "3.10.3",
+   "command": "prettier --check --cache src",
+   "do": "Run it after the edits, not during them; in CI and before a commit leave `--cache` away; don't run it beside `eslint --fix`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Every run named the same three unformatted files.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Every run named the same three unformatted files (10 rounds); four runs at once with a filled cache also never failed (50 rounds).",
+    "rounds": 60,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "a large file being edited while Prettier checks it with `--cache`",
+     "verdict": "wrong-result",
+     "says": "The cache records the new contents as formatted, and later runs with `--cache` pass although the file is not. Measured with one file that takes half a second; with small files the moment is much shorter.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "two worktrees with one `node_modules` (a link)",
+     "verdict": "slower",
+     "says": "The cache lies in `node_modules/.cache`, so both write one file: the next run in the first folder took 2.46 s instead of 0.35 s. Results stayed right.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`prettier --write`, twice",
+     "verdict": "safe",
+     "says": "The result was right.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`eslint --fix`",
+     "verdict": "breaks",
+     "says": "One undoes the other's changes, see ESLint.",
+     "rounds": 10,
+     "bad": 10
+    }
+   ],
+   "tried": "A run without `--cache` found the unformatted file in 10 of 10 rounds. First `eslint --fix`, then `prettier --write`: both checks pass.",
+   "shares": [
+    "`node_modules/.cache/prettier/.prettier-cache`"
+   ],
+   "read": [
+    "The documentation says that running Prettier without `--cache` deletes the cache, so a run without it beside one with it makes the next one slow again."
+   ],
+   "numbers": {
+    "files": 400,
+    "alone_s": 2.8,
+    "two_at_once_same_folder_s": 3.09,
+    "with_cache_s": 0.35,
+    "memory_mb_per_run": 300
+   },
+   "docs": [
+    "https://prettier.io/docs/cli#--cache"
+   ],
+   "scripts": [
+    "scripts/js-check-run.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough; GOMAXPROCS=2 for every tool"
+  },
+  {
+   "tool": "Biome",
+   "version": "2.6.12",
+   "command": "biome lint src",
+   "do": "Linting twice is fine; start `biome format --write` only once, and start it again if it fails.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Every run found the same errors.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Every run found the same errors.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`biome format --write`, twice in the same folder",
+     "verdict": "breaks",
+     "says": "In 4 of 10 rounds at least one run failed because it read files that the other was just writing and took them for broken code. The files themselves were right afterwards.",
+     "rounds": 10,
+     "bad": 4
+    }
+   ],
+   "messages": [
+    "Some errors were emitted while running checks."
+   ],
+   "tried": "After each failed round, a check of the same folder run alone passed (seen in 3 of the 4; the fourth was not looked at).",
+   "read": [
+    "Not tried: the Biome server that editors use."
+   ],
+   "numbers": {
+    "files": 3000,
+    "alone_s": 0.67,
+    "two_at_once_same_folder_s": 1.16,
+    "memory_mb_per_run": 1416
+   },
+   "scripts": [
+    "scripts/js-check-run.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough; GOMAXPROCS=2 for every tool"
+  },
+  {
+   "tool": "Turborepo",
+   "version": "2.11.18",
+   "command": "turbo run build",
+   "do": "Give each terminal a git worktree of its own; if a cached output looks incomplete, run `turbo run build --force` once.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Git worktrees use one cache together; outputs and restored outputs were right, and 11 to 15 build scripts ran instead of 16.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "wrong-result",
+    "says": "No lock and no message: both build the same package. When the build script begins by deleting dist, one run failed in 5 of 10 rounds, and in 3 of them the other one put an incomplete dist into the cache with exit code 0. Later runs, also in new worktrees, restore it with FULL TURBO. With a build script that doesn't delete dist: 0 of 10.",
+    "rounds": 10,
+    "bad": 5
+   },
+   "beside": [
+    {
+     "with": "`turbo run test`, where test needs build",
+     "verdict": "breaks",
+     "says": "It builds the same packages again; in 2 of 10 rounds a test didn't find files of dist.",
+     "rounds": 10,
+     "bad": 2
+    }
+   ],
+   "messages": [
+    "Error: ENOTEMPTY, Directory not empty: 'dist'"
+   ],
+   "message_from": "the project's own build script (Node's fs.rmSync), shown in turbo's output",
+   "tried": "Worktrees: 0 of 10 rounds bad. `turbo run build --force` replaced the bad entry in every case (5 of 5 with the small script, and both rounds looked at in the large one).",
+   "shares": [
+    "`.turbo/cache` (of the main worktree, also for linked worktrees)",
+    "the dist folders"
+   ],
+   "read": [
+    "The documentation says that the cache is shared between worktrees unless `cacheDir` is set.",
+    "A lock against simultaneous runs has been asked for since 2022 (discussion 7256, open).",
+    "`turbo --help` says the daemon is no longer used for turbo run."
+   ],
+   "numbers": {
+    "packages": 8,
+    "alone_s": 3.73,
+    "two_at_once_same_folder_s": 3.24,
+    "two_worktrees_s": 3.04
+   },
+   "docs": [
+    "https://turborepo.dev/docs/crafting-your-repository/caching",
+    "https://github.com/vercel/turborepo/discussions/7256"
+   ],
+   "scripts": [
+    "scripts/js-check-run.py",
+    "scripts/js-check-turbo-repro.sh"
+   ],
+   "system": "macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough; GOMAXPROCS=2 for every tool"
+  },
+  {
+   "tool": "Nx",
+   "version": "24.2.1",
+   "command": "nx run-many -t build",
+   "do": "Give each terminal a git worktree of its own; if a cached output looks incomplete, run `nx reset` and build again.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Outputs and restored outputs were right; started together, the two worktrees built nearly everything twice (15 or 16 of 16 build scripts).",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "wrong-result",
+    "says": "No waiting and no message: both build the same package. When the build script begins by deleting dist, in 3 of 10 rounds one run failed and the other stored an incomplete dist with exit code 0, which later runs restore from the cache, also in another git worktree (one trial). With a build script that doesn't delete dist: 0 of 10.",
+    "rounds": 10,
+    "bad": 3
+   },
+   "beside": [
+    {
+     "with": "`nx run-many -t test`, where test needs build",
+     "verdict": "wrong-result",
+     "says": "It builds the same packages again; in 3 of 10 rounds runs failed and an incomplete dist came into the cache.",
+     "rounds": 10,
+     "bad": 3
+    }
+   ],
+   "messages": [
+    "Error: ENOTEMPTY, Directory not empty: 'dist'"
+   ],
+   "message_from": "the project's own build script (Node's fs.rmSync), shown in Nx's output",
+   "tried": "Worktrees: 0 of 10 rounds bad. `nx reset` and a new build repaired the cache in 5 of 5 trials; `--skip-nx-cache` did not (0 of 5).",
+   "shares": [
+    "`.nx/workspace-data` (one daemon for each folder, about 285 MB)",
+    "the cache (also between git worktrees of one repository)",
+    "the dist folders"
+   ],
+   "read": [
+    "In the source, a second run waits for or joins a task of another run only for continuous tasks such as servers.",
+    "In the source, the shared cache of worktrees lies below `~/.nx`. That a second worktree gets its cache hits from the first was seen in two trials."
+   ],
+   "numbers": {
+    "packages": 8,
+    "alone_s": 4.3,
+    "two_at_once_same_folder_s": 4.64,
+    "two_worktrees_s": 5.02,
+    "daemon_mb": [
+     288,
+     286
+    ]
+   },
+   "docs": [
+    "https://nx.dev/docs/reference/nx-daemon"
+   ],
+   "scripts": [
+    "scripts/js-check-run.py",
+    "scripts/js-check-nx-repro.sh"
+   ],
+   "system": "macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough; GOMAXPROCS=2 for every tool"
+  }
+ ]
+}

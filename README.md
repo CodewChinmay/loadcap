@@ -230,6 +230,7 @@ The [Homebrew command](#install) works on Linux too. With [mise](https://mise.jd
 - [How many coding agents can my computer run at once?](https://ibrahem-al.github.io/loadcap/how-many-coding-agents-at-once/)
 - [My Mac gets slow when several coding agents work](https://ibrahem-al.github.io/loadcap/mac-slow-parallel-coding-agents/) ·
   [What happens when four agents build at once, measured](https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/)
+- [Can I run two of these at the same time?](https://ibrahem-al.github.io/loadcap/run-two-at-once/) npm, cargo, pytest, Gradle, git and more, measured
 - [Claude Code subagents and memory](https://ibrahem-al.github.io/loadcap/claude-code-subagents-memory/) ·
   [Codex subagents and memory](https://ibrahem-al.github.io/loadcap/codex-subagents-memory-mac/) ·
   [/tmp is in RAM on Ubuntu 26.04](https://ibrahem-al.github.io/loadcap/tmp-in-ram-ubuntu-coding-agents/)

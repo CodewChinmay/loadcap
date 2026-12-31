@@ -1,0 +1,231 @@
+<!doctype html>
+<!-- made by scripts/together.py from bench/together/: change it there -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two Jest, Vitest or Mocha runs at once, measured</title>
+<meta name="description" content="The test runners are fine twice. Coverage folders, ports numbered by worker and npm ci beside a run are not. What broke, and the setting for each.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/run-two-at-once/jest-vitest-mocha/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/jest-vitest-mocha/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Two Jest, Vitest or Mocha runs at once, measured">
+<meta property="og:description" content="The test runners are fine twice. Coverage folders, ports numbered by worker and npm ci beside a run are not. What broke, and the setting for each.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Can I run two of these at the same time? Measured for npm, cargo, pytest, git and more: works, waits, fails or a wrong result.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Can two Jest, Vitest or Mocha runs happen at once?",
+  "description": "The test runners are fine twice. Coverage folders, ports numbered by worker and npm ci beside a run are not. What broke, and the setting for each.",
+  "url": "https://ibrahem-al.github.io/loadcap/run-two-at-once/jest-vitest-mocha/",
+  "image": "https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Can two Jest, Vitest or Mocha runs happen at once?</h1>
+<div class="answer">
+<p>Plain test runs, yes: Jest, Vitest, Mocha and <code>node --test</code> gave right results in two folders and in one. What breaks is what runs share beside that: ports and databases numbered by worker, the coverage folder, and <code>node_modules</code> while <code>npm ci</code> runs.</p>
+<p>c8 and nyc are the worst case: two runs of different tests in one folder ended with exit code 0 and a wrong coverage number, 20 of 20 times.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#jest">Jest</a></li>
+<li><a href="#vitest">Vitest</a></li>
+<li><a href="#mocha">Mocha</a></li>
+<li><a href="#node-test">node --test</a></li>
+<li><a href="#how-to-read">How to read this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="jest">Jest</h2>
+<p class="meta"><code>jest</code>, version 30.5.2</p>
+<p><strong>What to do.</strong> Two runs are fine; give each run its own ports and databases, never run <code>npm ci</code> beside it, and with worktrees inside the project set <code>testPathIgnorePatterns</code> to <code>&lt;rootDir&gt;/.claude/</code> (with &lt;rootDir&gt;: a bare <code>/.claude/</code> finds no tests at all when started inside the worktree).</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 60 rounds bad</span></td><td>Both runs share one cache folder in the temporary directory, but no result was mixed up, with a full or an empty cache.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 100 rounds bad</span></td><td>Exit codes, test counts and the coverage on the screen were right each time; the files in coverage/ are from one of the two runs only (in 10 of 10 rounds from the one that finished last).</td></tr>
+<tr><th scope="row">Beside it: <code>npm ci</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>12 of 12 rounds bad</span></td><td><code>npm ci</code> deletes <code>node_modules</code> under the running tests; Jest stops with "Cannot find module".</td></tr>
+<tr><th scope="row">Beside it: <code>npm install</code> (nothing to change)</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 12 rounds bad</span></td><td>No effect on the running tests.</td></tr>
+<tr><th scope="row">Beside it: <code>jest -u</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>20 of 20 rounds bad</span></td><td>The normal run fails or passes depending on whether the update came first; the snapshot files themselves were right afterwards.</td></tr>
+<tr><th scope="row">Beside it: <code>jest --clearCache</code> in another project</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>13 of 20 rounds bad</span></td><td>The default cache folder is shared by all projects of a user, so clearing it in one can stop a run in another. Provoked by clearing again and again for 2.5 s; one single clearing beside a small project did no harm in 20 rounds.</td></tr>
+<tr><th scope="row">Beside it: another run whose tests use one port per worker (<code>JEST_WORKER_ID</code>)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>20 of 20 rounds bad</span></td><td>Test databases or ports numbered by <code>JEST_WORKER_ID</code> collide between two runs: every run counts its workers from 1 again. With port 0 or an own base port for each run nothing collided.</td></tr>
+<tr><th scope="row">Beside it: another run whose tests use one database file per worker (<code>JEST_WORKER_ID</code>)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>20 of 20 rounds bad</span></td><td>Test databases or ports numbered by <code>JEST_WORKER_ID</code> collide between two runs: every run counts its workers from 1 again. Here it is not a clear message but wrong row counts in the tests.</td></tr>
+<tr><th scope="row">Beside it: git worktrees inside the project (<code>.claude/worktrees</code>, <code>.worktrees</code>, worktrees)</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>1 of 1 rounds bad</span></td><td>Plain <code>jest</code> in the main folder also runs the tests of the worktrees inside it, hidden folders included: 4 tests instead of 1 in our small example, and it is red when a worktree is.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Error: listen EADDRINUSE: address already in use 127.0.0.1:8721</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Port 0: 0 of 20 rounds bad instead of 20; own database place for each run: 0 of 20 instead of 20. Ignore pattern <code>&lt;rootDir&gt;/.claude/</code>: main folder runs only its own test, the worktree finds its own; pattern <code>/\.claude/</code>: inside the worktree "No tests found, exiting with code 1". Own files for coverage: <code class="flag">--coverageDirectory</code> for each run, 0 of 20 bad.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>&lt;temp folder&gt;/jest_*</code> (transform cache and file map, one per user, for all projects); coverage/; __snapshots__/.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>By default each run takes about all processor cores minus one for itself, so two runs ask for twice the cores; not measured here (we set 2 workers).</li>
+</ul>
+<p><strong>About the measurement:</strong> In the port and database rounds the second run starts 0, 0.4, 0.9 or 1.6 s later; with the last one the first run was sometimes over already, so the clean rounds there are mostly rounds without overlap. Times: alone 3.54 s and 1.43 s of processor time, each of two at once 3.49 s and 1.33 s (medians; the tests mostly wait, so this shows no slowdown from the tool itself and says nothing about tests that compute)</p>
+<p><strong>Documentation and source:</strong> <a href="https://jestjs.io/docs/configuration#testpathignorepatterns-arraystring">jestjs.io/docs/configuration#testpathignorepatterns-arraystring</a>, <a href="https://jestjs.io/docs/configuration#cachedirectory-string">jestjs.io/docs/configuration#cachedirectory-string</a>, <a href="https://jestjs.io/docs/cli#--clearcache">jestjs.io/docs/cli#--clearcache</a>, <a href="https://jestjs.io/docs/environment-variables#jest_worker_id">jestjs.io/docs/environment-variables#jest_worker_id</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro, Node 24.22.2. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-test-twice.py">js-test-twice.py</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-test-small.sh">js-test-small.sh</a>.</p>
+</details>
+
+<h2 id="vitest">Vitest</h2>
+<p class="meta"><code>vitest run</code>, version 5.1.2</p>
+<p><strong>What to do.</strong> Two runs are fine; with <code class="flag">--coverage</code> in one folder give each its own <code>--coverage.reportsDirectory</code>, give each run its own ports and databases, start the run beside an update with <code>--update=none</code>, and exclude worktrees that lie inside the project (<code>--exclude '**/.claude/**'</code>).</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 60 rounds bad</span></td><td>Each folder has its own caches in <code>node_modules</code>; no result was mixed up.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 60 rounds bad</span></td><td>Without coverage both runs were right each time, with a full or an empty module cache.</td></tr>
+<tr><th scope="row">Beside it: <code>vitest run --coverage</code> twice in the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>40 of 40 rounds bad</span></td><td>The second run stops at once with exit code 1 and names the process that holds the coverage folder; the first one finishes with the right numbers.</td></tr>
+<tr><th scope="row">Beside it: <code>npm ci</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>12 of 12 rounds bad</span></td><td>Both can fail: Vitest loses its modules, and <code>npm ci</code> itself stopped with <code>ENOTEMPTY</code> in 3 of 12 rounds because Vitest writes its caches into <code>node_modules</code> while npm deletes it. <code>node_modules</code> is incomplete afterwards.</td></tr>
+<tr><th scope="row">Beside it: <code>npm install</code> (nothing to change)</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 12 rounds bad</span></td><td>No effect on the running tests.</td></tr>
+<tr><th scope="row">Beside it: <code>vitest run -u</code></th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>22 of 24 rounds bad</span></td><td>The normal run can undo the update: outside CI it writes the snapshots it read at its start back at its end. In 22 of 24 rounds snapshot files held old entries afterwards, although <code>vitest run -u</code> had ended with exit code 0. The normal run itself also failed in those rounds.</td></tr>
+<tr><th scope="row">Beside it: <code>vitest --clearCache</code> in the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Clearing again and again during a run did no harm.</td></tr>
+<tr><th scope="row">Beside it: another run whose tests use one port per worker (<code>VITEST_POOL_ID</code>)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>15 of 20 rounds bad</span></td><td>Test databases or ports numbered by <code>VITEST_POOL_ID</code> collide between two runs: every run counts its workers from 1 again. With port 0 or an own base port for each run nothing collided.</td></tr>
+<tr><th scope="row">Beside it: another run whose tests use one database file per worker (<code>VITEST_POOL_ID</code>)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>19 of 20 rounds bad</span></td><td>Test databases or ports numbered by <code>VITEST_POOL_ID</code> collide between two runs: every run counts its workers from 1 again. Here it is not a clear message but wrong row counts in the tests.</td></tr>
+<tr><th scope="row">Beside it: git worktrees inside the project (<code>.claude/worktrees</code>, <code>.worktrees</code>, worktrees)</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>1 of 1 rounds bad</span></td><td>Plain <code>vitest run</code> in the main folder also runs the tests of the worktrees inside it, hidden folders included: 4 tests instead of 1 in our small example, and it is red when a worktree is.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Error: The coverage report directory "&lt;folder&gt;/coverage" is already in use by another Vitest process (pid 85296). Running coverage for multiple Vitest processes in the same directory at the same time is not supported, because they would delete each other's reports.
+Give each run its own "coverage.reportsDirectory" (e.g. --coverage.reportsDirectory=coverage-85296) or run them sequentially.</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>--coverage.reportsDirectory=cov-1</code> and cov-2: 0 of 20 rounds bad instead of 20; normal run with <code>--update=none</code> (or <code>CI=true</code>) beside <code class="flag">-u</code>: update lost in 0 of 24 rounds instead of 23 (small trial); port 0: 0 of 20 rounds bad instead of 15; own database place for each run: 0 of 20 instead of 19. Exclude <code>**/.claude/**</code>: the main folder runs only its own test, and started inside the worktree it still finds the worktree’s.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>node_modules/.vitest-cache</code> (transformed modules); <code>node_modules/.vite/vitest</code> (results of the last run); coverage/; __snapshots__/.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>By default each run takes about all processor cores minus one for itself, so two runs ask for twice the cores; not measured here (we set 2 workers).</li>
+<li>Browser mode and the UI (their own ports) were not tried.</li>
+</ul>
+<p><strong>About the measurement:</strong> In the port and database rounds the second run starts 0, 0.4, 0.9 or 1.6 s later; with the last one the first run was sometimes over already, so the clean rounds there are mostly rounds without overlap. Times: alone 4.06 s and 2.72 s of processor time, each of two at once 4.16 s and 2.75 s (medians; the tests mostly wait, so this shows no slowdown from the tool itself and says nothing about tests that compute)</p>
+<p><strong>Documentation and source:</strong> <a href="https://vitest.dev/config/coverage">vitest.dev/config/coverage</a>, <a href="https://vitest.dev/config/exclude">vitest.dev/config/exclude</a>, <a href="https://vitest.dev/config/fsmodulecache">vitest.dev/config/fsmodulecache</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro, Node 24.22.2. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-test-twice.py">js-test-twice.py</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-test-small.sh">js-test-small.sh</a>.</p>
+</details>
+
+<h2 id="mocha">Mocha</h2>
+<p class="meta"><code>mocha --parallel</code>, version 12.0.3 (coverage: c8 12.0.0, nyc 18.0.0)</p>
+<p><strong>What to do.</strong> Give each c8 run its own <code class="flag">--reports-dir</code> (or <code class="flag">--temp-directory</code>) and each nyc run its own <code class="flag">--temp-dir</code> and <code class="flag">--report-dir</code>; give each run its own ports and databases.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 80 rounds bad</span></td><td>Mocha keeps no cache; nothing was shared, also under c8 and nyc.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 40 rounds bad</span></td><td>Without a coverage tool both runs were right each time.</td></tr>
+<tr><th scope="row">Beside it: c8 mocha, other tests, same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>20 of 20 rounds bad</span></td><td>Both runs use <code>coverage/tmp</code>: the second empties it and each report counts what it finds there. Exit code 0 and no message, but wrong coverage: 63.63% instead of 31.81%, or 15.9% or 0%.</td></tr>
+<tr><th scope="row">Beside it: nyc mocha, other tests, same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>20 of 20 rounds bad</span></td><td>The same with <code>.nyc_output</code>: 72.72% instead of 36.36%, exit code 0, no message.</td></tr>
+<tr><th scope="row">Beside it: c8 or nyc, exactly the same tests, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 40 rounds bad</span></td><td>The numbers came out right, because both runs cover the same lines; not something to rely on when the tests differ.</td></tr>
+<tr><th scope="row">Beside it: <code>npm ci</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 12 rounds bad</span></td><td>In our example Mocha had loaded all it needs before npm deleted <code>node_modules</code> (npm started 0.5 s or more after it). Tests that load a package later would fail; ours load none.</td></tr>
+<tr><th scope="row">Beside it: <code>npm install</code> (nothing to change)</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 12 rounds bad</span></td><td>No effect on the running tests.</td></tr>
+<tr><th scope="row">Beside it: another run whose tests use one port per worker (<code>MOCHA_WORKER_ID</code>)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>15 of 20 rounds bad</span></td><td>Test databases or ports numbered by <code>MOCHA_WORKER_ID</code> collide between two runs: every run counts its workers from 0 again. With port 0 or an own base port for each run nothing collided.</td></tr>
+<tr><th scope="row">Beside it: another run whose tests use one database file per worker (<code>MOCHA_WORKER_ID</code>)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>15 of 20 rounds bad</span></td><td>Test databases or ports numbered by <code>MOCHA_WORKER_ID</code> collide between two runs: every run counts its workers from 0 again. Here it is not a clear message but wrong row counts in the tests.</td></tr>
+<tr><th scope="row">Beside it: git worktrees inside the project</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 1 rounds bad</span></td><td>Plain <code>mocha</code> looks only into <code>./test</code>, so worktrees are left alone; a pattern like <code>**/*.test.js</code> ran the tests in worktrees/ too, but not those in hidden folders such as .claude/.</td></tr>
+</tbody></table></div>
+<p><strong>There is no message:</strong> the wrong coverage comes with exit code 0.</p>
+<h3>What helped, tried by us</h3>
+<p><code>c8 --reports-dir cov-1</code> / cov-2: 0 of 20 rounds bad instead of 20; <code>nyc --temp-dir</code> and <code class="flag">--report-dir</code>: 0 of 20 instead of 20; port 0: 0 of 20 rounds bad instead of 15; own database place for each run: 0 of 20 instead of 15.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>coverage/tmp</code> (c8); <code>.nyc_output</code> (nyc); coverage/.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>nyc’s README describes one after the other with <code class="flag">--no-clean</code> for combining several runs.</li>
+</ul>
+<p><strong>About the measurement:</strong> In the port and database rounds the second run starts 0, 0.4, 0.9 or 1.6 s later; with the last one the first run was sometimes over already, so the clean rounds there are mostly rounds without overlap. Times: alone 3.06 s and 0.4 s of processor time, each of two at once 3.01 s and 0.4 s (medians; the tests mostly wait, so this shows no slowdown from the tool itself and says nothing about tests that compute)</p>
+<p><strong>Documentation and source:</strong> <a href="https://mochajs.org/features/parallel-mode/">mochajs.org/features/parallel-mode</a>, <a href="https://github.com/bcoe/c8#readme">github.com/bcoe/c8#readme</a>, <a href="https://github.com/istanbuljs/nyc#combining-reports-from-multiple-runs">github.com/istanbuljs/nyc#combining-reports-from-multiple-runs</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro, Node 24.22.2. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-test-twice.py">js-test-twice.py</a>.</p>
+</details>
+
+<h2 id="node-test">node --test</h2>
+<p class="meta"><code>node --test</code>, version 24.22.2</p>
+<p><strong>What to do.</strong> Two runs are fine; give each run its own ports and databases, and name your own folder (<code>node --test "test/**/*.test.js"</code>) when worktrees lie inside the project.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 60 rounds bad</span></td><td>No cache, nothing shared, no result mixed up.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 100 rounds bad</span></td><td>Right each time, also with <code>--experimental-test-coverage</code>: tests, exit codes and coverage (checked once more with two runs of different tests on one file: right in 20 of 20).</td></tr>
+<tr><th scope="row">Beside it: <code>node --test --test-update-snapshots</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>17 of 20 rounds bad</span></td><td>The normal run fails or passes depending on whether the update came first; the snapshot files themselves were right afterwards.</td></tr>
+<tr><th scope="row">Beside it: <code>npm ci</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 12 rounds bad</span></td><td>The runner is part of Node, so nothing it needs disappears. Tests that load a package would fail; ours load none.</td></tr>
+<tr><th scope="row">Beside it: <code>npm install</code> (nothing to change)</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 12 rounds bad</span></td><td>No effect on the running tests.</td></tr>
+<tr><th scope="row">Beside it: another run whose tests use one port per worker (<code>NODE_TEST_WORKER_ID</code>)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>15 of 20 rounds bad</span></td><td>Test databases or ports numbered by <code>NODE_TEST_WORKER_ID</code> collide between two runs: every run counts its workers from 1 again. With port 0 or an own base port for each run nothing collided.</td></tr>
+<tr><th scope="row">Beside it: another run whose tests use one database file per worker (<code>NODE_TEST_WORKER_ID</code>)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>15 of 20 rounds bad</span></td><td>Test databases or ports numbered by <code>NODE_TEST_WORKER_ID</code> collide between two runs: every run counts its workers from 1 again. Here it is not a clear message but wrong row counts in the tests.</td></tr>
+<tr><th scope="row">Beside it: git worktrees inside the project</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>1 of 1 rounds bad</span></td><td>Plain <code>node --test</code> in the main folder also ran the tests in worktrees/, but not those in hidden folders such as .claude/ or .worktrees/.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Error: listen EADDRINUSE: address already in use 127.0.0.1:8721</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Port 0: 0 of 20 rounds bad instead of 15; own database place for each run: 0 of 20 instead of 15. With the pattern <code>test/**/*.test.js</code> the main folder ran only its own test.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>*.snapshot</code> files.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>By default each run takes about all processor cores minus one for itself, so two runs ask for twice the cores; not measured here (we set 2 workers).</li>
+</ul>
+<p><strong>About the measurement:</strong> In the port and database rounds the second run starts 0, 0.4, 0.9 or 1.6 s later; with the last one the first run was sometimes over already, so the clean rounds there are mostly rounds without overlap. Times: alone 3.53 s and 1.14 s of processor time, each of two at once 3.57 s and 1.2 s (medians; the tests mostly wait, so this shows no slowdown from the tool itself and says nothing about tests that compute)</p>
+<p><strong>Documentation and source:</strong> <a href="https://nodejs.org/docs/latest-v24.x/api/test.html#running-tests-from-the-command-line">nodejs.org/docs/latest-v24.x/api/test.html#running-tests-from-the-command-line</a>, <a href="https://nodejs.org/docs/latest-v24.x/api/test.html#contextworkerid">nodejs.org/docs/latest-v24.x/api/test.html#contextworkerid</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro, Node 24.22.2. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-test-twice.py">js-test-twice.py</a>.</p>
+</details>
+
+<h2 id="how-to-read">How to read this</h2>
+<p>Each round started two commands at the same moment or shortly after each other, on one Mac that was busy with other work, with small projects. We compared exit codes and results with a run alone. “None of 10 rounds bad” means that we didn’t see it fail. It is no promise: a fault that shows in one of ten pairs stays hidden in 10 rounds one time in three. Nothing here was tried on Linux or Windows.</p>
+<p><a href="/loadcap/run-two-at-once/">All tools in one table</a>, with <a href="/loadcap/run-two-at-once/#how-we-measured">how we measured and what we didn’t</a>. The numbers of this page are in <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/jest-vitest-mocha.json">jest-vitest-mocha.json</a>. If one is wrong, or your version behaves differently, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">change it there</a>.</p>
+
+<p>More on this: <a href="/loadcap/jest-vitest-worker-memory/">Jest worker killed or Vitest out of memory</a>, <a href="/loadcap/eslint-jest-git-worktrees/">ESLint, Jest and Vitest also check your agents’ worktrees</a>, <a href="/loadcap/address-already-in-use-parallel-tests/">Tests fail with “address already in use” when two runs overlap</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Mostly you don’t need it here: a folder, a port or an output of its own solves the problem. If two commands must share a folder, <a href="/loadcap/run-two-at-once/#loadcap">loadcap can make them take turns</a>, and so can a lock file. It doesn’t know what a tool shares, and it can’t hold back a command that was started without it.</p>
+</section>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

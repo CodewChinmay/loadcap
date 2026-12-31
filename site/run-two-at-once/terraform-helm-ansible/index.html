@@ -1,0 +1,292 @@
+<!doctype html>
+<!-- made by scripts/together.py from bench/together/: change it there -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terraform, Helm, Ansible and act twice at once, measured</title>
+<meta name="description" content="A second Terraform apply stops at the state lock, Helm refuses a second upgrade, and ansible-galaxy can leave a broken collection behind.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/run-two-at-once/terraform-helm-ansible/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/terraform-helm-ansible/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Terraform, Helm, Ansible and act twice at once, measured">
+<meta property="og:description" content="A second Terraform apply stops at the state lock, Helm refuses a second upgrade, and ansible-galaxy can leave a broken collection behind.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Can I run two of these at the same time? Measured for npm, cargo, pytest, git and more: works, waits, fails or a wrong result.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Can two Terraform, Helm or Ansible runs happen at once?",
+  "description": "A second Terraform apply stops at the state lock, Helm refuses a second upgrade, and ansible-galaxy can leave a broken collection behind.",
+  "url": "https://ibrahem-al.github.io/loadcap/run-two-at-once/terraform-helm-ansible/",
+  "image": "https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Can two Terraform, Helm or Ansible runs happen at once?</h1>
+<div class="answer">
+<p>In two folders with local state, Terraform and OpenTofu don’t disturb each other. In one folder the second <code>apply</code> stops at the state lock; <code>-lock-timeout=60s</code> makes it wait. For Helm the release counts, not the folder: a second run for the same release stops with an error.</p>
+<p>Two traps come without an error: a workspace chosen with <code>workspace select</code> holds for every terminal in that folder, and of two <code>ansible-galaxy collection install</code> into one folder, the one that reports success can leave files missing.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#terraform">Terraform</a></li>
+<li><a href="#opentofu">OpenTofu</a></li>
+<li><a href="#helm">Helm</a></li>
+<li><a href="#ansible">Ansible</a></li>
+<li><a href="#act">act</a></li>
+<li><a href="#docker-compose">Docker Compose</a></li>
+<li><a href="#how-to-read">How to read this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="terraform">Terraform</h2>
+<p class="meta"><code>terraform init, terraform apply</code>, version 1.17.3</p>
+<p><strong>What to do.</strong> Pass <code>-lock-timeout=60s</code> so that the second apply waits, and set <code>TF_WORKSPACE</code> in each terminal instead of using <code>workspace select</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Without a shared plugin cache, init and apply in two folders with local state don’t disturb each other (10 rounds of each).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The second apply stops at once because the first holds the state lock; it does not wait. Two inits in one folder worked (0 of 10 rounds bad).</td></tr>
+<tr><th scope="row">Beside it: <code>terraform init</code> in two folders with one empty <code>TF_PLUGIN_CACHE_DIR</code></th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>2 of 10 rounds bad</span></td><td>Both inits say success, but afterwards one folder is unusable: its plugin does not match its lock file, or is reported missing or corrupted.</td></tr>
+<tr><th scope="row">Beside it: <code>terraform init</code> in two new folders (no <code>.terraform.lock</code>.hcl) with one filled <code>TF_PLUGIN_CACHE_DIR</code></th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>8 of 30 rounds bad</span></td><td>Both say success, one folder is unusable afterwards; in the later 20 rounds a new init in that folder repaired it every time (4 of 4).</td></tr>
+<tr><th scope="row">Beside it: <code>terraform init</code> of a new folder beside <code>terraform apply</code> in another, one filled <code>TF_PLUGIN_CACHE_DIR</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>1 of 10 rounds bad</span></td><td>The apply can fail because init writes the provider again while it is started ('Unrecognized remote plugin message').</td></tr>
+<tr><th scope="row">Beside it: <code>terraform plan</code> beside <code>terraform apply</code>, same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>plan stops at once at the state lock; with <code>-lock=false</code> it ran (0 of 10 bad).</td></tr>
+<tr><th scope="row">Beside it: <code>terraform output</code> or <code>terraform validate</code> beside <code>terraform apply</code>, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Both answered while the apply ran (10 rounds each).</td></tr>
+<tr><th scope="row">Beside it: <code>terraform workspace select dev</code> + apply beside <code>terraform workspace select prod</code> + apply, same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>The chosen workspace belongs to the folder, not to the terminal: with prod selected between the first terminal’s select and its apply, the values meant for dev were applied to prod, with exit code 0; the second apply stopped at the lock. The order was arranged by the test.</td></tr>
+<tr><th scope="row">Beside it: two <code>terraform apply</code> with <code>-lock=false</code>, same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Both say success; one of the two created resources is missing from the state.</td></tr>
+<tr><th scope="row">Beside it: <code>terraform apply</code> after an apply that was killed (<code>SIGKILL</code>), local state</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td><code>.terraform.tfstate.lock</code>.info stays behind, but the next apply works. The provider plugin of the killed run goes on running until somebody ends it (seen after every killed run).</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Error: Error acquiring the state lock
+Error message: resource temporarily unavailable</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>-lock-timeout=60s</code>: 0 of 10 bad, the second apply waited (5.6 s against 2.6 s). <code>TF_WORKSPACE</code>: 0 of 10 bad. Plugin cache filled once and <code>.terraform.lock</code>.hcl present in both folders: 0 of 10 bad, two inits in 0.34 s instead of 1.75 s.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>terraform.tfstate</code> and its lock (per folder and workspace); <code>.terraform/environment</code> (the chosen workspace); <code>TF_PLUGIN_CACHE_DIR</code>, if set.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation recommends <code>TF_WORKSPACE</code> only for non-interactive use.</li>
+<li>The documentation says that the plugin cache directory is not guaranteed to be concurrency safe (config-file page).</li>
+<li>Open request for a safe cache: <a href="https://github.com/hashicorp/terraform/issues/31964">github.com/hashicorp/terraform/issues/31964</a>. People report 'text file busy' there; it did not appear in these rounds.</li>
+<li>Remote backends, their locks and force-unlock were not tried.</li>
+</ul>
+<p><strong>Tried a second time:</strong> Version 1.17.2. Filled cache, no lock file: 2 of 15 rounds; workspace: 3 of 3, with <code>TF_WORKSPACE</code> 0 of 3; plugin left after a kill: 3 of 3.</p>
+<p><strong>Documentation and source:</strong> <a href="https://developer.hashicorp.com/terraform/cli/config/config-file">developer.hashicorp.com/terraform/cli/config/config-file</a>, <a href="https://developer.hashicorp.com/terraform/cli/config/environment-variables">developer.hashicorp.com/terraform/cli/config/environment-variables</a>, <a href="https://developer.hashicorp.com/terraform/cli/commands/apply">developer.hashicorp.com/terraform/cli/commands/apply</a>, <a href="https://developer.hashicorp.com/terraform/language/state/locking">developer.hashicorp.com/terraform/language/state/locking</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/infra-together.py">infra-together.py</a>.</p>
+</details>
+
+<h2 id="opentofu">OpenTofu</h2>
+<p class="meta"><code>tofu init, tofu apply</code>, version 1.13.14</p>
+<p><strong>What to do.</strong> Pass <code>-lock-timeout=60s</code> so that the second apply waits, and set <code>TF_WORKSPACE</code> in each terminal instead of using <code>workspace select</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Without a shared plugin cache, init and apply in two folders with local state don’t disturb each other (10 rounds of each).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The second apply stops at once because the first holds the state lock; it does not wait. Two inits in one folder worked (0 of 10 rounds bad).</td></tr>
+<tr><th scope="row">Beside it: <code>tofu init</code> in two folders with one empty <code>TF_PLUGIN_CACHE_DIR</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failed init and no unusable folder.</td></tr>
+<tr><th scope="row">Beside it: <code>tofu init</code> in two new folders (no <code>.terraform.lock</code>.hcl) with one filled <code>TF_PLUGIN_CACHE_DIR</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failed init and no unusable folder.</td></tr>
+<tr><th scope="row">Beside it: <code>tofu init</code> of a new folder beside <code>tofu apply</code> in another, one filled <code>TF_PLUGIN_CACHE_DIR</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Not a single failure.</td></tr>
+<tr><th scope="row">Beside it: <code>tofu plan</code> beside <code>tofu apply</code>, same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>plan stops at once at the state lock; with <code>-lock=false</code> it ran (0 of 10 bad).</td></tr>
+<tr><th scope="row">Beside it: <code>tofu output</code> or <code>tofu validate</code> beside <code>tofu apply</code>, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Both answered while the apply ran (10 rounds each).</td></tr>
+<tr><th scope="row">Beside it: <code>tofu workspace select dev</code> + apply beside <code>tofu workspace select prod</code> + apply, same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>The chosen workspace belongs to the folder, not to the terminal: with prod selected between the first terminal’s select and its apply, the values meant for dev were applied to prod, with exit code 0; the second apply stopped at the lock. The order was arranged by the test.</td></tr>
+<tr><th scope="row">Beside it: two <code>tofu apply</code> with <code>-lock=false</code>, same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Both say success; one of the two created resources is missing from the state.</td></tr>
+<tr><th scope="row">Beside it: <code>tofu apply</code> after an apply that was killed (<code>SIGKILL</code>), local state</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td><code>.terraform.tfstate.lock</code>.info stays behind, but the next apply works. The provider plugin of the killed run goes on running until somebody ends it (seen after every killed run).</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Error: Error acquiring the state lock
+Error message: resource temporarily unavailable</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>-lock-timeout=60s</code>: 0 of 10 bad, the second apply waited (5.4 s against 2.4 s). <code>TF_WORKSPACE</code>: 0 of 10 bad. Plugin cache filled once and <code>.terraform.lock</code>.hcl present in both folders: 0 of 10 bad, two inits in 0.05 s instead of 1.48 s.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>terraform.tfstate</code> and its lock (per folder and workspace); <code>.terraform/environment</code> (the chosen workspace); <code>TF_PLUGIN_CACHE_DIR</code>, if set.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation says that the plugin cache makes a best effort to be concurrency safe with file locks, with guarantees that depend on system and file system.</li>
+<li>Remote backends, their locks and force-unlock were not tried.</li>
+</ul>
+<p><strong>Tried a second time:</strong> Filled cache, no lock file: 0 of 15 rounds; plugin left after a kill: 3 of 3.</p>
+<p><strong>Documentation and source:</strong> <a href="https://opentofu.org/docs/cli/config/config-file/">opentofu.org/docs/cli/config/config-file</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/infra-together.py">infra-together.py</a>.</p>
+</details>
+
+<h2 id="helm">Helm</h2>
+<p class="meta"><code>helm upgrade --install</code>, version 4.3.3</p>
+<p><strong>What to do.</strong> Let only one run at a time touch a release (one lock around the command); if the message stays although nothing runs, use <code>helm rollback</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 40 rounds bad</span></td><td>Two different releases, installed or upgraded at the same time in one namespace, were both complete (20 rounds of each).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>20 of 20 rounds bad</span></td><td>Two runs for the same release: one succeeds, the other stops at once with an error and does not wait. The objects in the cluster matched the winner. The folder does not matter, the release name does.</td></tr>
+<tr><th scope="row">Beside it: two <code>helm upgrade</code> of an existing release</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>40 of 40 rounds bad</span></td><td>One stops with 'release: already exists', although it is an upgrade; when the second starts 0.2 s later it is mostly 'another operation ... is in progress' (12 of 20).</td></tr>
+<tr><th scope="row">Beside it: <code>helm upgrade</code> after one that was killed (<code>SIGKILL</code>)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>20 of 20 rounds bad</span></td><td>The release stays in pending-upgrade and the next upgrade refuses; after <code>helm rollback</code>, upgrades worked again (20 of 20).</td></tr>
+<tr><th scope="row">Beside it: two <code>helm repo add</code> with different names</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Both names were in the list.</td></tr>
+<tr><th scope="row">Beside it: two <code>helm repo update</code>, <code>helm show chart</code> beside them</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>No command failed.</td></tr>
+<tr><th scope="row">Beside it: two <code>helm dependency update</code>, two folders or the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 40 rounds bad</span></td><td>All ten charts were there and <code>helm template</code> worked (20 rounds of each).</td></tr>
+<tr><th scope="row">Beside it: two <code>helm dependency build</code>, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>All ten charts were there.</td></tr>
+<tr><th scope="row">Beside it: <code>helm template</code> beside <code>helm dependency build</code>, same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>1 of 20 rounds bad</span></td><td>Rarely, template stumbles over the temporary folder of the other command: 'lstat <code>.../tmpcharts-6295</code>: no such file or directory'. template ran again and again during each build.</td></tr>
+</tbody></table></div>
+<h3>The messages</h3>
+<pre class="says"><code>Error: release: already exists</code></pre>
+<pre class="says"><code>Error: UPGRADE FAILED: release: already exists</code></pre>
+<pre class="says"><code>Error: UPGRADE FAILED: another operation (install/upgrade/rollback) is in progress</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Both commands through one lock (lockf on macOS): 0 of 20 bad, 0.82 s for both.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the release in the cluster (Secrets in its namespace); <code>repositories.yaml</code> and the repository cache; charts/ and tmpcharts-&lt;pid&gt; in the chart folder.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>Measured against a Kubernetes 1.38.0 API server without nodes, with charts of 40 ConfigMaps (150 for the killed upgrade): no hooks, no <code class="flag">--wait</code>, no real workloads.</li>
+<li>Open issue about tmpcharts folders inside one process: <a href="https://github.com/helm/helm/issues/32532">github.com/helm/helm/issues/32532</a></li>
+</ul>
+<p><strong>Tried a second time:</strong> Two upgrades of one release: 4 of 4 failed; after a kill: 4 of 4; two releases: 0 of 8.</p>
+<p><strong>Documentation and source:</strong> <a href="https://helm.sh/docs/helm/helm_upgrade/">helm.sh/docs/helm/helm_upgrade</a>, <a href="https://helm.sh/docs/helm/helm_rollback/">helm.sh/docs/helm/helm_rollback</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/infra-together.py">infra-together.py</a>.</p>
+</details>
+
+<h2 id="ansible">Ansible</h2>
+<p class="meta"><code>ansible-playbook, ansible-galaxy collection install</code>, version ansible-core 2.22.1</p>
+<p><strong>What to do.</strong> Install collections into a folder of the project (<code>-p ./collections</code>), and put one lock around playbooks that change the same computer.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 40 rounds bad</span></td><td>Two playbooks that change different files on this computer, and two collection installs into different folders, were complete (20 rounds of each).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>17 of 20 rounds bad</span></td><td>Two <code>ansible-galaxy collection install</code> into one collections folder, as with the default <code>~/.ansible/collections</code>: one stops with 'Unexpected Exception', and the one that says 'was installed successfully' usually leaves a collection with missing files.</td></tr>
+<tr><th scope="row">Beside it: two playbooks with <code>lineinfile</code> on the same file</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>19 of 20 rounds bad</span></td><td>Both report success, but lines are missing afterwards; mostly 11 to 16 of 20 lines were left.</td></tr>
+<tr><th scope="row">Beside it: two <code>ansible-galaxy collection install --force</code>, same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>20 of 20 rounds bad</span></td><td>One always stops with 'Unexpected Exception, this is probably a bug'; in 6 of 20 rounds files were missing as well.</td></tr>
+<tr><th scope="row">Beside it: <code>ansible-playbook</code> beside <code>ansible-galaxy collection install --force</code> of a collection it uses</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>18 of 20 rounds bad</span></td><td>The playbook fails because a role is gone for a moment ('The role ... was not found').</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>[ERROR]: Unexpected Exception, this is probably a bug: [Errno 2] No such file or directory: '&lt;path&gt;/ansible_collections/&lt;namespace&gt;/&lt;name&gt;'</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Separate folders with <code class="flag">-p</code>: 0 of 20 bad. Two installs through one lock (lockf): 0 of 20 bad. Two playbooks through one lock: 20 of 20 lines in 20 of 20 rounds, 6.7 s instead of 2.6 s.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>~/.ansible/collections</code>; the files on the managed computer.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation of ansible-galaxy says: 'None of the CLI tools are designed to run concurrently with themselves. Use an external scheduler and/or locking to ensure there are no clashing operations.' The project closed <a href="https://github.com/ansible/ansible/issues/77593">github.com/ansible/ansible/issues/77593</a> with the decision not to solve it in the program but in the documentation.</li>
+<li>Measured with a collection of 300 small roles from a local archive; managed computers over SSH and role installs were not tried.</li>
+</ul>
+<p><strong>Tried a second time:</strong> Two installs into one folder: 8 of 8 rounds bad, files missing in 5; <code>lineinfile</code>: 5 of 5.</p>
+<p><strong>Documentation and source:</strong> <a href="https://docs.ansible.com/ansible/latest/cli/ansible-galaxy.html">docs.ansible.com/ansible/latest/cli/ansible-galaxy.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/infra-together.py">infra-together.py</a>.</p>
+</details>
+
+<h2 id="act">act</h2>
+<p class="meta"><code>act push -P ubuntu-latest=-self-hosted</code>, version 0.2.99</p>
+<p><strong>What to do.</strong> Give each run its own <code class="flag">--action-cache-path</code>, and its own <code class="flag">--artifact-server-port</code> if you use the artifact server.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>5 of 27 rounds bad</span></td><td>When both use the same action that is already in the cache, one run now and then stops with 'Error: EOF' or 'Error: reference not found'. Workflows without 'uses' never failed (12 rounds).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>16 of 40 rounds bad</span></td><td>The same failure as in two folders, with an action that is already in the cache. A workflow without 'uses' ran twice in one folder without trouble, with and without <code class="flag">--bind</code> (12 rounds of each).</td></tr>
+<tr><th scope="row">Beside it: two runs, the action not downloaded yet</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>3 of 12 rounds bad</span></td><td>Fails with 'packfile not found', 'worktree contains unstaged changes' or a missing tmp_pack file; the next run alone works.</td></tr>
+<tr><th scope="row">Beside it: two runs with <code class="flag">--artifact-server-path</code> and the same port</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>12 of 12 rounds bad</span></td><td>The second stops with 'bind: address already in use'; the default port is 34567 for every run.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Error: EOF</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Own <code class="flag">--action-cache-path</code>: 0 of 12 bad. <code class="flag">--use-new-action-cache</code>: 0 of 12 bad. Own <code class="flag">--artifact-server-port</code>: 0 of 12 bad. <code class="flag">--action-offline-mode</code> does not help: 5 of 12 bad.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>~/.cache/act</code> (clones of the actions); port 34567 (only with <code class="flag">--artifact-server-path</code>).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li><code class="flag">--action-cache-path</code>, <code class="flag">--use-new-action-cache</code> and <code class="flag">--artifact-server-port</code> come from <code>act --help</code>; the user guide linked here explains the settings file, <code class="flag">--action-offline-mode</code> and the artifact server.</li>
+<li>All runs were directly on the computer (<code class="flag">-self-hosted</code>); nothing was run in containers.</li>
+<li>With Docker, the container name is made from the names of workflow and job only (<code>run_context.go</code>, v0.2.99), so two worktrees use the same name; reported in <a href="https://github.com/nektos/act/issues/6061">github.com/nektos/act/issues/6061</a> and <a href="https://github.com/nektos/act/issues/6258">github.com/nektos/act/issues/6258</a>.</li>
+</ul>
+<p><strong>Tried a second time:</strong> Cached action in two folders: 1 of 15 pairs (counted in the 27 above); own <code class="flag">--action-cache-path</code>: 0 of 10.</p>
+<p><strong>Documentation and source:</strong> <a href="https://nektosact.com/usage/index.html">nektosact.com/usage/index.html</a>, <a href="https://nektosact.com/usage/runners.html">nektosact.com/usage/runners.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/infra-together.py">infra-together.py</a>.</p>
+</details>
+
+<h2 id="docker-compose">Docker Compose</h2>
+<p class="meta"><code>docker compose up</code>, version not run</p>
+<p><strong>What to do.</strong> Give each worktree its own project name (<code class="flag">-p</code> or <code>COMPOSE_PROJECT_NAME</code>), don’t set <code>container_name</code>, and publish only the container port so that Docker picks a free host port.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured. By the documentation, the project name comes from the folder name, so two worktrees with different folder names are separate projects.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured.</td></tr>
+</tbody></table></div>
+<h3>What helped, tried by us</h3>
+<p>None: Docker was not run for this entry.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> fixed host ports such as 8000:8000; <code>container_name</code>; the project name, if the Compose file sets name:.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>Order of the project name: <code class="flag">-p</code>, <code>COMPOSE_PROJECT_NAME</code>, name: in the file, folder name.</li>
+<li>up on existing containers whose configuration or image changed stops and recreates them.</li>
+<li>With only the container port given, a free host port is allocated automatically.</li>
+<li>Cache mounts: <code>sharing=locked</code> makes parallel builds wait for each other, <code>sharing=private</code> gives each its own.</li>
+<li><code>max-parallelism</code> in <code>buildkitd.toml</code> limits the parallel steps of a builder.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://docs.docker.com/compose/how-tos/project-name/">docs.docker.com/compose/how-tos/project-name</a>, <a href="https://docs.docker.com/reference/compose-file/services/">docs.docker.com/reference/compose-file/services</a>, <a href="https://docs.docker.com/reference/compose-file/workload-spec/">docs.docker.com/reference/compose-file/workload-spec</a>, <a href="https://docs.docker.com/reference/cli/docker/compose/up/">docs.docker.com/reference/cli/docker/compose/up</a>, <a href="https://docs.docker.com/reference/dockerfile/">docs.docker.com/reference/dockerfile</a>, <a href="https://docs.docker.com/build/buildkit/configure/">docs.docker.com/build/buildkit/configure</a>.</p>
+<p>Not run by us.</p>
+</details>
+
+<h2 id="how-to-read">How to read this</h2>
+<p>Each round started two commands at the same moment or shortly after each other, on one Mac that was busy with other work, with small projects. We compared exit codes and results with a run alone. “None of 10 rounds bad” means that we didn’t see it fail. It is no promise: a fault that shows in one of ten pairs stays hidden in 10 rounds one time in three. Nothing here was tried on Linux or Windows.</p>
+<p><a href="/loadcap/run-two-at-once/">All tools in one table</a>, with <a href="/loadcap/run-two-at-once/#how-we-measured">how we measured and what we didn’t</a>. The numbers of this page are in <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/terraform-helm-ansible.json">terraform-helm-ansible.json</a>. If one is wrong, or your version behaves differently, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">change it there</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Mostly you don’t need it here: a folder, a port or an output of its own solves the problem. If two commands must share a folder, <a href="/loadcap/run-two-at-once/#loadcap">loadcap can make them take turns</a>, and so can a lock file. It doesn’t know what a tool shares, and it can’t hold back a command that was started without it.</p>
+</section>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

@@ -1,0 +1,262 @@
+<!doctype html>
+<!-- made by scripts/together.py from bench/together/: change it there -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tsc, ESLint, Prettier, Turborepo and Nx twice at once</title>
+<meta name="description" content="tsc and the linters gave right answers twice at once. Turborepo and Nx can cache an incomplete build, and a cache can hide an edit made during a run.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/run-two-at-once/tsc-eslint-turbo-nx/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/tsc-eslint-turbo-nx/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="tsc, ESLint, Prettier, Turborepo and Nx twice at once">
+<meta property="og:description" content="tsc and the linters gave right answers twice at once. Turborepo and Nx can cache an incomplete build, and a cache can hide an edit made during a run.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Can I run two of these at the same time? Measured for npm, cargo, pytest, git and more: works, waits, fails or a wrong result.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Can two tsc, ESLint or Turborepo runs share a folder?",
+  "description": "tsc and the linters gave right answers twice at once. Turborepo and Nx can cache an incomplete build, and a cache can hide an edit made during a run.",
+  "url": "https://ibrahem-al.github.io/loadcap/run-two-at-once/tsc-eslint-turbo-nx/",
+  "image": "https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Can two tsc, ESLint or Turborepo runs share a folder?</h1>
+<div class="answer">
+<p>Yes for <code>tsc</code>, and for ESLint, Prettier and Biome when they only check: every run was right.</p>
+<p>No for two tools that rewrite files, such as <code>eslint --fix</code> beside <code>prettier --write</code>. And no for two Turborepo or Nx builds in one folder whose build script first deletes <code>dist</code>: in 3 of 10 rounds each, an incomplete <code>dist</code> got into the cache, and later runs restored it.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#typescript-tsc">TypeScript (tsc)</a></li>
+<li><a href="#eslint">ESLint</a></li>
+<li><a href="#prettier">Prettier</a></li>
+<li><a href="#biome">Biome</a></li>
+<li><a href="#turborepo">Turborepo</a></li>
+<li><a href="#nx">Nx</a></li>
+<li><a href="#how-to-read">How to read this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="typescript-tsc">TypeScript (tsc)</h2>
+<p class="meta"><code>tsc -p . (incremental) and tsc -b</code>, version 7.1.2 (some cases also with 6.0.3)</p>
+<p><strong>What to do.</strong> Running tsc twice is fine; don’t start tests or a server from dist while tsc writes it: wait for the build, or build into a new folder and switch a link to it.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Each folder has its own output and <code>.tsbuildinfo</code>; every run succeeded with the right files (10 rounds with <code>tsc -p</code>, 10 with <code>tsc -b</code>).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 30 rounds bad</span></td><td>Both do the whole work and write the same files; exit codes, output and the next run were right (10 rounds with <code>tsc -p</code>, 10 with <code>tsc -b</code>, and 10 with <code>tsc -b</code> of 6.0.3).</td></tr>
+<tr><th scope="row">Beside it: <code>tsc --noEmit</code>, same tsconfig and <code>.tsbuildinfo</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>A type error was reported by both and by the next run, and its repair too.</td></tr>
+<tr><th scope="row">Beside it: editing a source file between the starts of two compilers</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>The new JavaScript was there after both had finished (10 rounds with 7.1.2, 10 with 6.0.3).</td></tr>
+<tr><th scope="row">Beside it: a program or test that reads dist meanwhile</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>5 of 8 rounds bad</span></td><td>tsc rewrites files in place: in 5 of 8 builds a reader met files that were empty or cut (92 of 395,747 reads). Node itself failed on this in 6 of 52 starts in a first trial, but in none of 587 starts in the ten rounds after it.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>SyntaxError: The requested module './m166.js' does not provide an export named 'f166'</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Build into a new folder, then replace the link dist by a rename: 0 failed starts of 438 in 10 builds. Weak proof, because without it 0 of 587 failed in the comparable ten rounds.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>outDir</code>; <code>*.tsbuildinfo</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation says <code>.tsbuildinfo</code> files can be safely deleted; the two pages linked say nothing about two compilers at once.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://www.typescriptlang.org/tsconfig/incremental.html">typescriptlang.org/tsconfig/incremental.html</a>, <a href="https://www.typescriptlang.org/docs/handbook/project-references.html">typescriptlang.org/docs/handbook/project-references.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough; GOMAXPROCS=2 for every tool. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-check-run.py">js-check-run.py</a>.</p>
+</details>
+
+<h2 id="eslint">ESLint</h2>
+<p class="meta"><code>eslint --cache src</code>, version 10.17.0</p>
+<p><strong>What to do.</strong> Lint a copy nobody is editing, or run once without <code class="flag">--cache</code> before you trust a clean result; run <code>eslint --fix</code> and <code>prettier --write</code> one after the other; give each part its own <code class="flag">--cache-location</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Each folder has its own <code>.eslintcache</code>; every run found the same three errors.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both lint everything and write the same cache file; every run and the next one found the same three errors.</td></tr>
+<tr><th scope="row">Beside it: a file being edited while ESLint runs with <code class="flag">--cache</code></th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>6 of 30 rounds bad</span></td><td>The cache can record the new contents as clean although only the old ones were linted; every later run with <code class="flag">--cache</code> then says 0 errors. 2 of 10 with the default strategy, 1 of 10 with <code>--cache-strategy content</code>, 3 of 10 with <code>--concurrency 2</code>; a script without timing luck shows it every time.</td></tr>
+<tr><th scope="row">Beside it: <code>eslint --cache</code> for another part of the same folder</th><td data-l="Verdict"><b class="v slower">Slower</b> <span>10 of 10 rounds bad</span></td><td>Both use one <code>.eslintcache</code>, and the last one to finish throws away the other’s half: 200 of 400 files were known afterwards.</td></tr>
+<tr><th scope="row">Beside it: <code>prettier --write</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>Both read a file, then write it: one undoes the other’s change. After every round some files were unformatted or had lost ESLint’s fixes, also when both exited 0; once ESLint read a half-written file and reported a parsing error.</td></tr>
+<tr><th scope="row">Beside it: <code>eslint --fix</code>, twice</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both make the same fixes; the result was right.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Parsing error: Unexpected token</code></pre>
+<h3>What helped, tried by us</h3>
+<p>A run without <code class="flag">--cache</code> found the hidden error in 30 of 30 rounds. Own <code class="flag">--cache-location</code> for each half: 400 of 400 files known in 10 of 10 rounds. First <code>eslint --fix</code>, then <code>prettier --write</code>: both checks pass.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.eslintcache</code> in the current folder.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>In the source, setCachedLintResults() reads size and time (or hash) of the file after linting it; the main branch had the same code on 30 December 2026.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://eslint.org/docs/latest/use/command-line-interface#--cache">eslint.org/docs/latest/use/command-line-interface#--cache</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough; GOMAXPROCS=2 for every tool. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-check-run.py">js-check-run.py</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-check-eslint-repro.mjs">js-check-eslint-repro.mjs</a>.</p>
+</details>
+
+<h2 id="prettier">Prettier</h2>
+<p class="meta"><code>prettier --check --cache src</code>, version 3.10.3</p>
+<p><strong>What to do.</strong> Run it after the edits, not during them; in CI and before a commit leave <code class="flag">--cache</code> away; don’t run it beside <code>eslint --fix</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Every run named the same three unformatted files.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 60 rounds bad</span></td><td>Every run named the same three unformatted files (10 rounds); four runs at once with a filled cache also never failed (50 rounds).</td></tr>
+<tr><th scope="row">Beside it: a large file being edited while Prettier checks it with <code class="flag">--cache</code></th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>The cache records the new contents as formatted, and later runs with <code class="flag">--cache</code> pass although the file is not. Measured with one file that takes half a second; with small files the moment is much shorter.</td></tr>
+<tr><th scope="row">Beside it: two worktrees with one <code>node_modules</code> (a link)</th><td data-l="Verdict"><b class="v slower">Slower</b> <span>none of 10 rounds bad</span></td><td>The cache lies in <code>node_modules/.cache</code>, so both write one file: the next run in the first folder took 2.46 s instead of 0.35 s. Results stayed right.</td></tr>
+<tr><th scope="row">Beside it: <code>prettier --write</code>, twice</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>The result was right.</td></tr>
+<tr><th scope="row">Beside it: <code>eslint --fix</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>One undoes the other’s changes, see ESLint.</td></tr>
+</tbody></table></div>
+<h3>What helped, tried by us</h3>
+<p>A run without <code class="flag">--cache</code> found the unformatted file in 10 of 10 rounds. First <code>eslint --fix</code>, then <code>prettier --write</code>: both checks pass.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>node_modules/.cache/prettier/.prettier-cache</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation says that running Prettier without <code class="flag">--cache</code> deletes the cache, so a run without it beside one with it makes the next one slow again.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://prettier.io/docs/cli#--cache">prettier.io/docs/cli#--cache</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough; GOMAXPROCS=2 for every tool. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-check-run.py">js-check-run.py</a>.</p>
+</details>
+
+<h2 id="biome">Biome</h2>
+<p class="meta"><code>biome lint src</code>, version 2.6.12</p>
+<p><strong>What to do.</strong> Linting twice is fine; start <code>biome format --write</code> only once, and start it again if it fails.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Every run found the same errors.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Every run found the same errors.</td></tr>
+<tr><th scope="row">Beside it: <code>biome format --write</code>, twice in the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>4 of 10 rounds bad</span></td><td>In 4 of 10 rounds at least one run failed because it read files that the other was just writing and took them for broken code. The files themselves were right afterwards.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Some errors were emitted while running checks.</code></pre>
+<h3>What helped, tried by us</h3>
+<p>After each failed round, a check of the same folder run alone passed (seen in 3 of the 4; the fourth was not looked at).</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>Not tried: the Biome server that editors use.</li>
+</ul>
+<p>Measured on macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough; GOMAXPROCS=2 for every tool. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-check-run.py">js-check-run.py</a>.</p>
+</details>
+
+<h2 id="turborepo">Turborepo</h2>
+<p class="meta"><code>turbo run build</code>, version 2.11.18</p>
+<p><strong>What to do.</strong> Give each terminal a git worktree of its own; if a cached output looks incomplete, run <code>turbo run build --force</code> once.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Git worktrees use one cache together; outputs and restored outputs were right, and 11 to 15 build scripts ran instead of 16.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>5 of 10 rounds bad</span></td><td>No lock and no message: both build the same package. When the build script begins by deleting dist, one run failed in 5 of 10 rounds, and in 3 of them the other one put an incomplete dist into the cache with exit code 0. Later runs, also in new worktrees, restore it with FULL TURBO. With a build script that doesn’t delete dist: 0 of 10.</td></tr>
+<tr><th scope="row">Beside it: <code>turbo run test</code>, where test needs build</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>2 of 10 rounds bad</span></td><td>It builds the same packages again; in 2 of 10 rounds a test didn’t find files of dist.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<p>It comes from the project’s own build script (Node’s fs.rmSync), shown in turbo’s output.</p>
+<pre class="says"><code>Error: ENOTEMPTY, Directory not empty: 'dist'</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Worktrees: 0 of 10 rounds bad. <code>turbo run build --force</code> replaced the bad entry in every case (5 of 5 with the small script, and both rounds looked at in the large one).</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.turbo/cache</code> (of the main worktree, also for linked worktrees); the dist folders.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation says that the cache is shared between worktrees unless <code>cacheDir</code> is set.</li>
+<li>A lock against simultaneous runs has been asked for since 2022 (discussion 7256, open).</li>
+<li><code>turbo --help</code> says the daemon is no longer used for turbo run.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://turborepo.dev/docs/crafting-your-repository/caching">turborepo.dev/docs/crafting-your-repository/caching</a>, <a href="https://github.com/vercel/turborepo/discussions/7256">github.com/vercel/turborepo/discussions/7256</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough; GOMAXPROCS=2 for every tool. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-check-run.py">js-check-run.py</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-check-turbo-repro.sh">js-check-turbo-repro.sh</a>.</p>
+</details>
+
+<h2 id="nx">Nx</h2>
+<p class="meta"><code>nx run-many -t build</code>, version 24.2.1</p>
+<p><strong>What to do.</strong> Give each terminal a git worktree of its own; if a cached output looks incomplete, run <code>nx reset</code> and build again.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Outputs and restored outputs were right; started together, the two worktrees built nearly everything twice (15 or 16 of 16 build scripts).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>3 of 10 rounds bad</span></td><td>No waiting and no message: both build the same package. When the build script begins by deleting dist, in 3 of 10 rounds one run failed and the other stored an incomplete dist with exit code 0, which later runs restore from the cache, also in another git worktree (one trial). With a build script that doesn’t delete dist: 0 of 10.</td></tr>
+<tr><th scope="row">Beside it: <code>nx run-many -t test</code>, where test needs build</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>3 of 10 rounds bad</span></td><td>It builds the same packages again; in 3 of 10 rounds runs failed and an incomplete dist came into the cache.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<p>It comes from the project’s own build script (Node’s fs.rmSync), shown in Nx’s output.</p>
+<pre class="says"><code>Error: ENOTEMPTY, Directory not empty: 'dist'</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Worktrees: 0 of 10 rounds bad. <code>nx reset</code> and a new build repaired the cache in 5 of 5 trials; <code class="flag">--skip-nx-cache</code> did not (0 of 5).</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.nx/workspace-data</code> (one daemon for each folder, about 285 MB); the cache (also between git worktrees of one repository); the dist folders.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>In the source, a second run waits for or joins a task of another run only for continuous tasks such as servers.</li>
+<li>In the source, the shared cache of worktrees lies below <code>~/.nx</code>. That a second worktree gets its cache hits from the first was seen in two trials.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://nx.dev/docs/reference/nx-daemon">nx.dev/docs/reference/nx-daemon</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough; GOMAXPROCS=2 for every tool. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-check-run.py">js-check-run.py</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/js-check-nx-repro.sh">js-check-nx-repro.sh</a>.</p>
+</details>
+
+<h2 id="how-to-read">How to read this</h2>
+<p>Each round started two commands at the same moment or shortly after each other, on one Mac that was busy with other work, with small projects. We compared exit codes and results with a run alone. “None of 10 rounds bad” means that we didn’t see it fail. It is no promise: a fault that shows in one of ten pairs stays hidden in 10 rounds one time in three. Nothing here was tried on Linux or Windows.</p>
+<p><a href="/loadcap/run-two-at-once/">All tools in one table</a>, with <a href="/loadcap/run-two-at-once/#how-we-measured">how we measured and what we didn’t</a>. The numbers of this page are in <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/tsc-eslint-turbo-nx.json">tsc-eslint-turbo-nx.json</a>. If one is wrong, or your version behaves differently, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">change it there</a>.</p>
+
+<p>More on this: <a href="/loadcap/typescript-eslint-memory-worktrees/">How much memory tsc and ESLint need in several worktrees</a>, <a href="/loadcap/monorepo-concurrency-turbo-nx-pnpm/">Turborepo, Nx and pnpm: limit tasks across all terminals</a>, <a href="/loadcap/shared-build-cache-git-worktrees/">Share a build cache between git worktrees without wrong results</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Mostly you don’t need it here: a folder, a port or an output of its own solves the problem. If two commands must share a folder, <a href="/loadcap/run-two-at-once/#loadcap">loadcap can make them take turns</a>, and so can a lock file. It doesn’t know what a tool shares, and it can’t hold back a command that was started without it.</p>
+</section>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

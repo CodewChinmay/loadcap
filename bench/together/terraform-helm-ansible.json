@@ -1,0 +1,460 @@
+{
+ "name": "Terraform, OpenTofu, Helm, Ansible, act",
+ "title": "Terraform, Helm, Ansible and act twice at once, measured",
+ "heading": "Can two Terraform, Helm or Ansible runs happen at once?",
+ "description": "A second Terraform apply stops at the state lock, Helm refuses a second upgrade, and ansible-galaxy can leave a broken collection behind.",
+ "answer": [
+  "In two folders with local state, Terraform and OpenTofu don’t disturb each other. In one folder the second `apply` stops at the state lock; `-lock-timeout=60s` makes it wait. For Helm the release counts, not the folder: a second run for the same release stops with an error.",
+  "Two traps come without an error: a workspace chosen with `workspace select` holds for every terminal in that folder, and of two `ansible-galaxy collection install` into one folder, the one that reports success can leave files missing."
+ ],
+ "related": [],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "Terraform",
+   "version": "1.17.3",
+   "command": "terraform init, terraform apply",
+   "do": "Pass `-lock-timeout=60s` so that the second apply waits, and set `TF_WORKSPACE` in each terminal instead of using `workspace select`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Without a shared plugin cache, init and apply in two folders with local state don't disturb each other (10 rounds of each).",
+    "rounds": 20,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "The second apply stops at once because the first holds the state lock; it does not wait. Two inits in one folder worked (0 of 10 rounds bad).",
+    "rounds": 10,
+    "bad": 10
+   },
+   "beside": [
+    {
+     "with": "`terraform init` in two folders with one empty `TF_PLUGIN_CACHE_DIR`",
+     "verdict": "wrong-result",
+     "says": "Both inits say success, but afterwards one folder is unusable: its plugin does not match its lock file, or is reported missing or corrupted.",
+     "rounds": 10,
+     "bad": 2
+    },
+    {
+     "with": "`terraform init` in two new folders (no `.terraform.lock`.hcl) with one filled `TF_PLUGIN_CACHE_DIR`",
+     "verdict": "wrong-result",
+     "says": "Both say success, one folder is unusable afterwards; in the later 20 rounds a new init in that folder repaired it every time (4 of 4).",
+     "rounds": 30,
+     "bad": 8
+    },
+    {
+     "with": "`terraform init` of a new folder beside `terraform apply` in another, one filled `TF_PLUGIN_CACHE_DIR`",
+     "verdict": "breaks",
+     "says": "The apply can fail because init writes the provider again while it is started ('Unrecognized remote plugin message').",
+     "rounds": 10,
+     "bad": 1
+    },
+    {
+     "with": "`terraform plan` beside `terraform apply`, same folder",
+     "verdict": "breaks",
+     "says": "plan stops at once at the state lock; with `-lock=false` it ran (0 of 10 bad).",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`terraform output` or `terraform validate` beside `terraform apply`, same folder",
+     "verdict": "safe",
+     "says": "Both answered while the apply ran (10 rounds each).",
+     "rounds": 20,
+     "bad": 0
+    },
+    {
+     "with": "`terraform workspace select dev` + apply beside `terraform workspace select prod` + apply, same folder",
+     "verdict": "wrong-result",
+     "says": "The chosen workspace belongs to the folder, not to the terminal: with prod selected between the first terminal's select and its apply, the values meant for dev were applied to prod, with exit code 0; the second apply stopped at the lock. The order was arranged by the test.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "two `terraform apply` with `-lock=false`, same folder",
+     "verdict": "wrong-result",
+     "says": "Both say success; one of the two created resources is missing from the state.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`terraform apply` after an apply that was killed (`SIGKILL`), local state",
+     "verdict": "safe",
+     "says": "`.terraform.tfstate.lock`.info stays behind, but the next apply works. The provider plugin of the killed run goes on running until somebody ends it (seen after every killed run).",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "Error: Error acquiring the state lock\nError message: resource temporarily unavailable"
+   ],
+   "tried": "`-lock-timeout=60s`: 0 of 10 bad, the second apply waited (5.6 s against 2.6 s). `TF_WORKSPACE`: 0 of 10 bad. Plugin cache filled once and `.terraform.lock`.hcl present in both folders: 0 of 10 bad, two inits in 0.34 s instead of 1.75 s.",
+   "shares": [
+    "`terraform.tfstate` and its lock (per folder and workspace)",
+    "`.terraform/environment` (the chosen workspace)",
+    "`TF_PLUGIN_CACHE_DIR`, if set"
+   ],
+   "read": [
+    "The documentation recommends `TF_WORKSPACE` only for non-interactive use.",
+    "The documentation says that the plugin cache directory is not guaranteed to be concurrency safe (config-file page).",
+    "Open request for a safe cache: https://github.com/hashicorp/terraform/issues/31964. People report 'text file busy' there; it did not appear in these rounds.",
+    "Remote backends, their locks and force-unlock were not tried."
+   ],
+   "again": "Version 1.17.2. Filled cache, no lock file: 2 of 15 rounds; workspace: 3 of 3, with `TF_WORKSPACE` 0 of 3; plugin left after a kill: 3 of 3.",
+   "docs": [
+    "https://developer.hashicorp.com/terraform/cli/config/config-file",
+    "https://developer.hashicorp.com/terraform/cli/config/environment-variables",
+    "https://developer.hashicorp.com/terraform/cli/commands/apply",
+    "https://developer.hashicorp.com/terraform/language/state/locking"
+   ],
+   "scripts": [
+    "scripts/infra-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "OpenTofu",
+   "version": "1.13.14",
+   "command": "tofu init, tofu apply",
+   "do": "Pass `-lock-timeout=60s` so that the second apply waits, and set `TF_WORKSPACE` in each terminal instead of using `workspace select`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Without a shared plugin cache, init and apply in two folders with local state don't disturb each other (10 rounds of each).",
+    "rounds": 20,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "The second apply stops at once because the first holds the state lock; it does not wait. Two inits in one folder worked (0 of 10 rounds bad).",
+    "rounds": 10,
+    "bad": 10
+   },
+   "beside": [
+    {
+     "with": "`tofu init` in two folders with one empty `TF_PLUGIN_CACHE_DIR`",
+     "verdict": "safe",
+     "says": "No failed init and no unusable folder.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`tofu init` in two new folders (no `.terraform.lock`.hcl) with one filled `TF_PLUGIN_CACHE_DIR`",
+     "verdict": "safe",
+     "says": "No failed init and no unusable folder.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`tofu init` of a new folder beside `tofu apply` in another, one filled `TF_PLUGIN_CACHE_DIR`",
+     "verdict": "safe",
+     "says": "Not a single failure.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`tofu plan` beside `tofu apply`, same folder",
+     "verdict": "breaks",
+     "says": "plan stops at once at the state lock; with `-lock=false` it ran (0 of 10 bad).",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`tofu output` or `tofu validate` beside `tofu apply`, same folder",
+     "verdict": "safe",
+     "says": "Both answered while the apply ran (10 rounds each).",
+     "rounds": 20,
+     "bad": 0
+    },
+    {
+     "with": "`tofu workspace select dev` + apply beside `tofu workspace select prod` + apply, same folder",
+     "verdict": "wrong-result",
+     "says": "The chosen workspace belongs to the folder, not to the terminal: with prod selected between the first terminal's select and its apply, the values meant for dev were applied to prod, with exit code 0; the second apply stopped at the lock. The order was arranged by the test.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "two `tofu apply` with `-lock=false`, same folder",
+     "verdict": "wrong-result",
+     "says": "Both say success; one of the two created resources is missing from the state.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`tofu apply` after an apply that was killed (`SIGKILL`), local state",
+     "verdict": "safe",
+     "says": "`.terraform.tfstate.lock`.info stays behind, but the next apply works. The provider plugin of the killed run goes on running until somebody ends it (seen after every killed run).",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "Error: Error acquiring the state lock\nError message: resource temporarily unavailable"
+   ],
+   "tried": "`-lock-timeout=60s`: 0 of 10 bad, the second apply waited (5.4 s against 2.4 s). `TF_WORKSPACE`: 0 of 10 bad. Plugin cache filled once and `.terraform.lock`.hcl present in both folders: 0 of 10 bad, two inits in 0.05 s instead of 1.48 s.",
+   "shares": [
+    "`terraform.tfstate` and its lock (per folder and workspace)",
+    "`.terraform/environment` (the chosen workspace)",
+    "`TF_PLUGIN_CACHE_DIR`, if set"
+   ],
+   "read": [
+    "The documentation says that the plugin cache makes a best effort to be concurrency safe with file locks, with guarantees that depend on system and file system.",
+    "Remote backends, their locks and force-unlock were not tried."
+   ],
+   "again": "Filled cache, no lock file: 0 of 15 rounds; plugin left after a kill: 3 of 3.",
+   "docs": [
+    "https://opentofu.org/docs/cli/config/config-file/"
+   ],
+   "scripts": [
+    "scripts/infra-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Helm",
+   "version": "4.3.3",
+   "command": "helm upgrade --install",
+   "do": "Let only one run at a time touch a release (one lock around the command); if the message stays although nothing runs, use `helm rollback`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Two different releases, installed or upgraded at the same time in one namespace, were both complete (20 rounds of each).",
+    "rounds": 40,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "Two runs for the same release: one succeeds, the other stops at once with an error and does not wait. The objects in the cluster matched the winner. The folder does not matter, the release name does.",
+    "rounds": 20,
+    "bad": 20
+   },
+   "beside": [
+    {
+     "with": "two `helm upgrade` of an existing release",
+     "verdict": "breaks",
+     "says": "One stops with 'release: already exists', although it is an upgrade; when the second starts 0.2 s later it is mostly 'another operation ... is in progress' (12 of 20).",
+     "rounds": 40,
+     "bad": 40
+    },
+    {
+     "with": "`helm upgrade` after one that was killed (`SIGKILL`)",
+     "verdict": "breaks",
+     "says": "The release stays in pending-upgrade and the next upgrade refuses; after `helm rollback`, upgrades worked again (20 of 20).",
+     "rounds": 20,
+     "bad": 20
+    },
+    {
+     "with": "two `helm repo add` with different names",
+     "verdict": "safe",
+     "says": "Both names were in the list.",
+     "rounds": 20,
+     "bad": 0
+    },
+    {
+     "with": "two `helm repo update`, `helm show chart` beside them",
+     "verdict": "safe",
+     "says": "No command failed.",
+     "rounds": 20,
+     "bad": 0
+    },
+    {
+     "with": "two `helm dependency update`, two folders or the same folder",
+     "verdict": "safe",
+     "says": "All ten charts were there and `helm template` worked (20 rounds of each).",
+     "rounds": 40,
+     "bad": 0
+    },
+    {
+     "with": "two `helm dependency build`, same folder",
+     "verdict": "safe",
+     "says": "All ten charts were there.",
+     "rounds": 20,
+     "bad": 0
+    },
+    {
+     "with": "`helm template` beside `helm dependency build`, same folder",
+     "verdict": "breaks",
+     "says": "Rarely, template stumbles over the temporary folder of the other command: 'lstat `.../tmpcharts-6295`: no such file or directory'. template ran again and again during each build.",
+     "rounds": 20,
+     "bad": 1
+    }
+   ],
+   "messages": [
+    "Error: release: already exists",
+    "Error: UPGRADE FAILED: release: already exists",
+    "Error: UPGRADE FAILED: another operation (install/upgrade/rollback) is in progress"
+   ],
+   "tried": "Both commands through one lock (lockf on macOS): 0 of 20 bad, 0.82 s for both.",
+   "shares": [
+    "the release in the cluster (Secrets in its namespace)",
+    "`repositories.yaml` and the repository cache",
+    "charts/ and tmpcharts-<pid> in the chart folder"
+   ],
+   "read": [
+    "Measured against a Kubernetes 1.38.0 API server without nodes, with charts of 40 ConfigMaps (150 for the killed upgrade): no hooks, no `--wait`, no real workloads.",
+    "Open issue about tmpcharts folders inside one process: https://github.com/helm/helm/issues/32532"
+   ],
+   "again": "Two upgrades of one release: 4 of 4 failed; after a kill: 4 of 4; two releases: 0 of 8.",
+   "docs": [
+    "https://helm.sh/docs/helm/helm_upgrade/",
+    "https://helm.sh/docs/helm/helm_rollback/"
+   ],
+   "scripts": [
+    "scripts/infra-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Ansible",
+   "version": "ansible-core 2.22.1",
+   "command": "ansible-playbook, ansible-galaxy collection install",
+   "do": "Install collections into a folder of the project (`-p ./collections`), and put one lock around playbooks that change the same computer.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Two playbooks that change different files on this computer, and two collection installs into different folders, were complete (20 rounds of each).",
+    "rounds": 40,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "wrong-result",
+    "says": "Two `ansible-galaxy collection install` into one collections folder, as with the default `~/.ansible/collections`: one stops with 'Unexpected Exception', and the one that says 'was installed successfully' usually leaves a collection with missing files.",
+    "rounds": 20,
+    "bad": 17
+   },
+   "beside": [
+    {
+     "with": "two playbooks with `lineinfile` on the same file",
+     "verdict": "wrong-result",
+     "says": "Both report success, but lines are missing afterwards; mostly 11 to 16 of 20 lines were left.",
+     "rounds": 20,
+     "bad": 19
+    },
+    {
+     "with": "two `ansible-galaxy collection install --force`, same folder",
+     "verdict": "breaks",
+     "says": "One always stops with 'Unexpected Exception, this is probably a bug'; in 6 of 20 rounds files were missing as well.",
+     "rounds": 20,
+     "bad": 20
+    },
+    {
+     "with": "`ansible-playbook` beside `ansible-galaxy collection install --force` of a collection it uses",
+     "verdict": "breaks",
+     "says": "The playbook fails because a role is gone for a moment ('The role ... was not found').",
+     "rounds": 20,
+     "bad": 18
+    }
+   ],
+   "messages": [
+    "[ERROR]: Unexpected Exception, this is probably a bug: [Errno 2] No such file or directory: '<path>/ansible_collections/<namespace>/<name>'"
+   ],
+   "tried": "Separate folders with `-p`: 0 of 20 bad. Two installs through one lock (lockf): 0 of 20 bad. Two playbooks through one lock: 20 of 20 lines in 20 of 20 rounds, 6.7 s instead of 2.6 s.",
+   "shares": [
+    "`~/.ansible/collections`",
+    "the files on the managed computer"
+   ],
+   "read": [
+    "The documentation of ansible-galaxy says: 'None of the CLI tools are designed to run concurrently with themselves. Use an external scheduler and/or locking to ensure there are no clashing operations.' The project closed https://github.com/ansible/ansible/issues/77593 with the decision not to solve it in the program but in the documentation.",
+    "Measured with a collection of 300 small roles from a local archive; managed computers over SSH and role installs were not tried."
+   ],
+   "again": "Two installs into one folder: 8 of 8 rounds bad, files missing in 5; `lineinfile`: 5 of 5.",
+   "docs": [
+    "https://docs.ansible.com/ansible/latest/cli/ansible-galaxy.html"
+   ],
+   "scripts": [
+    "scripts/infra-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "act",
+   "version": "0.2.99",
+   "command": "act push -P ubuntu-latest=-self-hosted",
+   "do": "Give each run its own `--action-cache-path`, and its own `--artifact-server-port` if you use the artifact server.",
+   "two_folders": {
+    "verdict": "breaks",
+    "says": "When both use the same action that is already in the cache, one run now and then stops with 'Error: EOF' or 'Error: reference not found'. Workflows without 'uses' never failed (12 rounds).",
+    "rounds": 27,
+    "bad": 5
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "The same failure as in two folders, with an action that is already in the cache. A workflow without 'uses' ran twice in one folder without trouble, with and without `--bind` (12 rounds of each).",
+    "rounds": 40,
+    "bad": 16
+   },
+   "beside": [
+    {
+     "with": "two runs, the action not downloaded yet",
+     "verdict": "breaks",
+     "says": "Fails with 'packfile not found', 'worktree contains unstaged changes' or a missing tmp_pack file; the next run alone works.",
+     "rounds": 12,
+     "bad": 3
+    },
+    {
+     "with": "two runs with `--artifact-server-path` and the same port",
+     "verdict": "breaks",
+     "says": "The second stops with 'bind: address already in use'; the default port is 34567 for every run.",
+     "rounds": 12,
+     "bad": 12
+    }
+   ],
+   "messages": [
+    "Error: EOF"
+   ],
+   "tried": "Own `--action-cache-path`: 0 of 12 bad. `--use-new-action-cache`: 0 of 12 bad. Own `--artifact-server-port`: 0 of 12 bad. `--action-offline-mode` does not help: 5 of 12 bad.",
+   "shares": [
+    "`~/.cache/act` (clones of the actions)",
+    "port 34567 (only with `--artifact-server-path`)"
+   ],
+   "read": [
+    "`--action-cache-path`, `--use-new-action-cache` and `--artifact-server-port` come from `act --help`; the user guide linked here explains the settings file, `--action-offline-mode` and the artifact server.",
+    "All runs were directly on the computer (`-self-hosted`); nothing was run in containers.",
+    "With Docker, the container name is made from the names of workflow and job only (`run_context.go`, v0.2.99), so two worktrees use the same name; reported in https://github.com/nektos/act/issues/6061 and https://github.com/nektos/act/issues/6258."
+   ],
+   "again": "Cached action in two folders: 1 of 15 pairs (counted in the 27 above); own `--action-cache-path`: 0 of 10.",
+   "docs": [
+    "https://nektosact.com/usage/index.html",
+    "https://nektosact.com/usage/runners.html"
+   ],
+   "scripts": [
+    "scripts/infra-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Docker Compose",
+   "version": "not run",
+   "command": "docker compose up",
+   "do": "Give each worktree its own project name (`-p` or `COMPOSE_PROJECT_NAME`), don't set `container_name`, and publish only the container port so that Docker picks a free host port.",
+   "two_folders": {
+    "verdict": "unknown",
+    "says": "Not measured. By the documentation, the project name comes from the folder name, so two worktrees with different folder names are separate projects."
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Not measured."
+   },
+   "tried": "None: Docker was not run for this entry.",
+   "shares": [
+    "fixed host ports such as 8000:8000",
+    "`container_name`",
+    "the project name, if the Compose file sets name:"
+   ],
+   "read": [
+    "Order of the project name: `-p`, `COMPOSE_PROJECT_NAME`, name: in the file, folder name.",
+    "up on existing containers whose configuration or image changed stops and recreates them.",
+    "With only the container port given, a free host port is allocated automatically.",
+    "Cache mounts: `sharing=locked` makes parallel builds wait for each other, `sharing=private` gives each its own.",
+    "`max-parallelism` in `buildkitd.toml` limits the parallel steps of a builder."
+   ],
+   "docs": [
+    "https://docs.docker.com/compose/how-tos/project-name/",
+    "https://docs.docker.com/reference/compose-file/services/",
+    "https://docs.docker.com/reference/compose-file/workload-spec/",
+    "https://docs.docker.com/reference/cli/docker/compose/up/",
+    "https://docs.docker.com/reference/dockerfile/",
+    "https://docs.docker.com/build/buildkit/configure/"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  }
+ ]
+}

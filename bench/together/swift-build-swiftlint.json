@@ -1,0 +1,331 @@
+{
+ "name": "swift build, swift test, SwiftLint, SwiftFormat",
+ "title": "Two swift build or swift test runs at once, and SwiftLint",
+ "heading": "Can two swift build commands run at the same time?",
+ "description": "In one folder the second waits, unless its TMPDIR is another one: then one build failed in 20 of 20 rounds. SwiftLint’s cache can hide a new error.",
+ "answer": [
+  "Yes. In two folders both build at once. In one folder the second waits, also while tests of the first are running.",
+  "But the lock lies in `TMPDIR`. Two terminals with different values don’t see each other’s lock, and with an empty `.build` folder one of the two builds failed in 20 of 20 rounds. A sandboxed coding agent can have such a value of its own."
+ ],
+ "related": [
+  "xcodebuild-parallel-agents"
+ ],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "swift build",
+   "version": "6.4.4",
+   "command": "swift build",
+   "do": "Work in two folders, or give the second build `--scratch-path .build-two`; make sure that commands in one folder have the same `TMPDIR`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both build at the same time without waiting, also with empty caches: 14 s together, 25 s one after the other. A small change: 2.2 s against 4.6 s.",
+    "rounds": 20,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "waits",
+    "says": "The second one says so after about half a second and waits until the first has finished; then it has almost nothing left to do (12.5 s against 11.8 s for the first).",
+    "rounds": 20,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`swift build -c release`",
+     "verdict": "waits",
+     "says": "Debug and release share one lock: the release build starts when the debug build is done (20 s together).",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`swift test`",
+     "verdict": "waits",
+     "says": "The lock is held while the tests run, not only while they are built: a build that takes 1.3 s alone took 3.9 s beside a test run that sleeps 3 s.",
+     "rounds": 20,
+     "bad": 0
+    },
+    {
+     "with": "`swift run` (a program that goes on running)",
+     "verdict": "safe",
+     "says": "The lock is free as soon as the program has started; a build beside it doesn't wait.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`swift build --show-bin-path`, `swift package describe --type json`",
+     "verdict": "waits",
+     "says": "Even these wait for the whole build. The message goes to stderr, so output read by scripts stays clean.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`swift build` with another `TMPDIR`, `.build` empty",
+     "verdict": "breaks",
+     "says": "No waiting and no message: one of the two builds failed every time. The lock file lies in `$TMPDIR`, so two values mean two locks. With a new package without dependencies: 17 of 20 rounds failed, 7 of them with a segmentation fault of `swift build`; 0 of 20 with the same `TMPDIR`.",
+     "rounds": 20,
+     "bad": 20
+    },
+    {
+     "with": "`swift build` with another `TMPDIR`, `.build` filled, one file changed",
+     "verdict": "unknown",
+     "says": "Neither waited, and nothing went wrong in 10 rounds. The lock was missing here too.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`swift build` in a second folder with another `TMPDIR`, caches empty",
+     "verdict": "safe",
+     "says": "Both builds are right, but one prints \"skipping cache due to an error\" and fetches the package again for itself.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`swift build --ignore-lock` (hidden option)",
+     "verdict": "breaks",
+     "says": "One of the two failed in every round, mostly with \"database is locked\".",
+     "rounds": 10,
+     "bad": 10
+    }
+   ],
+   "messages": [
+    "Another instance of SwiftPM (PID: 12345) is already running using '/path/to/package/.build', waiting until that process has finished execution...",
+    "error: unable to attach DB: error: accessing build database \"<path>/build.db\": database is locked Possibly there are two concurrent builds running in the same filesystem location.",
+    "error: unable to attach DB: unable to initialize database (database is locked)"
+   ],
+   "tried": "`--scratch-path .build-two` in the same folder: no waiting, 13.1 s for both together, 0 of 10 rounds bad. Same `TMPDIR` for both: 0 of 20 rounds bad instead of 17 of 20.",
+   "shares": [
+    "`<package>/.build` (one lock for debug, release, test and package commands)",
+    "`$TMPDIR/<path of .build>.lock` (the lock itself)",
+    "`~/Library/Caches/org.swift.swiftpm` (fetched packages, manifests)"
+   ],
+   "read": [
+    "The number of the other process is missing from the message when `.build` didn't exist before (seen in the trials, cause read in the source).",
+    "SourceKit-LSP keeps its own index build, separate from the one of `swift build`: https://github.com/swiftlang/sourcekit-lsp/blob/main/Documentation/Enable%20Experimental%20Background%20Indexing.md"
+   ],
+   "notes": [
+    "Measured with: `--disable-sandbox -j 2`, 60 source files and one package fetched from a server on the same computer"
+   ],
+   "again": "another `TMPDIR` failed in 10 of 10 rounds, the same `TMPDIR` waited in 10 of 10, a build waited for the tests in 10 of 10 (3.2 s instead of 0.8 s).",
+   "docs": [
+    "https://docs.swift.org/latest/documentation/packagemanagerdocs/swiftbuild",
+    "https://github.com/swiftlang/swift-package-manager/blob/swift-6.4.4-RELEASE/Sources/CoreCommands/SwiftCommandState.swift",
+    "https://github.com/swiftlang/swift-package-manager/issues/8528"
+   ],
+   "scripts": [
+    "scripts/swift-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "swift test",
+   "version": "6.4.4",
+   "command": "swift test",
+   "do": "Long tests block every build in that folder: use a second worktree or `--scratch-path` for them.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both test runs go on at the same time, each finds its own code: 5.4 s together, 10.5 s one after the other.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Not measured as a pair. It takes the same lock as `swift build`, which waited in 10 of 10 rounds."
+   },
+   "beside": [
+    {
+     "with": "`swift build`",
+     "verdict": "waits",
+     "says": "The build waits until the tests have finished, not only until they are built.",
+     "rounds": 20,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "Another instance of SwiftPM (PID: 12345) is already running using '/path/to/package/.build', waiting until that process has finished execution..."
+   ],
+   "tried": "`--scratch-path` was tried with `swift build` only (0 of 10 rounds bad).",
+   "shares": [
+    "`<package>/.build` (the lock)",
+    "whatever the tests use themselves: ports, files"
+   ],
+   "notes": [
+    "Measured with: one XCTest test that sleeps 3 s"
+   ],
+   "docs": [
+    "https://github.com/swiftlang/swift-package-manager/blob/main/Sources/PackageManagerDocs/Documentation.docc/SwiftTest.md",
+    "https://github.com/swiftlang/swift-package-manager/blob/swift-6.4.4-RELEASE/Sources/CoreCommands/SwiftCommandState.swift"
+   ],
+   "scripts": [
+    "scripts/swift-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "SwiftLint",
+   "version": "0.65.1",
+   "command": "swiftlint lint",
+   "do": "Where files change while it runs, and in CI, use `--no-cache`; let only one command at a time repair files.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Same findings as alone.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Same findings as alone, and the shared cache still works afterwards.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "an editor or agent saving the same files",
+     "verdict": "wrong-result",
+     "says": "A file saved while it is being linted can get its old findings stored under its new date. In 15 of 20 rounds later runs, alone, missed errors in up to 19 of 150 files; with repaired files, 12 of 20 rounds kept reporting old errors. It stays so until the file is saved again.",
+     "rounds": 40,
+     "bad": 27
+    },
+    {
+     "with": "`swiftformat .`",
+     "verdict": "safe",
+     "says": "Not reproduced in 10 rounds: later findings were the same as without the cache.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`swiftlint lint --fix`, twice in one folder",
+     "verdict": "wrong-result",
+     "says": "Each undoes part of the repairs of the other: about 15 of 150 files (median) ended in a mixture that neither run alone gives, for example with a removed duplicate import back again, and 3 of 60 runs were aborted (exit 134). The mixtures still looked like valid code. Running it again repaired most files, not all.",
+     "rounds": 30,
+     "bad": 30
+    },
+    {
+     "with": "`swiftlint lint --fix`, in two folders",
+     "verdict": "safe",
+     "says": "Same files as alone.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "tried": "`--no-cache`: nothing is stored, and 0 of 20 rounds were bad. With the date read before linting (a change to SwiftLint, tried in a build of its own): the one-file case is right in all 5 runs instead of wrong in all 5.",
+   "shares": [
+    "`~/Library/Caches/SwiftLint` (cache, one file per configuration and folder)"
+   ],
+   "read": [
+    "The README says nothing on running it twice; its lines on a cache are about remote configurations.",
+    "On Linux the cache is in `/var/tmp/SwiftLint`."
+   ],
+   "notes": [
+    "Measured with: 150 files of 250 lines or more"
+   ],
+   "again": "old findings kept in 8 of 10 and 8 of 10 rounds, with `--no-cache` 0 of 10; the steps with one big file showed it in 11 of 12 tries.",
+   "docs": [
+    "https://github.com/realm/SwiftLint/blob/0.65.1/Source/SwiftLintFramework/Models/LinterCache.swift"
+   ],
+   "scripts": [
+    "scripts/swift-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "SwiftFormat",
+   "version": "0.64.8",
+   "command": "swiftformat .",
+   "do": "Run formatter and linter one after the other, for example `swiftformat . && swiftlint lint --fix`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Same files as alone, although both share one cache file.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Same files as after one run; the work is done twice.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`swiftlint lint --fix`",
+     "verdict": "wrong-result",
+     "says": "In every round some of the 150 files (median 18, at most 19) kept the changes of only one of the two tools; both said success (exit 0).",
+     "rounds": 30,
+     "bad": 30
+    }
+   ],
+   "tried": "Running both once more, one after the other, repaired all files in 30 of 30 rounds.",
+   "shares": [
+    "`~/Library/Caches/com.charcoaldesign.swiftformat` (one cache file for all projects)"
+   ],
+   "read": [
+    "The cache is read at the start and written at the end, so of two runs the last one's entries stay (source); `--cache` <path> gives each project its own."
+   ],
+   "notes": [
+    "Measured with: 150 files"
+   ],
+   "again": "beside `swiftlint lint --fix` 10 of 10 rounds, median 18 files.",
+   "docs": [
+    "https://github.com/swiftformat/SwiftFormat#cache"
+   ],
+   "scripts": [
+    "scripts/swift-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "swift format",
+   "version": "6.4.4 (part of the toolchain)",
+   "command": "swift format -i -r -p .",
+   "do": "Nothing to set.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Same files as alone.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Same files as after one run.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "notes": [
+    "Measured with: 150 files"
+   ],
+   "docs": [
+    "https://github.com/swiftlang/swift-format"
+   ],
+   "scripts": [
+    "scripts/swift-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "xcodebuild",
+   "version": "not run, documentation only",
+   "command": "xcodebuild build / test",
+   "do": "Give each run its own `-derivedDataPath` (documented as the option that chooses the folder; not tried here).",
+   "two_folders": {
+    "verdict": "unknown",
+    "says": "Not measured."
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Not measured."
+   },
+   "shares": [
+    "`DerivedData`",
+    "simulators"
+   ],
+   "read": [
+    "`-derivedDataPath` \"overrides the folder that should be used for derived data\"; `-parallel-testing-worker-count` and `-maximum-concurrent-test-simulator-destinations` limit the test runners and simulators (manual page).",
+    "The build engine that `swift build` uses says \"Possibly there are two concurrent builds running in the same filesystem location\" when its database is locked: https://github.com/swiftlang/swift-llbuild/blob/main/lib/Core/SQLiteBuildDB.cpp"
+   ],
+   "docs": [
+    "https://keith.github.io/xcode-man-pages/xcodebuild.1.html"
+   ],
+   "system": "documentation only"
+  }
+ ]
+}

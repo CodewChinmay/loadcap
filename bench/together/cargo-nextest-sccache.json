@@ -1,0 +1,343 @@
+{
+ "name": "Cargo, nextest, sccache, rust-analyzer",
+ "title": "Two cargo build or cargo test runs at once, measured",
+ "heading": "Can two Cargo commands run at the same time?",
+ "description": "In one folder the second waits. In two worktrees with one shared target folder, cargo test reported success for a broken test, 10 of 10 times.",
+ "answer": [
+  "Yes. In one folder the second waits until the first has compiled. Two worktrees that each have their own `target` folder don’t get in each other’s way.",
+  "The trap is a shared target folder, through `CARGO_TARGET_DIR` or `build.build-dir`: a worktree with a broken test reported success in 10 of 10 rounds, because Cargo ran the other worktree’s tests."
+ ],
+ "related": [
+  "cargo-build-directory-lock",
+  "codex-worktrees-cargo-target",
+  "rust-linker-out-of-memory"
+ ],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "Cargo",
+   "version": "1.101.0",
+   "command": "cargo build / cargo test",
+   "do": "Give each worktree its own target folder (the default: unset `CARGO_TARGET_DIR` and `build.build-dir`), and in one folder give a second build beside running tests its own with `--target-dir target/second`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "With each folder's own target (the default) both built and tested their own code; they only wait for each other for moments while the package cache is locked.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "waits",
+    "says": "The second one waits until the first has finished compiling, then goes on; there was no time limit in our waits of about 2.5 seconds, and the tests of both then run at the same time.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`cargo test` in a second worktree, both with one `CARGO_TARGET_DIR`",
+     "verdict": "wrong-result",
+     "says": "The second worktree compiled nothing, ran the first worktree's tests and reported success although its own test was broken; the same without any overlap (10 of 10). It happens as long as the second worktree's files were last saved before the first one's build; a file saved after it is compiled, and then the first worktree gets the second one's code (one trial).",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`cargo test` in a second worktree, both with one `build.build-dir`",
+     "verdict": "wrong-result",
+     "says": "Separate target folders do not help when the build-dir is shared: the broken test passed again.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`cargo run` in a second worktree, both with one `CARGO_TARGET_DIR`",
+     "verdict": "wrong-result",
+     "says": "One of the two printed the other worktree's program, exit code 0. The same condition as above.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`cargo build --features X` while `cargo test` runs",
+     "verdict": "breaks",
+     "says": "Cargo gives up the lock when the tests start, so the build replaces `target/debug/<program>` and a test that starts the program gets the other build.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`cargo clippy` beside `cargo build`",
+     "verdict": "waits",
+     "says": "Same lock: clippy started compiling when the build was over.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`cargo build --release` beside `cargo build`",
+     "verdict": "safe",
+     "says": "Debug and release have separate locks and ran at the same time (2.6 s for both, 2 s of it a sleeping build script in each).",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`cargo clean` while `cargo build` runs",
+     "verdict": "breaks",
+     "says": "`cargo clean` did not wait; the build failed.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`cargo clean` while `cargo test` runs",
+     "verdict": "breaks",
+     "says": "`cargo clean` did not wait; the next test program was gone.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`cargo test` in two folders, a test opens a fixed port",
+     "verdict": "breaks",
+     "says": "The tests' own fault, not Cargo's: one of the two runs failed with 'Address already in use'.",
+     "rounds": 10,
+     "bad": 10
+    }
+   ],
+   "messages": [
+    "Blocking waiting for file lock on build directory"
+   ],
+   "tried": "`CARGO_TARGET_DIR` of its own for the second build: 0 of 10 test runs failed instead of 10 of 10. `build.build-dir` with `{workspace-path-hash}`: the broken test was reported in 10 of 10 instead of 0 of 10.",
+   "shares": [
+    "`$CARGO_HOME` (package cache, own lock)",
+    "`target/<profile>` (own lock per profile)",
+    "`target/debug/<program>` (replaced by the last build)"
+   ],
+   "read": [
+    "The wrong result with a shared target folder is known and open: rust-lang/cargo#12516. A Cargo maintainer wrote there on 5 August 2026: \"while the Cargo team tries not to break this workflow, we have not endorsed this\".",
+    "Cargo's changelog: a new layout of the build-dir since 1.100 (12 November 2026).",
+    "Each cargo starts up to as many compilers as there are cores, so two can start twice as many; we ran with one job each."
+   ],
+   "notes": [
+    "Cargo 1.95.0 names the lock 'artifact directory' in the same case, 1.99.1 already 'build directory'; 1.95, 1.99 and 1.100 also passed the broken test (3 of 3 each).",
+    "Short lines about 'package cache' or 'shared package cache' appeared in most runs and lasted a fraction of a second.",
+    "First download of 3 crates and their dependencies into an empty `CARGO_HOME` by two folders at once: 0 of 10 failed, one waits for the other.",
+    "Full project with serde: only 2 rounds, 16 s one after the other, 10 s at once with one job each on a busy computer."
+   ],
+   "docs": [
+    "https://doc.rust-lang.org/cargo/reference/build-cache.html",
+    "https://doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir",
+    "https://github.com/rust-lang/cargo/issues/12516",
+    "https://doc.rust-lang.org/nightly/cargo/CHANGELOG.html"
+   ],
+   "scripts": [
+    "scripts/rust-together.py"
+   ],
+   "system": "macOS 27.2.1, Apple M5 Pro"
+  },
+  {
+   "tool": "cargo install",
+   "version": "1.101.0",
+   "command": "cargo install --path .",
+   "do": "Install from one worktree only, or give each its own place with `--root`.",
+   "two_folders": {
+    "verdict": "wrong-result",
+    "says": "Two worktrees of one project install into the same folder: both report success and the program of whichever finished last stays.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Not measured."
+   },
+   "messages": [
+    "Blocking waiting for file lock on crate metadata"
+   ],
+   "tried": "None tried; `--root` was only used to keep the trial in its own folder.",
+   "shares": [
+    "`$CARGO_HOME/bin`",
+    "`$CARGO_HOME/.crates.toml`"
+   ],
+   "read": [
+    "Two installs of tools from crates.io at once: the cases install-same-tool and install-two-tools are in the script but did not run."
+   ],
+   "docs": [
+    "https://doc.rust-lang.org/cargo/commands/cargo-install.html"
+   ],
+   "scripts": [
+    "scripts/rust-together.py"
+   ],
+   "system": "macOS 27.2.1, Apple M5 Pro"
+  },
+  {
+   "tool": "cargo-nextest",
+   "version": "0.9.155",
+   "command": "cargo nextest run",
+   "do": "Give a second run beside the first its own nextest profile (`--profile second`, with its own `[profile.second.junit]`) if you read the JUnit report.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both ran their own tests in the time of one (1.6 s against 3.2 s one after the other; the tests mostly sleep).",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "waits",
+    "says": "The second waits for Cargo's lock while the first compiles, then both run their tests at the same time.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "a second nextest run with another filter, JUnit report switched on",
+     "verdict": "wrong-result",
+     "says": "Both exit with 0, but only one report is left: they write the same `junit.xml`. A `CARGO_TARGET_DIR` of its own does not change that, the file stays in `<workspace>/target/nextest` (10 of 10).",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`cargo nextest run` in a second worktree, both with one `CARGO_TARGET_DIR`",
+     "verdict": "wrong-result",
+     "says": "As with `cargo test`: the second worktree's broken test passed.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`cargo test` in the same folder",
+     "verdict": "waits",
+     "says": "Waits for the same lock while compiling; both passed.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`cargo build --features X` during the run, `--test-threads 1`",
+     "verdict": "breaks",
+     "says": "A test that starts the program got the other build. With the default number of threads that test was over before the build finished: 0 of 10 failed.",
+     "rounds": 10,
+     "bad": 10
+    }
+   ],
+   "messages": [
+    "Blocking waiting for file lock on build directory"
+   ],
+   "tried": "`--profile second`: both runs found their own report in 10 of 10 rounds; with `CARGO_TARGET_DIR` alone 0 of 10 for one of them.",
+   "shares": [
+    "`target/nextest/<profile>/junit.xml`",
+    "everything cargo shares"
+   ],
+   "read": [
+    "The documentation says that the report is written to `target/nextest/<profile>/junit.xml` \"within the workspace root\", so its place is as designed.",
+    "Test groups limit tests inside one run; we did not check whether two runs know of each other."
+   ],
+   "docs": [
+    "https://nexte.st/docs/machine-readable/junit/",
+    "https://nexte.st/docs/configuration/reference/",
+    "https://nexte.st/docs/configuration/test-groups/"
+   ],
+   "scripts": [
+    "scripts/rust-together.py"
+   ],
+   "system": "macOS 27.2.1, Apple M5 Pro"
+  },
+  {
+   "tool": "sccache",
+   "version": "0.23.0",
+   "command": "cargo build with RUSTC_WRAPPER=sccache",
+   "do": "Let all folders use one server; with `SCCACHE_BASEDIRS` or `SCCACHE_BASEDIRS_GIT_ROOT` also set `SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both use one server (127.0.0.1:4226 unless set otherwise). Eight compiles at the same moment without a running server ended with one server that had counted all eight.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Not measured; Cargo's own lock comes first."
+   },
+   "beside": [
+    {
+     "with": "the same crate in a second folder, `SCCACHE_BASEDIRS_GIT_ROOT=true`, `CARGO_INCREMENTAL=0`",
+     "verdict": "wrong-result",
+     "says": "A crate that reads `env!(\"CARGO_MANIFEST_DIR\")` came from the cache with the first folder's path in it. Without that setting there was no wrong path, but also no cache hit for the project's own crate.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`sccache --stop-server` beside eight tiny compiles",
+     "verdict": "unknown",
+     "says": "No compile failed in 10 rounds, but the compiles are so short that we can't say how many were under way.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "a second server on another port with the same `SCCACHE_DIR`",
+     "verdict": "unknown",
+     "says": "Not reproduced in 10 rounds of 2 x 4 tiny compiles, although the documentation warns of failures.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "tried": "With `SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS` the wrong path appeared in 0 of 10 rounds instead of 10 of 10 (that crate is then compiled again in each folder).",
+   "shares": [
+    "127.0.0.1:4226 (server)",
+    "`~/Library/Caches/Mozilla.sccache` or `~/.cache/sccache`"
+   ],
+   "read": [
+    "The path problem and its setting are described in sccache's `docs/Rust.md`.",
+    "`docs/Local.md`: 'The local storage only supports a single sccache server at a time. Multiple concurrent servers will race and cause spurious build failures.'",
+    "Time saved in a second worktree with many dependencies: not measured.",
+    "Full project, two cold builds at once with no server yet: only 2 rounds, both fine."
+   ],
+   "docs": [
+    "https://github.com/mozilla/sccache/blob/main/docs/Rust.md",
+    "https://github.com/mozilla/sccache/blob/main/docs/Local.md",
+    "https://github.com/mozilla/sccache#sharing-the-cache-between-git-worktrees"
+   ],
+   "scripts": [
+    "scripts/rust-together.py"
+   ],
+   "system": "macOS 27.2.1, Apple M5 Pro"
+  },
+  {
+   "tool": "rust-analyzer",
+   "version": "1.101.0 (rustup component)",
+   "command": "cargo check on save (rust-analyzer's default)",
+   "do": "Set `rust-analyzer.cargo.targetDir` to true if your terminal keeps waiting for the editor; it costs disk space.",
+   "two_folders": {
+    "verdict": "unknown",
+    "says": "Not measured."
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Two editors on one folder: not measured."
+   },
+   "beside": [
+    {
+     "with": "`cargo build` in a terminal, same folder",
+     "verdict": "waits",
+     "says": "The terminal waits for the check that a save started (2.1 s, nearly the whole check).",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "the same with `rust-analyzer.cargo.targetDir = true`",
+     "verdict": "safe",
+     "says": "No waiting line in 10 rounds; the check then fills a second target folder.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "Blocking waiting for file lock on build directory"
+   ],
+   "tried": "`rust-analyzer.cargo.targetDir = true`: waiting in 0 of 10 rounds instead of 10 of 10 (0.0 s instead of 2.1 s).",
+   "shares": [
+    "`target/debug` (Cargo's lock)"
+   ],
+   "read": [
+    "Driven by a small script that speaks the editor protocol, not by a real editor.",
+    "One rust-analyzer needed about 690 MB for this very small project, its peak; two for two folders were not measured."
+   ],
+   "docs": [
+    "https://rust-analyzer.github.io/book/faq.html",
+    "https://rust-analyzer.github.io/book/configuration.html"
+   ],
+   "scripts": [
+    "scripts/rust-together.py"
+   ],
+   "system": "macOS 27.2.1, Apple M5 Pro"
+  }
+ ]
+}

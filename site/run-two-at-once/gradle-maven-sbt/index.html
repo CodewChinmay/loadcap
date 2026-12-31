@@ -1,0 +1,232 @@
+<!doctype html>
+<!-- made by scripts/together.py from bench/together/: change it there -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two Gradle, Maven or sbt builds at once, measured</title>
+<meta name="description" content="In two folders, yes. In one folder a Gradle build failed in 50 of 50 rounds, and after mvn install one worktree can test the other one’s library.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/run-two-at-once/gradle-maven-sbt/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/gradle-maven-sbt/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Two Gradle, Maven or sbt builds at once, measured">
+<meta property="og:description" content="In two folders, yes. In one folder a Gradle build failed in 50 of 50 rounds, and after mvn install one worktree can test the other one’s library.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Can I run two of these at the same time? Measured for npm, cargo, pytest, git and more: works, waits, fails or a wrong result.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Can two Gradle or Maven builds run at the same time?",
+  "description": "In two folders, yes. In one folder a Gradle build failed in 50 of 50 rounds, and after mvn install one worktree can test the other one’s library.",
+  "url": "https://ibrahem-al.github.io/loadcap/run-two-at-once/gradle-maven-sbt/",
+  "image": "https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Can two Gradle or Maven builds run at the same time?</h1>
+<div class="answer">
+<p>In two folders, yes. In one folder, no: at least one of two Gradle builds failed in 50 of 50 rounds, and the folder can stay broken until <code>gradle clean</code>.</p>
+<p>Two things reach across folders. <code>gradle --stop</code> ends the running builds of all of them. And after <code>mvn install</code> in two worktrees, one of them can test the other one’s library.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#gradle">Gradle</a></li>
+<li><a href="#kotlin-gradle-plugin-and-kotlin-daemon">Kotlin (Gradle plugin and Kotlin daemon)</a></li>
+<li><a href="#maven">Maven</a></li>
+<li><a href="#sbt">sbt</a></li>
+<li><a href="#how-to-read">How to read this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="gradle">Gradle</h2>
+<p class="meta"><code>gradle build</code>, version 9.9.4</p>
+<p><strong>What to do.</strong> One folder (git worktree) per build at a time; after two builds collided in one folder run <code>gradle clean</code> once; don’t use <code>gradle --stop</code> while others build.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>Both builds finish with the right jars and all test results. A second daemon is started and both stay in memory. An empty shared <code>GRADLE_USER_HOME</code> filled by both at once was fine too.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>50 of 50 rounds bad</span></td><td>Gradle doesn’t refuse or wait for the whole build: both builds write into the same build folder and at least one failed in each of these rounds. In 23 of them the <code>next build</code> alone failed too, because <code>compileJava</code> was UP-TO-DATE although class files were missing. In a small project without tests and dependencies the later builds even ended with exit 0 and an incomplete result (45 of 54 rounds with the second build 0.1 to 0.2 seconds later).</td></tr>
+<tr><th scope="row">Beside it: <code>gradle --stop</code> in another folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>15 of 15 rounds bad</span></td><td>It stops the daemons of all folders with that Gradle version: the running build in the first folder failed in 15 of 15 rounds.</td></tr>
+<tr><th scope="row">Beside it: <code>gradle --stop</code> in another folder, while the first builds with <code class="flag">--no-daemon</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td><code class="flag">--no-daemon</code> didn’t protect: Gradle started a single-use daemon because of the JVM settings, and <code class="flag">--stop</code> ended it in 10 of 10 rounds.</td></tr>
+<tr><th scope="row">Beside it: <code>gradle test --tests Y</code> (same folder, first runs <code>--tests X</code>)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>Both runs failed in 10 of 10 rounds, also when everything was compiled already.</td></tr>
+<tr><th scope="row">Beside it: <code>gradle clean</code> (same folder)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>clean succeeds, the running tests fail in 10 of 10 rounds; the <code>next build</code> alone works.</td></tr>
+<tr><th scope="row">Beside it: a frozen Gradle (<code>SIGSTOP</code>) in another folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>5 of 5 rounds bad</span></td><td>The build in the second folder waits a minute for a lock in the shared <code>GRADLE_USER_HOME</code> and then fails (5 of 5).</td></tr>
+<tr><th scope="row">Beside it: <code>publishToMavenLocal</code> of the same version from both folders</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>15 of 15 rounds bad</span></td><td>Both use the jar that was written last, so one of the two folders is tested against the other folder’s library (15 of 15).</td></tr>
+<tr><th scope="row">Beside it: a test that opens a fixed port, two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>15 of 15 rounds bad</span></td><td>One of the two fails with java.net.BindException (15 of 15).</td></tr>
+</tbody></table></div>
+<h3>The messages</h3>
+<pre class="says"><code>java.nio.file.NoSuchFileException: .../build/test-results/test/binary/in-progress-results-generic.bin</code></pre>
+<pre class="says"><code>java.io.EOFException</code></pre>
+<pre class="says"><code>java.io.IOException: Unable to delete directory '.../build/classes/java/main'</code></pre>
+<pre class="says"><code>Gradle build daemon has been stopped: stop command received</code></pre>
+<pre class="says"><code>Timeout waiting to lock journal cache (.../.gradle/caches/journal-1). It is currently in use by another process.</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Same folder, second build with its own output (init script that sets <code>layout.buildDirectory</code>) and <code class="flag">--project-cache-dir</code>: 0 of 10 rounds failed. <code>gradle --stop</code> with a daemon registry of its own (<code>GRADLE_OPTS=-Dorg.gradle.daemon.registry.base=&lt;folder&gt;</code>): 0 of 15 builds in the other folder were stopped. <code>gradle clean</code> repaired 6 of 6 stuck folders; a new daemon alone repaired 0 of 6.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>~/.gradle</code> (<code>GRADLE_USER_HOME</code>: caches, daemon registry); the project’s build and <code>.gradle</code> folders; <code>~/.m2/repository</code> with <code>mavenLocal()</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation says the dependency cache may be used by several Gradle processes at once only if they can talk to each other, which is usually not so for builds in containers.</li>
+<li>Gradle’s documentation pages we looked at (daemon, command line, incremental build, directory layout) don’t say what happens with two builds in one project folder.</li>
+<li>Not tried: gradlew downloading its distribution twice at once, Android builds.</li>
+</ul>
+<p><strong>Tried a second time:</strong> <code>gradle --stop</code> 5 of 5, with a registry of its own 0 of 5, two builds in one folder failed in 10 of 10 rounds and 6 folders stayed broken, mavenLocal 5 of 5. In new checkouts started exactly together 0 of 10 failed (first run 8 of 15): it depends on the timing.</p>
+<p><strong>Documentation and source:</strong> <a href="https://docs.gradle.org/current/userguide/gradle_daemon.html">docs.gradle.org/current/userguide/gradle_daemon.html</a>, <a href="https://docs.gradle.org/current/userguide/dependency_caching.html">docs.gradle.org/current/userguide/dependency_caching.html</a>, <a href="https://docs.gradle.org/current/userguide/directory_layout.html">docs.gradle.org/current/userguide/directory_layout.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro; Zulu JDK 21.0.13.1; other jobs were running on the machine. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/jvm-together.py">jvm-together.py</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/jvm-gradle-stuck-repro.sh">jvm-gradle-stuck-repro.sh</a>.</p>
+</details>
+
+<h2 id="kotlin-gradle-plugin-and-kotlin-daemon">Kotlin (Gradle plugin and Kotlin daemon)</h2>
+<p class="meta"><code>gradle build</code>, version 2.5.0 with Gradle 9.9.4</p>
+<p><strong>What to do.</strong> One folder per build at a time; if two builds ran in one folder, run <code>gradle clean</code> before you trust the jar.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both builds use one Kotlin daemon and finish with the right jars.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>2 of 20 rounds bad</span></td><td>Most rounds go well. In 1 of 20 one build failed; in another both said BUILD SUCCESSFUL, but the jar was not complete, and the next builds called it UP-TO-DATE and left it so.</td></tr>
+<tr><th scope="row">Beside it: <code>gradle build</code> after an edit (same folder)</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>2 of 10 rounds bad</span></td><td>In 2 of 10 rounds <code>compileKotlin</code> of one build failed; the <code>next build</code> alone worked.</td></tr>
+<tr><th scope="row">Beside it: <code>gradle build</code> started one second later (same folder)</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Not reproduced in 10 rounds: both succeeded and the jar was complete.</td></tr>
+</tbody></table></div>
+<h3>The messages</h3>
+<pre class="says"><code>Cannot access output property 'destinationDirectory' of task ':compileKotlin'.</code></pre>
+<pre class="says"><code>w: Detected multiple Kotlin daemon sessions at</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Separate folders: 0 of 10 bad. For the same folder no setting was tried with Kotlin (see Gradle).</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> one Kotlin daemon for both folders (both had the same settings); the project’s build folder.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation gives a daemon that has lost all its clients one second and an idle one two hours before it ends.</li>
+</ul>
+<p><strong>Tried a second time:</strong> 0 of 10 rounds bad started together, 0 of 10 one second apart. The two bad rounds are from the first run.</p>
+<p><strong>Documentation and source:</strong> <a href="https://kotlinlang.org/docs/kotlin-daemon.html">kotlinlang.org/docs/kotlin-daemon.html</a>, <a href="https://kotlinlang.org/docs/gradle-compilation-and-caches.html">kotlinlang.org/docs/gradle-compilation-and-caches.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro; Zulu JDK 21.0.13.1; other jobs were running on the machine. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/jvm-together.py">jvm-together.py</a>.</p>
+</details>
+
+<h2 id="maven">Maven</h2>
+<p class="meta"><code>mvn package</code>, version 3.9.16</p>
+<p><strong>What to do.</strong> Give each worktree its own place for installed artifacts: put <code>-Daether.enhancedLocalRepository.split=true</code> and <code>-Daether.enhancedLocalRepository.localPrefix=&lt;worktree&gt;</code> into its <code>.mvn/maven.config</code>; one build per folder at a time.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td><code>mvn package</code> in two folders is right and faster than one after the other, also when both fill an empty local repository. <code>mvn install</code> is another matter: see below.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>11 of 45 rounds bad</span></td><td>No lock and no warning. With the second started 1 to 1.5 seconds later, one or both failed in 11 of 35 rounds because the other had just replaced a jar or class; started exactly together, 0 of 10 failed. The next run alone always worked.</td></tr>
+<tr><th scope="row">Beside it: <code>mvn install</code> in both folders, then <code>mvn -pl app test</code> in both</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>15 of 15 rounds bad</span></td><td>Both install the same SNAPSHOT into <code>~/.m2</code>, the last one wins, and one folder’s tests ran against the other folder’s library in 15 of 15 rounds. No overlap is needed for that.</td></tr>
+<tr><th scope="row">Beside it: <code>mvn install</code> in both folders, then <code>mvn -pl app -am test</code> in both</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 5 rounds bad</span></td><td>With <code class="flag">-am</code> Maven builds the library of its own folder too, and each folder tested its own.</td></tr>
+<tr><th scope="row">Beside it: <code>mvn install</code> of the same version in two folders at once</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>2 of 60 rounds bad</span></td><td>In 2 of 60 rounds one install failed on a metadata file that was just being written; the installed jars were whole each time.</td></tr>
+<tr><th scope="row">Beside it: <code>mvn test</code> (same folder, compiled already)</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td><code>mvn package</code> and <code>mvn test</code> started together: no failure in 10 rounds.</td></tr>
+<tr><th scope="row">Beside it: a test that opens a fixed port, two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>One of the two fails with java.net.BindException (10 of 10).</td></tr>
+</tbody></table></div>
+<h3>The messages</h3>
+<pre class="says"><code>Failed to install metadata org.example:lib/maven-metadata.xml: Could not read metadata .../maven-metadata-local.xml: input contained no data</code></pre>
+<pre class="says"><code>SurefireBooterForkException: There was an error in the forked process</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Install, then test one module: wrong library in 15 of 15 rounds as it is, 0 of 15 with split and localPrefix (also from <code>.mvn/maven.config</code>, 1 round), 0 of 5 with <code class="flag">-am</code>, 0 of 10 with <code>-Dmaven.repo.local=&lt;own&gt; -Dmaven.repo.local.tail=&lt;shared&gt;</code>. Same folder, second build with its own output folder (a property in &lt;directory&gt;): 0 of 10 failed. Installing at once with <code>-Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav</code>: 0 of 50 failed, against 2 of 60 without; too rare to prove that it helps.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>~/.m2/repository</code> (downloads and everything installed locally); the project’s target folders.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>Maven 3.9.16 contains Resolver 1.9.27, whose locks work only inside one process unless file-lock is set; the documentation of Resolver 2 names file-lock as its default.</li>
+<li>The empty local repository was filled from a copy on disk, not from the network.</li>
+<li>Not tried: Maven 4, mvnd.</li>
+</ul>
+<p><strong>Tried a second time:</strong> wrong library 5 of 5, with a prefix 0 of 5, with <code class="flag">-am</code> 0 of 5; the two options in <code>.mvn/maven.config</code> of each folder gave each folder its own library.</p>
+<p><strong>Documentation and source:</strong> <a href="https://maven.apache.org/resolver-1.x/local-repository.html">maven.apache.org/resolver-1.x/local-repository.html</a>, <a href="https://maven.apache.org/resolver-1.x/maven-resolver-impl/synccontextfactory.html">maven.apache.org/resolver-1.x/maven-resolver-impl/synccontextfactory.html</a>, <a href="https://maven.apache.org/configure.html">maven.apache.org/configure.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro; Zulu JDK 21.0.13.1; other jobs were running on the machine. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/jvm-together.py">jvm-together.py</a>.</p>
+</details>
+
+<h2 id="sbt">sbt</h2>
+<p class="meta"><code>sbt testFull</code>, version 2.1.4</p>
+<p><strong>What to do.</strong> Start the server once (any sbt command) before two agents use the same folder, and run <code>sbt shutdown</code> before a run that needs other environment variables.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Each folder has a server of its own, all tests ran against the right library. The servers stay in memory afterwards.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>2 of 60 rounds bad</span></td><td>With a running server both commands go to it and take turns, and say so. If no server runs yet, both try to start one: in 2 of 45 rounds one or both ended with exit 1 and no reason, without having run a test.</td></tr>
+<tr><th scope="row">Beside it: <code>sbt compile</code> (same folder)</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>compile waits for the tests of the same server; no failure.</td></tr>
+<tr><th scope="row">Beside it: sbt with another environment variable while the server runs</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>15 of 15 rounds bad</span></td><td>The tests don’t see a variable set for this command, only those the server was started with (30 of 30 runs): a PORT=... per terminal is ignored.</td></tr>
+<tr><th scope="row">Beside it: a test that opens a fixed port, two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>One of the two fails with java.net.BindException (10 of 10).</td></tr>
+<tr><th scope="row">Beside it: <code>publishLocal</code> of the same version from two folders</th><td data-l="Verdict"><b class="v unknown">Unclear</b> <span>none of 10 rounds bad</span></td><td>Both ended with exit 0 in 10 rounds; which folder’s library is used afterwards wasn’t checked.</td></tr>
+</tbody></table></div>
+<h3>The messages</h3>
+<pre class="says"><code>[info] waiting for: testFull</code></pre>
+<pre class="says"><code>[info] waiting for: shell</code></pre>
+<pre class="says"><code>[info] waiting for lock on .../.sbt/boot/sbt.boot.lock to be available...</code></pre>
+<h3>What helped, tried by us</h3>
+<p>With a server running before: 0 of 25 rounds failed in the same folder. After <code>sbt shutdown</code> a server started with the variable passes it to the tests (20 of 20 runs).</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> one server per folder; <code>~/.sbt/boot</code> (lock); a disk cache for all builds of the machine.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The disk cache is shared by all builds of a machine. A test that reads a file sbt doesn’t know of was not wrongly taken from the other folder’s cache in 10 rounds (measured one after the other).</li>
+<li>Not tried: sbt 1.x.</li>
+</ul>
+<p><strong>Tried a second time:</strong> variable not seen 10 of 10 runs; same folder with a server 0 of 5 and without one 0 of 5 rounds failed.</p>
+<p><strong>Documentation and source:</strong> <a href="https://www.scala-sbt.org/2.x/docs/en/reference/sbt.html">scala-sbt.org/2.x/docs/en/reference/sbt.html</a>, <a href="https://www.scala-sbt.org/2.x/docs/en/concepts/caching.html">scala-sbt.org/2.x/docs/en/concepts/caching.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro; Zulu JDK 21.0.13.1; other jobs were running on the machine. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/jvm-together.py">jvm-together.py</a>.</p>
+</details>
+
+<h2 id="how-to-read">How to read this</h2>
+<p>Each round started two commands at the same moment or shortly after each other, on one Mac that was busy with other work, with small projects. We compared exit codes and results with a run alone. “None of 10 rounds bad” means that we didn’t see it fail. It is no promise: a fault that shows in one of ten pairs stays hidden in 10 rounds one time in three. Nothing here was tried on Linux or Windows.</p>
+<p><a href="/loadcap/run-two-at-once/">All tools in one table</a>, with <a href="/loadcap/run-two-at-once/#how-we-measured">how we measured and what we didn’t</a>. The numbers of this page are in <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/gradle-maven-sbt.json">gradle-maven-sbt.json</a>. If one is wrong, or your version behaves differently, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">change it there</a>.</p>
+
+<p>More on this: <a href="/loadcap/gradle-daemon-disappeared/">“Gradle build daemon disappeared unexpectedly”: who ended it?</a>, <a href="/loadcap/shared-build-cache-git-worktrees/">Share a build cache between git worktrees without wrong results</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Mostly you don’t need it here: a folder, a port or an output of its own solves the problem. If two commands must share a folder, <a href="/loadcap/run-two-at-once/#loadcap">loadcap can make them take turns</a>, and so can a lock file. It doesn’t know what a tool shares, and it can’t hold back a command that was started without it.</p>
+</section>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

@@ -1,0 +1,249 @@
+{
+ "name": "Playwright, Puppeteer, Cypress",
+ "title": "Two Playwright runs at once: ports, results and browsers",
+ "heading": "Can two Playwright runs happen at the same time?",
+ "description": "In two folders, yes, if each has a web server port of its own. With one port, tests of a broken page passed against the other folder’s server.",
+ "answer": [
+  "In two folders, yes, if each has a web server port of its own. With the same port and the usual `reuseExistingServer`, the tests of a broken page passed in 14 of 20 rounds: they had reached the other folder’s server.",
+  "In one folder, the second run empties `test-results` under the first. Give each run its own `--output`."
+ ],
+ "related": [
+  "playwright-workers-flaky-timeouts",
+  "address-already-in-use-parallel-tests"
+ ],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "Playwright",
+   "version": "1.66.1",
+   "command": "playwright test",
+   "do": "Give each folder a web server port of its own (port 0 with `webServer.wait`), give two runs in one folder their own `--output` and `PLAYWRIGHT_HTML_OUTPUT_DIR`, and run `playwright install` once in every folder.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Without a web server on a fixed port, both runs passed all 12 tests every time; for a fixed port see below.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "Both use `test-results`, and each run empties it when it starts: the first run then fails with `ENOENT` in good tests. 8 of 14 rounds, all of them with the second run started 0.5 s or more after the first; with `trace: 'on'` 19 of 20 rounds, and there the second run fails now and then too.",
+    "rounds": 34,
+    "bad": 27
+   },
+   "beside": [
+    {
+     "with": "a dev server of another folder on the same port, `reuseExistingServer: !process.env.CI`",
+     "verdict": "wrong-result",
+     "says": "The tests run against the other folder's code: all 12 tests of a broken page passed with exit code 0. With `CI=1` the run stopped with a clear message in all 14 rounds.",
+     "rounds": 14,
+     "bad": 14
+    },
+    {
+     "with": "`playwright test` in another folder, same webServer port, `reuseExistingServer: !process.env.CI`",
+     "verdict": "wrong-result",
+     "says": "In 14 of 20 rounds the tests of a broken page passed, because they reached the other folder's server; in 1 round the good folder's run failed to start instead. In the other 5 the second run stopped with `EADDRINUSE`.",
+     "rounds": 20,
+     "bad": 15
+    },
+    {
+     "with": "a shorter `playwright test` in another folder that started the shared server",
+     "verdict": "breaks",
+     "says": "When the first run ends, it stops the server; the other run's remaining tests fail with net::`ERR_CONNECTION_REFUSED`.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`playwright test` in another folder, same webServer port, `reuseExistingServer: false`",
+     "verdict": "wrong-result",
+     "says": "Usually the second run stops with an error (23 of 30 rounds). But if the other server comes up while the run is still starting its own, the tests go to the other server: in 5 of 30 rounds a broken page passed with exit code 0. In 2 rounds the good folder's run could not start its server.",
+     "rounds": 30,
+     "bad": 7
+    },
+    {
+     "with": "`playwright install`, twice (two folders and one folder)",
+     "verdict": "waits",
+     "says": "Both ended well and the browser was complete; it was downloaded once, not twice.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`playwright install` of a newer version in another folder",
+     "verdict": "breaks",
+     "says": "The install deletes browsers that no known folder needs. A folder that only uses the shared browsers without having run `playwright install` itself isn't known: its running test and the next one failed. Tried with 1.65.0 beside an upgrade to 1.66.1.",
+     "rounds": 14,
+     "bad": 14
+    }
+   ],
+   "messages": [
+    "Error: http://localhost:8730 is already used, make sure that nothing is running on the port/url or set reuseExistingServer:true in config.webServer.",
+    "Error: Process from config.webServer was not able to start. Exit code: 1",
+    "Error: page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:8730/",
+    "Error: browserType.launch: Executable doesn't exist at <browsers>/chromium_headless_shell-1254/chrome-headless-shell-mac-arm64/chrome-headless-shell"
+   ],
+   "tried": "Port 0 and `webServer.wait`, which reads the port from the server's output: 0 of 14 rounds bad (the broken page failed each time). Own `--output` and `PLAYWRIGHT_HTML_OUTPUT_DIR` with `trace: 'on'`: 0 of 10. `playwright install` once in each folder: 0 of 10; `PLAYWRIGHT_SKIP_BROWSER_GC=1` for the installing one: 0 of 10.",
+   "shares": [
+    "`test-results` and playwright-report in the project folder",
+    "the port of webServer",
+    "`~/Library/Caches/ms-playwright` (browsers)"
+   ],
+   "read": [
+    "The documentation says that outputDir is cleaned at the start, and recommends `reuseExistingServer: !process.env.CI`.",
+    "In the source, `playwright install` takes a lock (__dirlock) in the browser folder and tries again for up to 10 minutes.",
+    "In the source, the run goes on as soon as the URL answers; it doesn't check that its own server is the one that answers.",
+    "Not tried: whether the HTML report of two runs in one folder is right; Firefox and WebKit."
+   ],
+   "numbers": {
+    "tests": 12,
+    "workers": 2,
+    "alone_s": 4.1,
+    "two_folders_s": 6.1,
+    "same_folder_s": 5.3,
+    "install_alone_s": 1.8,
+    "install_two_s": 2.8
+   },
+   "docs": [
+    "https://playwright.dev/docs/test-webserver",
+    "https://playwright.dev/docs/api/class-testconfig#test-config-output-dir",
+    "https://playwright.dev/docs/test-reporters#html-reporter",
+    "https://playwright.dev/docs/browsers#stale-browser-removal"
+   ],
+   "scripts": [
+    "scripts/browsers-measure.mjs"
+   ],
+   "system": "macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough"
+  },
+  {
+   "tool": "Puppeteer",
+   "version": "26.3.0",
+   "command": "node script.mjs with puppeteer.launch({headless: true})",
+   "do": "Leave `userDataDir` away or give each script its own; the rest can run twice.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Each launch gets a temporary profile of its own; both scripts saw only their own pages.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Not measured with `puppeteer.launch`. The browser profile, not the folder, is what two scripts share."
+   },
+   "beside": [
+    {
+     "with": "another script with the same `userDataDir`",
+     "verdict": "breaks",
+     "says": "One of the two (the later one) stops at once with a clear message; the other one isn't disturbed.",
+     "rounds": 14,
+     "bad": 14
+    },
+    {
+     "with": "another script with the same `debuggingPort`",
+     "verdict": "safe",
+     "says": "Both worked. Looked at twice: the first browser listens on 127.0.0.1, the second on [::1], so another program that connects to 127.0.0.1 reaches the first browser.",
+     "rounds": 14,
+     "bad": 0
+    },
+    {
+     "with": "the browser download (`node node_modules/puppeteer/install.mjs`), twice, in two folders and in one",
+     "verdict": "safe",
+     "says": "Both ended well and all 349 files were there; both download everything.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "Error: The browser is already running for <folder>. Use a different `userDataDir` or stop the running browser first."
+   ],
+   "tried": "A `userDataDir` of its own for each script: 0 of 10 rounds bad, 14 of 14 with a shared one.",
+   "shares": [
+    "`~/.cache/puppeteer` (browsers)",
+    "`userDataDir` and `debuggingPort`, if you set them"
+   ],
+   "read": [
+    "The documentation says that browsers are stored in `~/.cache/puppeteer` since version 19.",
+    "Not tried: more than two at once on one `debuggingPort`, Firefox, Linux, Windows."
+   ],
+   "numbers": {
+    "alone_s": 3.7,
+    "two_at_once_s": 6.2,
+    "install_alone_s": 2.9,
+    "install_two_s": 4.6
+   },
+   "docs": [
+    "https://pptr.dev/api/puppeteer.launchoptions",
+    "https://pptr.dev/guides/configuration"
+   ],
+   "scripts": [
+    "scripts/browsers-measure.mjs"
+   ],
+   "system": "macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough"
+  },
+  {
+   "tool": "Cypress",
+   "version": "16.7.0",
+   "command": "cypress run",
+   "do": "Let one `cypress install` (or `npm install`) finish before you start the next; if Cypress doesn't start after two at once or an interrupted one, delete that version's folder in the cache and install again.",
+   "two_folders": {
+    "verdict": "unknown",
+    "says": "Not measured."
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Not measured."
+   },
+   "beside": [
+    {
+     "with": "`cypress install`, twice, with an empty cache",
+     "verdict": "breaks",
+     "says": "There is no lock. In 3 of 10 rounds the first install failed while the second one emptied the folder; in 4 others the second ended with exit code 0 although 5 or 15 files were missing or had a wrong size. In 2 of those 4 the files were still wrong when both had ended, and a third `cypress install` ended with 0 but verify still failed.",
+     "rounds": 10,
+     "bad": 7
+    },
+    {
+     "with": "`cypress install` while another one unpacks (small stand-in archive, not the real app)",
+     "verdict": "wrong-result",
+     "says": "The second one says that Cypress is installed and ends with exit code 0, with 358 to 4,921 of 6,001 files there.",
+     "rounds": 12,
+     "bad": 11
+    },
+    {
+     "with": "`cypress install` after an interrupted one (small stand-in archive, not the real app)",
+     "verdict": "wrong-result",
+     "says": "It says that Cypress is installed, ends with exit code 0 and leaves the rest missing.",
+     "rounds": 5,
+     "bad": 5
+    }
+   ],
+   "messages": [
+    "The Cypress App could not be unzipped."
+   ],
+   "tried": "None with the real app. With the stand-in archive, an installer changed by us, which unpacks into a folder beside it and then renames it: 0 of 12 rounds and 0 of 5 interrupted installs bad.",
+   "shares": [
+    "`~/Library/Caches/Cypress` (the app, one folder for each version)"
+   ],
+   "read": [
+    "Two `cypress run` at once, in two folders, in one folder and with one fixed port, were not measured.",
+    "The documentation says that `cypress run` empties downloadsFolder, screenshotsFolder and videosFolder before it starts (trashAssetsBeforeRuns), so two runs in one folder can be expected to disturb each other.",
+    "In the source, an install counts as done as soon as the app's `package.json` can be read. In the real archive that file is entry 47,024 of 52,125, so an interrupted install only goes unnoticed in its last part; this was not tried with the real archive.",
+    "Deleting the version's folder as a repair was not tried.",
+    "Known before for the download: cypress-io/cypress#4595 (two installs shared one zip file, repaired in 2021). The shared target folder stayed."
+   ],
+   "notes": [
+    "In one of the 4 rounds the whole folder was gone at the end; we can't explain it, and macOS had shown a warning about the damaged app, so somebody may have answered it. Only the file counts and exit codes of the installs are used as evidence, since verify also has a time limit of 30 s and the computer was busy."
+   ],
+   "numbers": {
+    "install_alone_s": 33.3,
+    "install_two_s": 63.2
+   },
+   "docs": [
+    "https://docs.cypress.io/app/references/advanced-installation",
+    "https://docs.cypress.io/app/references/configuration"
+   ],
+   "scripts": [
+    "scripts/browsers-measure.mjs",
+    "scripts/browsers-cypress-install.mjs"
+   ],
+   "system": "macOS 27.2.1, M5 Pro (18 cores, 64 GB), Node 24.22.2; the computer was busy with other work, so times are rough"
+  }
+ ]
+}

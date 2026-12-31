@@ -78,3 +78,5 @@ ignore = ["E501", "E731", "E741"]
 [tool.ruff.lint.per-file-ignores]
 # the regression suites are written in a dense one-check-per-line style
 "tests/**" = ["E701", "E702", "E401", "E402", "F841"]
+# measuring scripts, one file each, to be read and run on their own
+"bench/together/scripts/**" = ["E701", "E702", "E401", "F841", "W291"]

@@ -1,0 +1,614 @@
+{
+ "name": "uv, pip, pytest, mypy, Ruff, Poetry, tox",
+ "title": "Two uv, pip, pytest or Poetry commands at once, measured",
+ "heading": "Can two uv, pip or pytest commands run at once?",
+ "description": "uv sync, pip install, pytest, mypy and Ruff went well twice. Two uv add or poetry add in one project lose a dependency and report success.",
+ "answer": [
+  "Mostly, yes: `uv sync`, `pip install` of the same packages, `pytest`, `mypy` and `ruff check` had no bad round, in two folders or in one.",
+  "Two `uv add` or two `poetry add` in one project are different. Both report success, and one dependency was missing in 6 of 10 and in 9 of 10 rounds. And don’t change an environment while tests run in it."
+ ],
+ "related": [
+  "pytest-xdist-worker-crashed",
+  "address-already-in-use-parallel-tests"
+ ],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "uv",
+   "version": "0.14.0",
+   "command": "uv sync",
+   "do": "Run `uv add` and `uv remove` one at a time in a project; give a sync that runs beside tests its own `UV_PROJECT_ENVIRONMENT`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "No failure and no wrong result in 10 rounds.",
+    "rounds": 10,
+    "bad": 0,
+    "case": "uv-two-folders",
+    "seconds": {
+     "one_after_the_other": 6.57,
+     "together": 4.61
+    }
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "No failure and no wrong result in 10 rounds.",
+    "rounds": 10,
+    "bad": 0,
+    "case": "uv-same-folder",
+    "seconds": {
+     "one_after_the_other": 4.24,
+     "together": 4.17
+    }
+   },
+   "beside": [
+    {
+     "with": "`uv add rich` beside `uv add requests`, same project",
+     "verdict": "wrong-result",
+     "says": "Both commands succeed, but in 6 of 10 rounds only one of the two dependencies was in `pyproject.toml`.",
+     "rounds": 10,
+     "bad": 6,
+     "case": "uv-add-two",
+     "seconds": {
+      "one_after_the_other": 2.06,
+      "together": 2.23
+     }
+    },
+    {
+     "with": "`uv add django==5.2.*` beside `uv run pytest`, same project",
+     "verdict": "breaks",
+     "says": "The tests that start while the package is being replaced fail with an import error.",
+     "rounds": 10,
+     "bad": 10,
+     "case": "uv-sync-beside-pytest",
+     "seconds": {
+      "one_after_the_other": 9.46,
+      "together": 3.75
+     }
+    },
+    {
+     "with": "`uv sync --no-dev` beside `uv run pytest`, same project",
+     "verdict": "breaks",
+     "says": "In 7 of 10 rounds the test command failed: the sync removes pytest, which is a dev dependency.",
+     "rounds": 10,
+     "bad": 7,
+     "case": "uv-sync-nodev-beside-pytest",
+     "seconds": {
+      "one_after_the_other": 5.39,
+      "together": 0.15
+     }
+    },
+    {
+     "with": "`uv pip install` of other versions, same environment",
+     "verdict": "safe",
+     "says": "No failure and no wrong result in 10 rounds.",
+     "rounds": 10,
+     "bad": 0,
+     "case": "uv-pip-same-venv",
+     "seconds": {
+      "one_after_the_other": 3.4,
+      "together": 3.14
+     }
+    }
+   ],
+   "messages": [
+    "ModuleNotFoundError: No module named 'django'"
+   ],
+   "tried": "`UV_PROJECT_ENVIRONMENT=.venv-two` for the sync beside the tests: 0 of 10 rounds bad instead of 7 of 10. For `uv add` twice: one after the other, 0 of 2 bad.",
+   "shares": [
+    "uv's cache",
+    "the project's `.venv`, `pyproject.toml` and `uv.lock`"
+   ],
+   "read": [
+    "The documentation says that several uv commands may run at once, even against one environment, and that installing takes a lock on it.",
+    "Source of 0.14.0 (`crates/uv-project-commands/src/add.rs`): `uv add` reads `pyproject.toml` first, then takes the lock, then writes what it read plus its own change. That explains the lost dependency."
+   ],
+   "docs": [
+    "https://docs.astral.sh/uv/concepts/cache/"
+   ],
+   "scripts": [
+    "scripts/python-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough"
+  },
+  {
+   "tool": "pip",
+   "version": "26.3.1",
+   "command": "pip install",
+   "do": "Give each run its own environment, and each build its own copy of the source.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "No failure and no wrong result in 10 rounds.",
+    "rounds": 10,
+    "bad": 0,
+    "case": "pip-two-venvs",
+    "seconds": {
+     "one_after_the_other": 11.89,
+     "together": 6.31
+    }
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "No failure and no wrong result in 10 rounds.",
+    "rounds": 10,
+    "bad": 0,
+    "case": "pip-same-venv",
+    "seconds": {
+     "one_after_the_other": 5.89,
+     "together": 6.72
+    }
+   },
+   "beside": [
+    {
+     "with": "`pip install` of other versions of the same packages, same environment",
+     "verdict": "wrong-result",
+     "says": "Both succeed; afterwards django was registered in two versions in 10 of 10 rounds and urllib3 in 7 of 10, and hundreds of files don't belong to the version listed.",
+     "rounds": 10,
+     "bad": 10,
+     "case": "pip-same-venv-conflict",
+     "seconds": {
+      "one_after_the_other": 7.92,
+      "together": 4.31
+     }
+    },
+    {
+     "with": "pytest, while pip changes a package it uses",
+     "verdict": "breaks",
+     "says": "The tests fail while pip replaces the package.",
+     "rounds": 10,
+     "bad": 10,
+     "case": "pip-upgrade-beside-pytest",
+     "seconds": {
+      "one_after_the_other": 6.67,
+      "together": 3.37
+     }
+    },
+    {
+     "with": "`pip install ./project` (setuptools) of one source folder into two environments",
+     "verdict": "breaks",
+     "says": "Both builds use the folder build/ in the source; in 7 of 10 rounds one removed files that the other was copying.",
+     "rounds": 10,
+     "bad": 7,
+     "case": "pip-same-source",
+     "seconds": {
+      "one_after_the_other": 3.89,
+      "together": 2.33
+     }
+    }
+   ],
+   "messages": [
+    "error: [Errno 2] No such file or directory: 'build/lib/demo/m45.py'"
+   ],
+   "tried": "A copy of the source for each build: 0 of 10 rounds bad instead of 7 of 10.",
+   "shares": [
+    "pip's cache",
+    "the environment's site-packages",
+    "build/ in the source folder (setuptools)"
+   ],
+   "read": [
+    "The page on caching says nothing about two runs at once."
+   ],
+   "docs": [
+    "https://pip.pypa.io/en/stable/topics/caching/"
+   ],
+   "scripts": [
+    "scripts/python-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough"
+  },
+  {
+   "tool": "pytest",
+   "version": "9.2.0 (pytest-cov 7.1.0, coverage 7.18.1, pytest-xdist 3.9.0)",
+   "command": "pytest",
+   "do": "Give each run its own `--basetemp`, its own `-o cache_dir=...` and, with coverage, its own `COVERAGE_FILE`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "No failure and no wrong result in 10 rounds.",
+    "rounds": 10,
+    "bad": 0,
+    "case": "pytest-two-folders",
+    "seconds": {
+     "one_after_the_other": 7.36,
+     "together": 3.76
+    }
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "No failure and no wrong result in 10 rounds.",
+    "rounds": 10,
+    "bad": 0,
+    "case": "pytest-same-folder",
+    "seconds": {
+     "one_after_the_other": 7.38,
+     "together": 3.81
+    }
+   },
+   "beside": [
+    {
+     "with": "pytest with the same `--basetemp`",
+     "verdict": "breaks",
+     "says": "The later run empties the folder, and tests of the earlier one fail or read the other run's files.",
+     "rounds": 10,
+     "bad": 10,
+     "case": "pytest-same-basetemp",
+     "seconds": {
+      "one_after_the_other": 7.12,
+      "together": 3.7
+     }
+    },
+    {
+     "with": "pytest on the other half of the tests, one failure in each half",
+     "verdict": "wrong-result",
+     "says": "The run that ends last overwrites the list of failures, so `pytest --lf` forgets the other one's failure.",
+     "rounds": 10,
+     "bad": 10,
+     "case": "pytest-lastfailed",
+     "seconds": {
+      "one_after_the_other": 4.01,
+      "together": 2.07
+     }
+    },
+    {
+     "with": "`pytest --cov`, same folder",
+     "verdict": "safe",
+     "says": "No failure and no wrong result in 10 rounds.",
+     "rounds": 10,
+     "bad": 0,
+     "case": "pytest-cov-same-folder",
+     "seconds": {
+      "one_after_the_other": 8.37,
+      "together": 3.98
+     }
+    },
+    {
+     "with": "`pytest --cov -n 2`, same folder",
+     "verdict": "breaks",
+     "says": "All tests pass, but in 1 of 10 rounds one run ended with an internal error (exit code 3) when it combined the coverage files.",
+     "rounds": 10,
+     "bad": 1,
+     "case": "pytest-cov-xdist-same-folder",
+     "seconds": {
+      "one_after_the_other": 5.5,
+      "together": 2.9
+     }
+    }
+   ],
+   "messages": [
+    "coverage.exceptions.DataError: Couldn't use data file '.../.coverage': unable to open database"
+   ],
+   "tried": "A `--basetemp` each: 0 of 10 rounds bad instead of 10 of 10. `-o cache_dir=...` each: 0 of 10 instead of 10 of 10. A `COVERAGE_FILE` each: 0 of 10 with xdist (1 of 10 without it) and 0 of 10 without xdist.",
+   "shares": [
+    "`.pytest_cache`",
+    "`.coverage`",
+    "the folder given with `--basetemp`"
+   ],
+   "read": [
+    "The documentation warns that the `--basetemp` folder \"will be cleared blindly before each test run\"."
+   ],
+   "docs": [
+    "https://docs.pytest.org/en/stable/how-to/tmp_path.html",
+    "https://coverage.readthedocs.io/en/latest/config.html"
+   ],
+   "scripts": [
+    "scripts/python-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough"
+  },
+  {
+   "tool": "mypy",
+   "version": "2.5.0",
+   "command": "mypy",
+   "do": "Just run it; a `--cache-dir` each is not needed for right answers.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "No failure and no wrong result in 10 rounds.",
+    "rounds": 10,
+    "bad": 0,
+    "case": "mypy-two-folders",
+    "seconds": {
+     "one_after_the_other": 1.61,
+     "together": 0.89
+    }
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "No failure and no wrong result in 10 rounds.",
+    "rounds": 10,
+    "bad": 0,
+    "case": "mypy-same-folder",
+    "seconds": {
+     "one_after_the_other": 1.04,
+     "together": 0.89
+    }
+   },
+   "beside": [
+    {
+     "with": "mypy again, with an old cache and edited files",
+     "verdict": "safe",
+     "says": "No failure and no wrong result in 10 rounds.",
+     "rounds": 10,
+     "bad": 0,
+     "case": "mypy-same-folder-warm",
+     "seconds": {
+      "one_after_the_other": 0.36,
+      "together": 0.27
+     }
+    },
+    {
+     "with": "`mypy --strict`, same folder",
+     "verdict": "safe",
+     "says": "No failure and no wrong result in 10 rounds.",
+     "rounds": 10,
+     "bad": 0,
+     "case": "mypy-two-settings",
+     "seconds": {
+      "one_after_the_other": 1.56,
+      "together": 0.99
+     }
+    }
+   ],
+   "tried": "Not needed; a `--cache-dir` each: 0 of 10 rounds bad.",
+   "shares": [
+    "`.mypy_cache`"
+   ],
+   "docs": [
+    "https://mypy.readthedocs.io/en/stable/command_line.html"
+   ],
+   "scripts": [
+    "scripts/python-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough"
+  },
+  {
+   "tool": "dmypy",
+   "version": "2.5.0",
+   "command": "dmypy run",
+   "do": "Start the daemon once (`dmypy start`) before several callers use it, or give each caller its own `--status-file`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "No failure and no wrong result in 10 rounds.",
+    "rounds": 10,
+    "bad": 0,
+    "case": "dmypy-two-folders",
+    "seconds": {
+     "one_after_the_other": 5.36,
+     "together": 1.56
+    }
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "Without a daemon at the start both runs can start one: the answers are right, but in 5 of 10 rounds one daemon stayed behind that `dmypy stop` could not reach.",
+    "rounds": 10,
+    "bad": 5,
+    "case": "dmypy-same-folder",
+    "seconds": {
+     "one_after_the_other": 3.24,
+     "together": 1.78
+    }
+   },
+   "beside": [
+    {
+     "with": "`dmypy run`, daemon already there",
+     "verdict": "safe",
+     "says": "No failure and no wrong result in 10 rounds.",
+     "rounds": 10,
+     "bad": 0,
+     "case": "dmypy-same-folder-started",
+     "seconds": {
+      "one_after_the_other": 0.28,
+      "together": 0.15
+     }
+    },
+    {
+     "with": "`dmypy run -- --strict`, daemon already there",
+     "verdict": "breaks",
+     "says": "The daemon restarts for the other option; in 1 of 10 rounds the other command then failed with 'Connection refused'.",
+     "rounds": 10,
+     "bad": 1,
+     "case": "dmypy-two-settings",
+     "seconds": {
+      "one_after_the_other": 2.29,
+      "together": 1.93
+     }
+    }
+   ],
+   "messages": [
+    "[Errno 61] Connection refused"
+   ],
+   "tried": "A `--status-file` each (and a `--cache-dir` for the second): 0 of 10 rounds bad.",
+   "shares": [
+    "`.dmypy.json`",
+    "one daemon for each status file"
+   ],
+   "read": [
+    "Without `--timeout` the daemon left behind has no reason to end (source)."
+   ],
+   "docs": [
+    "https://mypy.readthedocs.io/en/stable/mypy_daemon.html"
+   ],
+   "scripts": [
+    "scripts/python-together.py",
+    "scripts/python-dmypy-orphan.sh"
+   ],
+   "system": "macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough"
+  },
+  {
+   "tool": "Ruff",
+   "version": "0.17.8",
+   "command": "ruff check",
+   "do": "Run `ruff check --fix` first and `ruff format` after it.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "No failure and no wrong result in 10 rounds.",
+    "rounds": 10,
+    "bad": 0,
+    "case": "ruff-two-folders",
+    "seconds": {
+     "one_after_the_other": 0.17,
+     "together": 0.11
+    }
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "No failure and no wrong result in 10 rounds.",
+    "rounds": 10,
+    "bad": 0,
+    "case": "ruff-same-folder",
+    "seconds": {
+     "one_after_the_other": 0.2,
+     "together": 0.15
+    }
+   },
+   "beside": [
+    {
+     "with": "`ruff check --fix` beside `ruff format`, same folder (1,500 files)",
+     "verdict": "wrong-result",
+     "says": "Both succeed, but in some files one of them overwrites what the other has just written: fixes or formatting are missing.",
+     "rounds": 10,
+     "bad": 7,
+     "case": "ruff-fix-beside-format",
+     "seconds": {
+      "one_after_the_other": 0.27,
+      "together": 0.76
+     }
+    }
+   ],
+   "tried": "One after the other: 0 of 2 rounds bad.",
+   "shares": [
+    "the source files",
+    "`.ruff_cache`"
+   ],
+   "read": [
+    "The documentation shows the two commands one after the other; we found no warning there against running them together."
+   ],
+   "docs": [
+    "https://docs.astral.sh/ruff/formatter/"
+   ],
+   "scripts": [
+    "scripts/python-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough"
+  },
+  {
+   "tool": "Poetry",
+   "version": "2.5.4",
+   "command": "poetry install",
+   "do": "Add packages in one command (`poetry add rich requests`) or one command after the other.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "No failure and no wrong result in 10 rounds.",
+    "rounds": 10,
+    "bad": 0,
+    "case": "poetry-two-folders",
+    "seconds": {
+     "one_after_the_other": 3.74,
+     "together": 2.56
+    }
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "No failure and no wrong result in 10 rounds.",
+    "rounds": 10,
+    "bad": 0,
+    "case": "poetry-same-folder",
+    "seconds": {
+     "one_after_the_other": 2.41,
+     "together": 2.55
+    }
+   },
+   "beside": [
+    {
+     "with": "`poetry add rich` beside `poetry add requests`, same project",
+     "verdict": "wrong-result",
+     "says": "Both commands succeed, but in 9 of 10 rounds one of the two dependencies was missing in `pyproject.toml` or `poetry.lock`.",
+     "rounds": 10,
+     "bad": 9,
+     "case": "poetry-add-two",
+     "seconds": {
+      "one_after_the_other": 1.51,
+      "together": 0.89
+     }
+    }
+   ],
+   "tried": "One after the other: 0 of 2 rounds bad.",
+   "shares": [
+    "Poetry's cache",
+    "`pyproject.toml`, `poetry.lock` and `.venv` of the project"
+   ],
+   "scripts": [
+    "scripts/python-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough"
+  },
+  {
+   "tool": "tox",
+   "version": "4.71.1",
+   "command": "tox -e py",
+   "do": "Give each run its own `--workdir`.",
+   "two_folders": {
+    "verdict": "unknown",
+    "says": "Not measured: two folders."
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "Both make the same environment; in 8 of 10 rounds one or both failed.",
+    "rounds": 10,
+    "bad": 8,
+    "case": "tox-same-folder",
+    "seconds": {
+     "one_after_the_other": 8.09,
+     "together": 5.67
+    }
+   },
+   "messages": [
+    "No module named pip.__main__; 'pip' is a package and cannot be directly executed"
+   ],
+   "tried": "A `--workdir` each: 0 of 10 rounds bad instead of 8 of 10.",
+   "shares": [
+    "`.tox`"
+   ],
+   "scripts": [
+    "scripts/python-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough"
+  },
+  {
+   "tool": "nox",
+   "version": "2026.12.24",
+   "command": "nox",
+   "do": "Give each run its own `--envdir`.",
+   "two_folders": {
+    "verdict": "unknown",
+    "says": "Not measured: two folders."
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "Both runs make the same environment anew, and both fail.",
+    "rounds": 10,
+    "bad": 10,
+    "case": "nox-same-folder",
+    "seconds": {
+     "one_after_the_other": 13.44,
+     "together": 8.38
+    }
+   },
+   "messages": [
+    "No module named pip.__main__; 'pip' is a package and cannot be directly executed"
+   ],
+   "tried": "An `--envdir` each: 0 of 10 rounds bad instead of 10 of 10.",
+   "shares": [
+    "`.nox`"
+   ],
+   "read": [
+    "nox has `--envdir` for another place of the environments."
+   ],
+   "docs": [
+    "https://nox.thea.codes/en/stable/usage.html"
+   ],
+   "scripts": [
+    "scripts/python-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro, Python 3.13.18; the computer was busy with other work, so times are rough"
+  }
+ ]
+}

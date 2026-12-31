@@ -1,0 +1,374 @@
+{
+ "name": "Gradle, Kotlin, Maven, sbt",
+ "title": "Two Gradle, Maven or sbt builds at once, measured",
+ "heading": "Can two Gradle or Maven builds run at the same time?",
+ "description": "In two folders, yes. In one folder a Gradle build failed in 50 of 50 rounds, and after mvn install one worktree can test the other one’s library.",
+ "answer": [
+  "In two folders, yes. In one folder, no: at least one of two Gradle builds failed in 50 of 50 rounds, and the folder can stay broken until `gradle clean`.",
+  "Two things reach across folders. `gradle --stop` ends the running builds of all of them. And after `mvn install` in two worktrees, one of them can test the other one’s library."
+ ],
+ "related": [
+  "gradle-daemon-disappeared",
+  "shared-build-cache-git-worktrees"
+ ],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "Gradle",
+   "version": "9.9.4",
+   "command": "gradle build",
+   "do": "One folder (git worktree) per build at a time; after two builds collided in one folder run `gradle clean` once; don't use `gradle --stop` while others build.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both builds finish with the right jars and all test results. A second daemon is started and both stay in memory. An empty shared `GRADLE_USER_HOME` filled by both at once was fine too.",
+    "rounds": 20,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "wrong-result",
+    "says": "Gradle doesn't refuse or wait for the whole build: both builds write into the same build folder and at least one failed in each of these rounds. In 23 of them the `next build` alone failed too, because `compileJava` was UP-TO-DATE although class files were missing. In a small project without tests and dependencies the later builds even ended with exit 0 and an incomplete result (45 of 54 rounds with the second build 0.1 to 0.2 seconds later).",
+    "rounds": 50,
+    "bad": 50
+   },
+   "beside": [
+    {
+     "with": "`gradle --stop` in another folder",
+     "verdict": "breaks",
+     "says": "It stops the daemons of all folders with that Gradle version: the running build in the first folder failed in 15 of 15 rounds.",
+     "rounds": 15,
+     "bad": 15
+    },
+    {
+     "with": "`gradle --stop` in another folder, while the first builds with `--no-daemon`",
+     "verdict": "breaks",
+     "says": "`--no-daemon` didn't protect: Gradle started a single-use daemon because of the JVM settings, and `--stop` ended it in 10 of 10 rounds.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`gradle test --tests Y` (same folder, first runs `--tests X`)",
+     "verdict": "breaks",
+     "says": "Both runs failed in 10 of 10 rounds, also when everything was compiled already.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`gradle clean` (same folder)",
+     "verdict": "breaks",
+     "says": "clean succeeds, the running tests fail in 10 of 10 rounds; the `next build` alone works.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "a frozen Gradle (`SIGSTOP`) in another folder",
+     "verdict": "breaks",
+     "says": "The build in the second folder waits a minute for a lock in the shared `GRADLE_USER_HOME` and then fails (5 of 5).",
+     "rounds": 5,
+     "bad": 5
+    },
+    {
+     "with": "`publishToMavenLocal` of the same version from both folders",
+     "verdict": "wrong-result",
+     "says": "Both use the jar that was written last, so one of the two folders is tested against the other folder's library (15 of 15).",
+     "rounds": 15,
+     "bad": 15
+    },
+    {
+     "with": "a test that opens a fixed port, two folders",
+     "verdict": "breaks",
+     "says": "One of the two fails with java.net.BindException (15 of 15).",
+     "rounds": 15,
+     "bad": 15
+    }
+   ],
+   "messages": [
+    "java.nio.file.NoSuchFileException: .../build/test-results/test/binary/in-progress-results-generic.bin",
+    "java.io.EOFException",
+    "java.io.IOException: Unable to delete directory '.../build/classes/java/main'",
+    "Gradle build daemon has been stopped: stop command received",
+    "Timeout waiting to lock journal cache (.../.gradle/caches/journal-1). It is currently in use by another process."
+   ],
+   "tried": "Same folder, second build with its own output (init script that sets `layout.buildDirectory`) and `--project-cache-dir`: 0 of 10 rounds failed. `gradle --stop` with a daemon registry of its own (`GRADLE_OPTS=-Dorg.gradle.daemon.registry.base=<folder>`): 0 of 15 builds in the other folder were stopped. `gradle clean` repaired 6 of 6 stuck folders; a new daemon alone repaired 0 of 6.",
+   "shares": [
+    "`~/.gradle` (`GRADLE_USER_HOME`: caches, daemon registry)",
+    "the project's build and `.gradle` folders",
+    "`~/.m2/repository` with `mavenLocal()`"
+   ],
+   "read": [
+    "The documentation says the dependency cache may be used by several Gradle processes at once only if they can talk to each other, which is usually not so for builds in containers.",
+    "Gradle's documentation pages we looked at (daemon, command line, incremental build, directory layout) don't say what happens with two builds in one project folder.",
+    "Not tried: gradlew downloading its distribution twice at once, Android builds."
+   ],
+   "again": "`gradle --stop` 5 of 5, with a registry of its own 0 of 5, two builds in one folder failed in 10 of 10 rounds and 6 folders stayed broken, mavenLocal 5 of 5. In new checkouts started exactly together 0 of 10 failed (first run 8 of 15): it depends on the timing.",
+   "numbers": {
+    "two_folders_seconds": {
+     "one_after_the_other": 7.6,
+     "at_once": 4.2
+    },
+    "daemons": {
+     "one_after_the_other": 1,
+     "at_once": 2
+    },
+    "most_memory_of_daemons_mb": {
+     "one": 839,
+     "two": 1989
+    },
+    "same_folder_rounds": {
+     "build and build, started together": "40 of 40 rounds with a failure, next build broken in 23",
+     "build and build, second 1 s later": "10 of 10, next build broken in 0",
+     "testClasses jar in a new checkout, started together": "8 of 15, next build broken in 6",
+     "small project without dependencies (jvm-gradle-stuck-repro.sh)": "600 classes in a package, second build 0.1 to 0.2 s later: 45 of 54 rounds left the project incomplete, exit 0 from then on. Without a package 0 of 54.",
+     "clean build twice, 1 s apart": "10 of 10, next build broken in 0",
+     "build with --configuration-cache twice, 1 s apart": "10 of 10, next build broken in 0"
+    }
+   },
+   "docs": [
+    "https://docs.gradle.org/current/userguide/gradle_daemon.html",
+    "https://docs.gradle.org/current/userguide/dependency_caching.html",
+    "https://docs.gradle.org/current/userguide/directory_layout.html"
+   ],
+   "scripts": [
+    "scripts/jvm-together.py",
+    "scripts/jvm-gradle-stuck-repro.sh"
+   ],
+   "system": "macOS 27.2.1, M5 Pro; Zulu JDK 21.0.13.1; other jobs were running on the machine"
+  },
+  {
+   "tool": "Kotlin (Gradle plugin and Kotlin daemon)",
+   "version": "2.5.0 with Gradle 9.9.4",
+   "command": "gradle build",
+   "do": "One folder per build at a time; if two builds ran in one folder, run `gradle clean` before you trust the jar.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both builds use one Kotlin daemon and finish with the right jars.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "wrong-result",
+    "says": "Most rounds go well. In 1 of 20 one build failed; in another both said BUILD SUCCESSFUL, but the jar was not complete, and the next builds called it UP-TO-DATE and left it so.",
+    "rounds": 20,
+    "bad": 2
+   },
+   "beside": [
+    {
+     "with": "`gradle build` after an edit (same folder)",
+     "verdict": "breaks",
+     "says": "In 2 of 10 rounds `compileKotlin` of one build failed; the `next build` alone worked.",
+     "rounds": 10,
+     "bad": 2
+    },
+    {
+     "with": "`gradle build` started one second later (same folder)",
+     "verdict": "safe",
+     "says": "Not reproduced in 10 rounds: both succeeded and the jar was complete.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "Cannot access output property 'destinationDirectory' of task ':compileKotlin'.",
+    "w: Detected multiple Kotlin daemon sessions at"
+   ],
+   "tried": "Separate folders: 0 of 10 bad. For the same folder no setting was tried with Kotlin (see Gradle).",
+   "shares": [
+    "one Kotlin daemon for both folders (both had the same settings)",
+    "the project's build folder"
+   ],
+   "read": [
+    "The documentation gives a daemon that has lost all its clients one second and an idle one two hours before it ends."
+   ],
+   "again": "0 of 10 rounds bad started together, 0 of 10 one second apart. The two bad rounds are from the first run.",
+   "numbers": {
+    "two_folders_seconds": {
+     "one_after_the_other": 5.7,
+     "at_once": 3.2
+    },
+    "kotlin_daemons": 1,
+    "kotlin_daemons_3_s_after_gradle_stop": 0
+   },
+   "docs": [
+    "https://kotlinlang.org/docs/kotlin-daemon.html",
+    "https://kotlinlang.org/docs/gradle-compilation-and-caches.html"
+   ],
+   "scripts": [
+    "scripts/jvm-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro; Zulu JDK 21.0.13.1; other jobs were running on the machine"
+  },
+  {
+   "tool": "Maven",
+   "version": "3.9.16",
+   "command": "mvn package",
+   "do": "Give each worktree its own place for installed artifacts: put `-Daether.enhancedLocalRepository.split=true` and `-Daether.enhancedLocalRepository.localPrefix=<worktree>` into its `.mvn/maven.config`; one build per folder at a time.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "`mvn package` in two folders is right and faster than one after the other, also when both fill an empty local repository. `mvn install` is another matter: see below.",
+    "rounds": 20,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "No lock and no warning. With the second started 1 to 1.5 seconds later, one or both failed in 11 of 35 rounds because the other had just replaced a jar or class; started exactly together, 0 of 10 failed. The next run alone always worked.",
+    "rounds": 45,
+    "bad": 11
+   },
+   "beside": [
+    {
+     "with": "`mvn install` in both folders, then `mvn -pl app test` in both",
+     "verdict": "wrong-result",
+     "says": "Both install the same SNAPSHOT into `~/.m2`, the last one wins, and one folder's tests ran against the other folder's library in 15 of 15 rounds. No overlap is needed for that.",
+     "rounds": 15,
+     "bad": 15
+    },
+    {
+     "with": "`mvn install` in both folders, then `mvn -pl app -am test` in both",
+     "verdict": "safe",
+     "says": "With `-am` Maven builds the library of its own folder too, and each folder tested its own.",
+     "rounds": 5,
+     "bad": 0
+    },
+    {
+     "with": "`mvn install` of the same version in two folders at once",
+     "verdict": "breaks",
+     "says": "In 2 of 60 rounds one install failed on a metadata file that was just being written; the installed jars were whole each time.",
+     "rounds": 60,
+     "bad": 2
+    },
+    {
+     "with": "`mvn test` (same folder, compiled already)",
+     "verdict": "safe",
+     "says": "`mvn package` and `mvn test` started together: no failure in 10 rounds.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "a test that opens a fixed port, two folders",
+     "verdict": "breaks",
+     "says": "One of the two fails with java.net.BindException (10 of 10).",
+     "rounds": 10,
+     "bad": 10
+    }
+   ],
+   "messages": [
+    "Failed to install metadata org.example:lib/maven-metadata.xml: Could not read metadata .../maven-metadata-local.xml: input contained no data",
+    "SurefireBooterForkException: There was an error in the forked process"
+   ],
+   "tried": "Install, then test one module: wrong library in 15 of 15 rounds as it is, 0 of 15 with split and localPrefix (also from `.mvn/maven.config`, 1 round), 0 of 5 with `-am`, 0 of 10 with `-Dmaven.repo.local=<own> -Dmaven.repo.local.tail=<shared>`. Same folder, second build with its own output folder (a property in <directory>): 0 of 10 failed. Installing at once with `-Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav`: 0 of 50 failed, against 2 of 60 without; too rare to prove that it helps.",
+   "shares": [
+    "`~/.m2/repository` (downloads and everything installed locally)",
+    "the project's target folders"
+   ],
+   "read": [
+    "Maven 3.9.16 contains Resolver 1.9.27, whose locks work only inside one process unless file-lock is set; the documentation of Resolver 2 names file-lock as its default.",
+    "The empty local repository was filled from a copy on disk, not from the network.",
+    "Not tried: Maven 4, mvnd."
+   ],
+   "again": "wrong library 5 of 5, with a prefix 0 of 5, with `-am` 0 of 5; the two options in `.mvn/maven.config` of each folder gave each folder its own library.",
+   "numbers": {
+    "two_folders_seconds": {
+     "one_after_the_other": 11.9,
+     "at_once": 6.4
+    },
+    "most_memory_of_two_mvn_mb": 1128,
+    "same_folder_rounds": {
+     "package and package 1 s later": "7 of 25 rounds with a failure",
+     "clean package twice, 1.5 s apart": "4 of 10"
+    }
+   },
+   "docs": [
+    "https://maven.apache.org/resolver-1.x/local-repository.html",
+    "https://maven.apache.org/resolver-1.x/maven-resolver-impl/synccontextfactory.html",
+    "https://maven.apache.org/configure.html"
+   ],
+   "scripts": [
+    "scripts/jvm-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro; Zulu JDK 21.0.13.1; other jobs were running on the machine"
+  },
+  {
+   "tool": "sbt",
+   "version": "2.1.4",
+   "command": "sbt testFull",
+   "do": "Start the server once (any sbt command) before two agents use the same folder, and run `sbt shutdown` before a run that needs other environment variables.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Each folder has a server of its own, all tests ran against the right library. The servers stay in memory afterwards.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "waits",
+    "says": "With a running server both commands go to it and take turns, and say so. If no server runs yet, both try to start one: in 2 of 45 rounds one or both ended with exit 1 and no reason, without having run a test.",
+    "rounds": 60,
+    "bad": 2
+   },
+   "beside": [
+    {
+     "with": "`sbt compile` (same folder)",
+     "verdict": "waits",
+     "says": "compile waits for the tests of the same server; no failure.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "sbt with another environment variable while the server runs",
+     "verdict": "wrong-result",
+     "says": "The tests don't see a variable set for this command, only those the server was started with (30 of 30 runs): a PORT=... per terminal is ignored.",
+     "rounds": 15,
+     "bad": 15
+    },
+    {
+     "with": "a test that opens a fixed port, two folders",
+     "verdict": "breaks",
+     "says": "One of the two fails with java.net.BindException (10 of 10).",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`publishLocal` of the same version from two folders",
+     "verdict": "unknown",
+     "says": "Both ended with exit 0 in 10 rounds; which folder's library is used afterwards wasn't checked.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "[info] waiting for: testFull",
+    "[info] waiting for: shell",
+    "[info] waiting for lock on .../.sbt/boot/sbt.boot.lock to be available..."
+   ],
+   "tried": "With a server running before: 0 of 25 rounds failed in the same folder. After `sbt shutdown` a server started with the variable passes it to the tests (20 of 20 runs).",
+   "shares": [
+    "one server per folder",
+    "`~/.sbt/boot` (lock)",
+    "a disk cache for all builds of the machine"
+   ],
+   "read": [
+    "The disk cache is shared by all builds of a machine. A test that reads a file sbt doesn't know of was not wrongly taken from the other folder's cache in 10 rounds (measured one after the other).",
+    "Not tried: sbt 1.x."
+   ],
+   "again": "variable not seen 10 of 10 runs; same folder with a server 0 of 5 and without one 0 of 5 rounds failed.",
+   "numbers": {
+    "two_folders_seconds": {
+     "one_after_the_other": 1.8,
+     "at_once": 1.1
+    },
+    "servers": 2,
+    "most_memory_of_sbt_mb": {
+     "one": 1213,
+     "two": 3066
+    }
+   },
+   "docs": [
+    "https://www.scala-sbt.org/2.x/docs/en/reference/sbt.html",
+    "https://www.scala-sbt.org/2.x/docs/en/concepts/caching.html"
+   ],
+   "scripts": [
+    "scripts/jvm-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro; Zulu JDK 21.0.13.1; other jobs were running on the machine"
+  }
+ ]
+}

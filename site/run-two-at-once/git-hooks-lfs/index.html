@@ -1,0 +1,369 @@
+<!doctype html>
+<!-- made by scripts/together.py from bench/together/: change it there -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two git commands at once, in one folder or in worktrees</title>
+<meta name="description" content="In worktrees, yes with a current git, except for stash and gc. The git that comes with Xcode lost fresh commits. In one folder, commits mix.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/run-two-at-once/git-hooks-lfs/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/git-hooks-lfs/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Two git commands at once, in one folder or in worktrees">
+<meta property="og:description" content="In worktrees, yes with a current git, except for stash and gc. The git that comes with Xcode lost fresh commits. In one folder, commits mix.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Can I run two of these at the same time? Measured for npm, cargo, pytest, git and more: works, waits, fails or a wrong result.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Can two git commands run at the same time?",
+  "description": "In worktrees, yes with a current git, except for stash and gc. The git that comes with Xcode lost fresh commits. In one folder, commits mix.",
+  "url": "https://ibrahem-al.github.io/loadcap/run-two-at-once/git-hooks-lfs/",
+  "image": "https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Can two git commands run at the same time?</h1>
+<div class="answer">
+<p>In two worktrees, yes, with a current git: 20 commits in each, 70 rounds, nothing lost. In one folder, no: finished commits contained the other side’s files.</p>
+<p>Three things reach across worktrees. <code>git stash</code> has one list for all of them. <code>git gc</code> can delete what another worktree has just committed. And the git 2.54.0 that comes with Xcode lost something just added or committed in 7 of 60 rounds. <code>git config --global maintenance.auto false</code> prevented it.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#git-commit">git commit</a></li>
+<li><a href="#git-commit-with-apple-s-git">git commit with Apple’s git</a></li>
+<li><a href="#git-gc">git gc</a></li>
+<li><a href="#git-fetch">git fetch</a></li>
+<li><a href="#git-worktree-add">git worktree add</a></li>
+<li><a href="#git-stash">git stash</a></li>
+<li><a href="#git-lfs">Git LFS</a></li>
+<li><a href="#pre-commit">pre-commit</a></li>
+<li><a href="#lefthook">lefthook</a></li>
+<li><a href="#husky">husky</a></li>
+<li><a href="#how-to-read">How to read this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="git-commit">git commit</h2>
+<p class="meta"><code>git add + git commit</code>, version 2.98.0</p>
+<p><strong>What to do.</strong> Give each terminal or agent its own git worktree; in a shared folder name the files in the commit and try add and commit again when refused.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 70 rounds bad</span></td><td>20 commits in each of two worktrees: all there, <code>git fsck</code> clean; about half the time of one after the other. Not safe with the git 2.54.0 that comes with Xcode: see the next entry.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Commands are refused because of <code>index.lock</code> (git does not wait), and finished commits contain the other side’s files: 146 such commits among 400 attempts.</td></tr>
+<tr><th scope="row">Beside it: <code>git status</code>, same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>3 of 10 rounds bad</span></td><td><code>git status</code> refreshes the index and briefly takes <code>index.lock</code>, so a <code>git add</code> or <code>git status</code> now and then fails (4 of 762 commands).</td></tr>
+<tr><th scope="row">Beside it: <code>git rebase</code>, same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The rebase refused to start or stopped half-way in every round; in 2 rounds a finished commit was not on the branch afterwards.</td></tr>
+<tr><th scope="row">Beside it: <code>git rebase</code> in another worktree</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Two rebases in two worktrees both ended complete.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>fatal: Unable to create '&lt;folder&gt;/.git/index.lock': File exists.</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>git commit -m ... -- FILE</code>: 0 of 10 rounds with foreign files, but 222 of 800 commands still refused. The same with add and commit both tried again after 0.1 s: 0 of 10 rounds wrong. <code>GIT_OPTIONAL_LOCKS=0</code> for <code>git status</code>: 0 of 10 rounds failed instead of 3. An own <code>GIT_INDEX_FILE</code> per agent doesn’t help: in 10 of 10 rounds, even one after the other, files of finished commits were missing in the last commit.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.git/index</code> (per worktree); <code>.git/objects</code>, branches, config, stash (all worktrees).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>git(1) says <code>GIT_OPTIONAL_LOCKS=0</code> keeps <code>git status</code> from refreshing the index.</li>
+</ul>
+<p><strong>About the measurement:</strong> Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured.</p>
+<p><strong>Tried a second time:</strong> An own <code>GIT_INDEX_FILE</code> each: files missing in 5 of 5 rounds.</p>
+<p><strong>Documentation and source:</strong> <a href="https://git-scm.com/docs/git-worktree">git-scm.com/docs/git-worktree</a>, <a href="https://git-scm.com/docs/git">git-scm.com/docs/git</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/git-together.py">git-together.py</a>.</p>
+</details>
+
+<h2 id="git-commit-with-apple-s-git">git commit with Apple’s git</h2>
+<p class="meta"><code>git add + git commit</code>, version 2.54.0 (Apple Git-157)</p>
+<p><strong>What to do.</strong> Install git 2.56 or newer, or switch the background maintenance off: <code>git config --global maintenance.auto false</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>7 of 60 rounds bad</span></td><td>20 commits in each of two worktrees: in 7 of 60 rounds something just added or committed was missing from the repository for good, in 2 of them the branch could not be read any more. Even one after the other it happened in 1 of 60 rounds.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured with this version.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>error: invalid object 100644 &lt;id&gt; for '&lt;file&gt;'</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>maintenance.auto=false</code>: 0 of 60 rounds bad. git 2.56.1: 0 of 60. git 2.98.0: 0 of 60.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.git/objects</code>; git’s own maintenance in the background after a commit.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>Release notes of 2.55.0: background maintenance did not use its lock file, so several could run at the same time; corrected. That this is the cause here is a conclusion, not a measurement; 2.55 itself was not tried.</li>
+<li>Release notes of 2.54.0: the 'geometric' strategy became the default.</li>
+</ul>
+<p><strong>About the measurement:</strong> Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured. 40 commits within one or two seconds are denser than normal work.</p>
+<p><strong>Tried a second time:</strong> Two worktrees: 6 of 40 rounds bad.</p>
+<p><strong>Documentation and source:</strong> <a href="https://github.com/git/git/blob/v2.98.0/Documentation/RelNotes/2.55.0.adoc">github.com/git/git/blob/v2.98.0/Documentation/RelNotes/2.55.0.adoc</a>, <a href="https://github.com/git/git/blob/v2.98.0/Documentation/RelNotes/2.54.0.adoc">github.com/git/git/blob/v2.98.0/Documentation/RelNotes/2.54.0.adoc</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/git-together.py">git-together.py</a>.</p>
+</details>
+
+<h2 id="git-gc">git gc</h2>
+<p class="meta"><code>git gc</code>, version 2.98.0</p>
+<p><strong>What to do.</strong> Don’t run <code>git gc</code> while anybody works in one of the worktrees; use <code>git maintenance run --task=gc</code> instead, and never <code>--prune=now</code> beside other work.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The second <code>git gc</code> in another worktree of the same repository stops at once; the repository stays complete.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured separately; both worktrees use the same lock in <code>.git</code>.</td></tr>
+<tr><th scope="row">Beside it: <code>git add + git commit</code> in another worktree, git’s defaults</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>20 of 40 rounds bad</span></td><td>With <code>git gc</code> in a loop beside 20 commits, commands failed in 20 of 40 rounds, and in 9 of 40 something just added or committed was missing from the repository for good.</td></tr>
+<tr><th scope="row">Beside it: the same, <code>git gc --prune=now</code></th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>15 of 20 rounds bad</span></td><td>Commits failed in 15 of 20 rounds; objects were missing or the branch was broken in at least 7.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>fatal: gc is already running on machine '&lt;name&gt;' pid &lt;n&gt; (use --force if not)</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>git maintenance run --task=gc</code>: 0 of 20 rounds lost anything (2 rounds with a refused commit). <code>maintenance.auto=false</code> with plain <code>git gc</code>: 0 of 20 lost anything (4 with a refused command). <code>maintenance.auto=false</code> does not help against <code>--prune=now</code> (17 of 20 bad).</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.git/objects</code>; <code>.git/gc.pid</code>; <code>.git/objects/maintenance.lock</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>git-gc(1) says that people who run it beside other commands have to live with 'some risk of corruption'.</li>
+<li>git-maintenance(1) says that <code>git gc</code> 'should not be combined with <code>git maintenance run</code> commands', because it 'does not take the lock in the same way', and recommends <code>git maintenance run --task=gc</code>. git starts <code>git maintenance run --auto</code> by itself after a commit.</li>
+</ul>
+<p><strong>About the measurement:</strong> Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured. <code>git gc</code> in a loop is much more often than in real life.</p>
+<p><strong>Tried a second time:</strong> <code>git gc</code> beside commits: 8 of 20 rounds bad, in 4 something was missing for good.</p>
+<p><strong>Documentation and source:</strong> <a href="https://git-scm.com/docs/git-gc">git-scm.com/docs/git-gc</a>, <a href="https://git-scm.com/docs/git-maintenance">git-scm.com/docs/git-maintenance</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/git-together.py">git-together.py</a>.</p>
+</details>
+
+<h2 id="git-fetch">git fetch</h2>
+<p class="meta"><code>git fetch</code>, version 2.98.0</p>
+<p><strong>What to do.</strong> Run <code>git fetch</code> once more, or fetch only the branch you need.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>When both bring the same 40 changed branches, one of the two ends with an error; all branches are up to date afterwards and the next fetch works.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured; worktrees share the same remote branches.</td></tr>
+<tr><th scope="row">Beside it: <code>git fetch</code> origin of another branch</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Two fetches of two different new branches both worked.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>error: cannot lock ref 'refs/remotes/origin/topic-1': is at &lt;commit&gt; but expected &lt;commit&gt;</code></pre>
+<h3>What helped, tried by us</h3>
+<p>The next fetch alone worked in 10 of 10 rounds. <code>core.filesRefLockTimeout=10000</code>: no help (10 of 10). The reftable format: no help (10 of 10).</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>refs/remotes/origin/*</code>.</p>
+<p><strong>About the measurement:</strong> Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured.</p>
+<p><strong>Tried a second time:</strong> 5 of 5 rounds with one failed fetch.</p>
+<p><strong>Documentation and source:</strong> <a href="https://git-scm.com/docs/git-fetch">git-scm.com/docs/git-fetch</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/git-together.py">git-together.py</a>.</p>
+</details>
+
+<h2 id="git-worktree-add">git worktree add</h2>
+<p class="meta"><code>git worktree add -b NAME DIR origin/main</code>, version 2.98.0 and Apple’s 2.54.0</p>
+<p><strong>What to do.</strong> Use git 2.56 or newer; with an older one add worktrees one after the other.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Eight at once with git 2.98.0: all eight there, with their upstream branch. With the git 2.54.0 that comes with Xcode: 32 of 80 failed, in every one of 10 rounds.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>The same measurement: all eight are started in the main folder.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>error: could not lock config file .git/config: File exists</code></pre>
+<h3>What helped, tried by us</h3>
+<p>With 2.54.0, <code class="flag">--no-track</code> (writes nothing to <code>.git/config</code>): 2 of 80 failed instead of 32, with another message (failed to read <code>.git/worktrees/&lt;name&gt;/commondir</code>).</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.git/config</code>; <code>.git/worktrees</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>Release notes of 2.56.0: locking the configuration file is tried again for a short time (<code>core.configLockTimeout</code>, 1 second).</li>
+</ul>
+<p><strong>About the measurement:</strong> Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured.</p>
+<p><strong>Tried a second time:</strong> Apple’s 2.54.0: 15 of 48 failed, in 5 of 6 rounds.</p>
+<p><strong>Documentation and source:</strong> <a href="https://git-scm.com/docs/git-worktree">git-scm.com/docs/git-worktree</a>, <a href="https://git-scm.com/docs/git-config">git-scm.com/docs/git-config</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/git-together.py">git-together.py</a>.</p>
+</details>
+
+<h2 id="git-stash">git stash</h2>
+<p class="meta"><code>git stash, then git stash pop</code>, version 2.98.0</p>
+<p><strong>What to do.</strong> In worktrees make a temporary commit, or keep the id: <code>id=$(git stash create)</code>, <code>git reset --hard</code>, later <code>git stash apply $id</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>All worktrees share one stash list, so pop brings the other worktree’s changes, without any error.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured.</td></tr>
+</tbody></table></div>
+<h3>What helped, tried by us</h3>
+<p><code>git stash create</code> and <code>git stash apply ID</code>: 0 of 10 rounds wrong. The temporary commit is only advice, not measured. (stash create leaves out untracked files.)</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>refs/stash</code> (all worktrees).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>git-worktree(1): references below refs/ are shared, with few exceptions; <code>refs/stash</code> is not one of them.</li>
+</ul>
+<p><strong>About the measurement:</strong> Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured.</p>
+<p><strong>Tried a second time:</strong> 5 of 5 rounds wrong.</p>
+<p><strong>Documentation and source:</strong> <a href="https://git-scm.com/docs/git-stash">git-scm.com/docs/git-stash</a>, <a href="https://git-scm.com/docs/git-worktree">git-scm.com/docs/git-worktree</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/git-together.py">git-together.py</a>.</p>
+</details>
+
+<h2 id="git-lfs">Git LFS</h2>
+<p class="meta"><code>git lfs pull</code>, version 3.8.1</p>
+<p><strong>What to do.</strong> Run <code>git lfs track</code> one after the other, or name all patterns in one command.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Two worktrees downloading the same 60 files (0.4 MB each) at once: complete, <code>git lfs fsck</code> clean.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both ended well and all files were complete.</td></tr>
+<tr><th scope="row">Beside it: <code>git lfs track</code> twice, same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Both say success, but <code>.gitattributes</code> keeps only one of the two patterns: at least one lost in each round of 5 tries.</td></tr>
+<tr><th scope="row">Beside it: <code>git lfs prune</code> in one worktree, new LFS files committed in another</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No unpushed file was lost.</td></tr>
+</tbody></table></div>
+<h3>What helped, tried by us</h3>
+<p>One after the other: 0 of 10 rounds wrong. All patterns in one command was not tried.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.git/lfs</code>; <code>.gitattributes</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li><code>git lfs prune</code> keeps what other worktrees have checked out.</li>
+</ul>
+<p><strong>About the measurement:</strong> Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured. The server was a folder on the same disk (file://), with git 2.98.0.</p>
+<p><strong>Tried a second time:</strong> <code>git lfs track</code> twice: 5 of 5 rounds lost a pattern.</p>
+<p><strong>Documentation and source:</strong> <a href="https://github.com/git-lfs/git-lfs/blob/main/docs/man/git-lfs-prune.adoc">github.com/git-lfs/git-lfs/blob/main/docs/man/git-lfs-prune.adoc</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/git-together.py">git-together.py</a>.</p>
+</details>
+
+<h2 id="pre-commit">pre-commit</h2>
+<p class="meta"><code>git commit with pre-commit's hook</code>, version 4.7.0</p>
+<p><strong>What to do.</strong> Let only one person or agent work in a folder with pre-commit; use a worktree for each.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Commits with partly staged files in two worktrees: right contents, unstaged work back in place.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>9 of 10 rounds bad</span></td><td>While the hooks run, unstaged changes of the whole folder are put away. If somebody edits such a file meanwhile, that edit is gone afterwards (9 of 10), and the commit mostly fails (8 of 10).</td></tr>
+<tr><th scope="row">Beside it: first run in another worktree, hook environment not made yet</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>The second waits, says so, and both succeed.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>[WARNING] Unstaged files detected.</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Two worktrees: 0 of 10 rounds wrong.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>~/.cache/pre-commit</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation says that unstaged changes are temporarily stashed; it does not say what happens to edits made meanwhile.</li>
+</ul>
+<p><strong>About the measurement:</strong> Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured. In the same-folder trial one side commits and the other edits a file, 0.6 s after the commit began, with a hook of 0.4 s.</p>
+<p><strong>Tried a second time:</strong> An edit during the hook: gone in 5 of 5 rounds.</p>
+<p><strong>Documentation and source:</strong> <a href="https://pre-commit.com/">pre-commit.com</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/git-together.py">git-together.py</a>.</p>
+</details>
+
+<h2 id="lefthook">lefthook</h2>
+<p class="meta"><code>git commit with lefthook's hook</code>, version 2.3.3</p>
+<p><strong>What to do.</strong> Commit again if it was refused, and look into <code>git stash list</code> for 'lefthook auto backup' before you clear it.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>2 of 10 rounds bad</span></td><td>Two worktrees with partly staged files: in 2 of 10 rounds a backup was left in <code>git stash list</code>, and in 1 of them a commit failed. Unstaged work stayed right in all 10.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Somebody else’s edit of a file with only unstaged changes, made 0.6 s after the commit began, stayed in place (the hook of 0.4 s may already have ended by then).</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>fatal: log for 'stash' only has 1 entries</code></pre>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>refs/stash</code> (all worktrees).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>Issue #1619 (open) and pull request #1626 (open) describe the cause: the backup is dropped by its position in the shared stash list.</li>
+</ul>
+<p><strong>About the measurement:</strong> Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured.</p>
+<p><strong>Tried a second time:</strong> 3 of 10 rounds left a backup in <code>git stash list</code>; no commit failed.</p>
+<p><strong>Documentation and source:</strong> <a href="https://github.com/evilmartians/lefthook/issues/1619">github.com/evilmartians/lefthook/issues/1619</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/git-together.py">git-together.py</a>.</p>
+</details>
+
+<h2 id="husky">husky</h2>
+<p class="meta"><code>husky (as npm install runs it)</code>, version 9.1.7</p>
+<p><strong>What to do.</strong> Run <code>npm install</code> in every new worktree, one after the other with git older than 2.56, and check that <code>.husky/_</code> is there.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>8 of 10 rounds bad</span></td><td>With Apple’s git 2.54.0, six worktrees at once: husky ends with success, but in 8 of 10 rounds at least one worktree had no hooks and a forbidden commit went through. With git 2.98.0: 0 of 10.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured.</td></tr>
+<tr><th scope="row">Beside it: a new worktree in which <code>npm install</code> has not run yet</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Commits go through without any hook and without a word, also with nothing running beside it.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>error: could not lock config file &lt;folder&gt;/.git/config: File exists</code></pre>
+<h3>What helped, tried by us</h3>
+<p>Git 2.98.0 instead of 2.54.0: 0 of 10 rounds without hooks.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>.git/config</code> (<code>core.hooksPath</code>).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li><code>index.js</code> returns before it writes <code>.husky/_</code> when <code>git config</code> fails, and <code>bin.js</code> still ends with 0.</li>
+</ul>
+<p><strong>About the measurement:</strong> Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured.</p>
+<p><strong>Tried a second time:</strong> Apple’s 2.54.0: 6 of 6 rounds.</p>
+<p><strong>Documentation and source:</strong> <a href="https://typicode.github.io/husky/how-to.html">typicode.github.io/husky/how-to.html</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/git-together.py">git-together.py</a>.</p>
+</details>
+
+<h2 id="how-to-read">How to read this</h2>
+<p>Each round started two commands at the same moment or shortly after each other, on one Mac that was busy with other work, with small projects. We compared exit codes and results with a run alone. “None of 10 rounds bad” means that we didn’t see it fail. It is no promise: a fault that shows in one of ten pairs stays hidden in 10 rounds one time in three. Nothing here was tried on Linux or Windows.</p>
+<p><a href="/loadcap/run-two-at-once/">All tools in one table</a>, with <a href="/loadcap/run-two-at-once/#how-we-measured">how we measured and what we didn’t</a>. The numbers of this page are in <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/git-hooks-lfs.json">git-hooks-lfs.json</a>. If one is wrong, or your version behaves differently, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">change it there</a>.</p>
+
+<p>More on this: <a href="/loadcap/git-worktrees-parallel-agents/">Run several coding agents in git worktrees</a>, <a href="/loadcap/git-worktrees-disk-space/">Git worktrees fill the disk: what you can safely delete</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Mostly you don’t need it here: a folder, a port or an output of its own solves the problem. If two commands must share a folder, <a href="/loadcap/run-two-at-once/#loadcap">loadcap can make them take turns</a>, and so can a lock file. It doesn’t know what a tool shares, and it can’t hold back a command that was started without it.</p>
+</section>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

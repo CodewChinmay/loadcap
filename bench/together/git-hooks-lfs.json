@@ -1,0 +1,483 @@
+{
+ "name": "git, Git LFS, pre-commit, lefthook, husky",
+ "title": "Two git commands at once, in one folder or in worktrees",
+ "heading": "Can two git commands run at the same time?",
+ "description": "In worktrees, yes with a current git, except for stash and gc. The git that comes with Xcode lost fresh commits. In one folder, commits mix.",
+ "answer": [
+  "In two worktrees, yes, with a current git: 20 commits in each, 70 rounds, nothing lost. In one folder, no: finished commits contained the other side’s files.",
+  "Three things reach across worktrees. `git stash` has one list for all of them. `git gc` can delete what another worktree has just committed. And the git 2.54.0 that comes with Xcode lost something just added or committed in 7 of 60 rounds. `git config --global maintenance.auto false` prevented it."
+ ],
+ "related": [
+  "git-worktrees-parallel-agents",
+  "git-worktrees-disk-space"
+ ],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "git commit",
+   "version": "2.98.0",
+   "command": "git add + git commit",
+   "do": "Give each terminal or agent its own git worktree; in a shared folder name the files in the commit and try add and commit again when refused.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "20 commits in each of two worktrees: all there, `git fsck` clean; about half the time of one after the other. Not safe with the git 2.54.0 that comes with Xcode: see the next entry.",
+    "rounds": 70,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "wrong-result",
+    "says": "Commands are refused because of `index.lock` (git does not wait), and finished commits contain the other side's files: 146 such commits among 400 attempts.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "beside": [
+    {
+     "with": "`git status`, same folder",
+     "verdict": "breaks",
+     "says": "`git status` refreshes the index and briefly takes `index.lock`, so a `git add` or `git status` now and then fails (4 of 762 commands).",
+     "rounds": 10,
+     "bad": 3
+    },
+    {
+     "with": "`git rebase`, same folder",
+     "verdict": "breaks",
+     "says": "The rebase refused to start or stopped half-way in every round; in 2 rounds a finished commit was not on the branch afterwards.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`git rebase` in another worktree",
+     "verdict": "safe",
+     "says": "Two rebases in two worktrees both ended complete.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "fatal: Unable to create '<folder>/.git/index.lock': File exists."
+   ],
+   "tried": "`git commit -m ... -- FILE`: 0 of 10 rounds with foreign files, but 222 of 800 commands still refused. The same with add and commit both tried again after 0.1 s: 0 of 10 rounds wrong. `GIT_OPTIONAL_LOCKS=0` for `git status`: 0 of 10 rounds failed instead of 3. An own `GIT_INDEX_FILE` per agent doesn't help: in 10 of 10 rounds, even one after the other, files of finished commits were missing in the last commit.",
+   "shares": [
+    "`.git/index` (per worktree)",
+    "`.git/objects`, branches, config, stash (all worktrees)"
+   ],
+   "read": [
+    "git(1) says `GIT_OPTIONAL_LOCKS=0` keeps `git status` from refreshing the index."
+   ],
+   "notes": [
+    "Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured."
+   ],
+   "again": "An own `GIT_INDEX_FILE` each: files missing in 5 of 5 rounds.",
+   "docs": [
+    "https://git-scm.com/docs/git-worktree",
+    "https://git-scm.com/docs/git"
+   ],
+   "scripts": [
+    "scripts/git-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "git commit with Apple’s git",
+   "version": "2.54.0 (Apple Git-157)",
+   "command": "git add + git commit",
+   "do": "Install git 2.56 or newer, or switch the background maintenance off: `git config --global maintenance.auto false`.",
+   "two_folders": {
+    "verdict": "wrong-result",
+    "says": "20 commits in each of two worktrees: in 7 of 60 rounds something just added or committed was missing from the repository for good, in 2 of them the branch could not be read any more. Even one after the other it happened in 1 of 60 rounds.",
+    "rounds": 60,
+    "bad": 7
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Not measured with this version."
+   },
+   "messages": [
+    "error: invalid object 100644 <id> for '<file>'"
+   ],
+   "tried": "`maintenance.auto=false`: 0 of 60 rounds bad. git 2.56.1: 0 of 60. git 2.98.0: 0 of 60.",
+   "shares": [
+    "`.git/objects`",
+    "git's own maintenance in the background after a commit"
+   ],
+   "read": [
+    "Release notes of 2.55.0: background maintenance did not use its lock file, so several could run at the same time; corrected. That this is the cause here is a conclusion, not a measurement; 2.55 itself was not tried.",
+    "Release notes of 2.54.0: the 'geometric' strategy became the default."
+   ],
+   "notes": [
+    "Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured. 40 commits within one or two seconds are denser than normal work."
+   ],
+   "again": "Two worktrees: 6 of 40 rounds bad.",
+   "docs": [
+    "https://github.com/git/git/blob/v2.98.0/Documentation/RelNotes/2.55.0.adoc",
+    "https://github.com/git/git/blob/v2.98.0/Documentation/RelNotes/2.54.0.adoc"
+   ],
+   "scripts": [
+    "scripts/git-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "git gc",
+   "version": "2.98.0",
+   "command": "git gc",
+   "do": "Don't run `git gc` while anybody works in one of the worktrees; use `git maintenance run --task=gc` instead, and never `--prune=now` beside other work.",
+   "two_folders": {
+    "verdict": "breaks",
+    "says": "The second `git gc` in another worktree of the same repository stops at once; the repository stays complete.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Not measured separately; both worktrees use the same lock in `.git`."
+   },
+   "beside": [
+    {
+     "with": "`git add + git commit` in another worktree, git's defaults",
+     "verdict": "wrong-result",
+     "says": "With `git gc` in a loop beside 20 commits, commands failed in 20 of 40 rounds, and in 9 of 40 something just added or committed was missing from the repository for good.",
+     "rounds": 40,
+     "bad": 20
+    },
+    {
+     "with": "the same, `git gc --prune=now`",
+     "verdict": "wrong-result",
+     "says": "Commits failed in 15 of 20 rounds; objects were missing or the branch was broken in at least 7.",
+     "rounds": 20,
+     "bad": 15
+    }
+   ],
+   "messages": [
+    "fatal: gc is already running on machine '<name>' pid <n> (use --force if not)"
+   ],
+   "tried": "`git maintenance run --task=gc`: 0 of 20 rounds lost anything (2 rounds with a refused commit). `maintenance.auto=false` with plain `git gc`: 0 of 20 lost anything (4 with a refused command). `maintenance.auto=false` does not help against `--prune=now` (17 of 20 bad).",
+   "shares": [
+    "`.git/objects`",
+    "`.git/gc.pid`",
+    "`.git/objects/maintenance.lock`"
+   ],
+   "read": [
+    "git-gc(1) says that people who run it beside other commands have to live with 'some risk of corruption'.",
+    "git-maintenance(1) says that `git gc` 'should not be combined with `git maintenance run` commands', because it 'does not take the lock in the same way', and recommends `git maintenance run --task=gc`. git starts `git maintenance run --auto` by itself after a commit."
+   ],
+   "notes": [
+    "Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured. `git gc` in a loop is much more often than in real life."
+   ],
+   "again": "`git gc` beside commits: 8 of 20 rounds bad, in 4 something was missing for good.",
+   "docs": [
+    "https://git-scm.com/docs/git-gc",
+    "https://git-scm.com/docs/git-maintenance"
+   ],
+   "scripts": [
+    "scripts/git-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "git fetch",
+   "version": "2.98.0",
+   "command": "git fetch",
+   "do": "Run `git fetch` once more, or fetch only the branch you need.",
+   "two_folders": {
+    "verdict": "breaks",
+    "says": "When both bring the same 40 changed branches, one of the two ends with an error; all branches are up to date afterwards and the next fetch works.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Not measured; worktrees share the same remote branches."
+   },
+   "beside": [
+    {
+     "with": "`git fetch` origin of another branch",
+     "verdict": "safe",
+     "says": "Two fetches of two different new branches both worked.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "error: cannot lock ref 'refs/remotes/origin/topic-1': is at <commit> but expected <commit>"
+   ],
+   "tried": "The next fetch alone worked in 10 of 10 rounds. `core.filesRefLockTimeout=10000`: no help (10 of 10). The reftable format: no help (10 of 10).",
+   "shares": [
+    "`refs/remotes/origin/*`"
+   ],
+   "notes": [
+    "Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured."
+   ],
+   "again": "5 of 5 rounds with one failed fetch.",
+   "docs": [
+    "https://git-scm.com/docs/git-fetch"
+   ],
+   "scripts": [
+    "scripts/git-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "git worktree add",
+   "version": "2.98.0 and Apple's 2.54.0",
+   "command": "git worktree add -b NAME DIR origin/main",
+   "do": "Use git 2.56 or newer; with an older one add worktrees one after the other.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Eight at once with git 2.98.0: all eight there, with their upstream branch. With the git 2.54.0 that comes with Xcode: 32 of 80 failed, in every one of 10 rounds.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "The same measurement: all eight are started in the main folder.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "messages": [
+    "error: could not lock config file .git/config: File exists"
+   ],
+   "tried": "With 2.54.0, `--no-track` (writes nothing to `.git/config`): 2 of 80 failed instead of 32, with another message (failed to read `.git/worktrees/<name>/commondir`).",
+   "shares": [
+    "`.git/config`",
+    "`.git/worktrees`"
+   ],
+   "read": [
+    "Release notes of 2.56.0: locking the configuration file is tried again for a short time (`core.configLockTimeout`, 1 second)."
+   ],
+   "notes": [
+    "Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured."
+   ],
+   "again": "Apple's 2.54.0: 15 of 48 failed, in 5 of 6 rounds.",
+   "docs": [
+    "https://git-scm.com/docs/git-worktree",
+    "https://git-scm.com/docs/git-config"
+   ],
+   "scripts": [
+    "scripts/git-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "git stash",
+   "version": "2.98.0",
+   "command": "git stash, then git stash pop",
+   "do": "In worktrees make a temporary commit, or keep the id: `id=$(git stash create)`, `git reset --hard`, later `git stash apply $id`.",
+   "two_folders": {
+    "verdict": "wrong-result",
+    "says": "All worktrees share one stash list, so pop brings the other worktree's changes, without any error.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Not measured."
+   },
+   "tried": "`git stash create` and `git stash apply ID`: 0 of 10 rounds wrong. The temporary commit is only advice, not measured. (stash create leaves out untracked files.)",
+   "shares": [
+    "`refs/stash` (all worktrees)"
+   ],
+   "read": [
+    "git-worktree(1): references below refs/ are shared, with few exceptions; `refs/stash` is not one of them."
+   ],
+   "notes": [
+    "Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured."
+   ],
+   "again": "5 of 5 rounds wrong.",
+   "docs": [
+    "https://git-scm.com/docs/git-stash",
+    "https://git-scm.com/docs/git-worktree"
+   ],
+   "scripts": [
+    "scripts/git-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Git LFS",
+   "version": "3.8.1",
+   "command": "git lfs pull",
+   "do": "Run `git lfs track` one after the other, or name all patterns in one command.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Two worktrees downloading the same 60 files (0.4 MB each) at once: complete, `git lfs fsck` clean.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Both ended well and all files were complete.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`git lfs track` twice, same folder",
+     "verdict": "wrong-result",
+     "says": "Both say success, but `.gitattributes` keeps only one of the two patterns: at least one lost in each round of 5 tries.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`git lfs prune` in one worktree, new LFS files committed in another",
+     "verdict": "safe",
+     "says": "No unpushed file was lost.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "tried": "One after the other: 0 of 10 rounds wrong. All patterns in one command was not tried.",
+   "shares": [
+    "`.git/lfs`",
+    "`.gitattributes`"
+   ],
+   "read": [
+    "`git lfs prune` keeps what other worktrees have checked out."
+   ],
+   "notes": [
+    "Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured. The server was a folder on the same disk (file://), with git 2.98.0."
+   ],
+   "again": "`git lfs track` twice: 5 of 5 rounds lost a pattern.",
+   "docs": [
+    "https://github.com/git-lfs/git-lfs/blob/main/docs/man/git-lfs-prune.adoc"
+   ],
+   "scripts": [
+    "scripts/git-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "pre-commit",
+   "version": "4.7.0",
+   "command": "git commit with pre-commit's hook",
+   "do": "Let only one person or agent work in a folder with pre-commit; use a worktree for each.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Commits with partly staged files in two worktrees: right contents, unstaged work back in place.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "wrong-result",
+    "says": "While the hooks run, unstaged changes of the whole folder are put away. If somebody edits such a file meanwhile, that edit is gone afterwards (9 of 10), and the commit mostly fails (8 of 10).",
+    "rounds": 10,
+    "bad": 9
+   },
+   "beside": [
+    {
+     "with": "first run in another worktree, hook environment not made yet",
+     "verdict": "waits",
+     "says": "The second waits, says so, and both succeed.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "[WARNING] Unstaged files detected."
+   ],
+   "tried": "Two worktrees: 0 of 10 rounds wrong.",
+   "shares": [
+    "`~/.cache/pre-commit`"
+   ],
+   "read": [
+    "The documentation says that unstaged changes are temporarily stashed; it does not say what happens to edits made meanwhile."
+   ],
+   "notes": [
+    "Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured. In the same-folder trial one side commits and the other edits a file, 0.6 s after the commit began, with a hook of 0.4 s."
+   ],
+   "again": "An edit during the hook: gone in 5 of 5 rounds.",
+   "docs": [
+    "https://pre-commit.com/"
+   ],
+   "scripts": [
+    "scripts/git-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "lefthook",
+   "version": "2.3.3",
+   "command": "git commit with lefthook's hook",
+   "do": "Commit again if it was refused, and look into `git stash list` for 'lefthook auto backup' before you clear it.",
+   "two_folders": {
+    "verdict": "breaks",
+    "says": "Two worktrees with partly staged files: in 2 of 10 rounds a backup was left in `git stash list`, and in 1 of them a commit failed. Unstaged work stayed right in all 10.",
+    "rounds": 10,
+    "bad": 2
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Somebody else's edit of a file with only unstaged changes, made 0.6 s after the commit began, stayed in place (the hook of 0.4 s may already have ended by then).",
+    "rounds": 10,
+    "bad": 0
+   },
+   "messages": [
+    "fatal: log for 'stash' only has 1 entries"
+   ],
+   "shares": [
+    "`refs/stash` (all worktrees)"
+   ],
+   "read": [
+    "Issue #1619 (open) and pull request #1626 (open) describe the cause: the backup is dropped by its position in the shared stash list."
+   ],
+   "notes": [
+    "Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured."
+   ],
+   "again": "3 of 10 rounds left a backup in `git stash list`; no commit failed.",
+   "docs": [
+    "https://github.com/evilmartians/lefthook/issues/1619"
+   ],
+   "scripts": [
+    "scripts/git-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "husky",
+   "version": "9.1.7",
+   "command": "husky (as npm install runs it)",
+   "do": "Run `npm install` in every new worktree, one after the other with git older than 2.56, and check that `.husky/_` is there.",
+   "two_folders": {
+    "verdict": "wrong-result",
+    "says": "With Apple's git 2.54.0, six worktrees at once: husky ends with success, but in 8 of 10 rounds at least one worktree had no hooks and a forbidden commit went through. With git 2.98.0: 0 of 10.",
+    "rounds": 10,
+    "bad": 8
+   },
+   "same_folder": {
+    "verdict": "unknown",
+    "says": "Not measured."
+   },
+   "beside": [
+    {
+     "with": "a new worktree in which `npm install` has not run yet",
+     "verdict": "wrong-result",
+     "says": "Commits go through without any hook and without a word, also with nothing running beside it.",
+     "rounds": 10,
+     "bad": 10
+    }
+   ],
+   "messages": [
+    "error: could not lock config file <folder>/.git/config: File exists"
+   ],
+   "tried": "Git 2.98.0 instead of 2.54.0: 0 of 10 rounds without hooks.",
+   "shares": [
+    "`.git/config` (`core.hooksPath`)"
+   ],
+   "read": [
+    "`index.js` returns before it writes `.husky/_` when `git config` fails, and `bin.js` still ends with 0."
+   ],
+   "notes": [
+    "Small repositories (200 files); a round took 0.1 to 6 s. Taken on a busy computer; compare times only with each other. Memory was not measured."
+   ],
+   "again": "Apple's 2.54.0: 6 of 6 rounds.",
+   "docs": [
+    "https://typicode.github.io/husky/how-to.html"
+   ],
+   "scripts": [
+    "scripts/git-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  }
+ ]
+}

@@ -1,0 +1,119 @@
+<!--
+{
+  "title": "Run two at once? npm, cargo, pytest, git and more, measured",
+  "heading": "Can I run two of these at the same time?",
+  "description": "What happens when npm, cargo, pytest, Gradle, git and other tools run twice at once, in two folders and in one. Measured, with the messages and the fix.",
+  "answer": [
+    "In two folders or git worktrees, mostly yes. In one folder, often no, and the worst cases say nothing: both commands report success, and a package, a commit or a coverage number is wrong.",
+    "The table shows it for {{ROWS}} commands of developer tools. Type a tool, or a word from the message on your screen."
+  ],
+  "published": "2026-12-31",
+  "updated": "2026-12-31"
+}
+-->
+<section class="wrap two" aria-labelledby="table">
+<h2 id="table">The table</h2>
+<form id="find" role="search" hidden>
+<p><label for="q">Tool or message</label><input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="pnpm, ENOTEMPTY, coverage"></p>
+<p><label for="show">Show</label><select id="show">
+<option value="">everything</option>
+<option value="two">what goes wrong in two folders</option>
+<option value="same">what goes wrong in one folder</option>
+<option value="fine">what works or waits in both</option>
+</select></p>
+<p id="found" role="status"></p>
+</form>
+<div class="tablewrap"><table class="pairs all">
+<thead><tr><th scope="col">Command</th><th scope="col">Two folders</th><th scope="col">Same folder</th><th scope="col">What to do</th></tr></thead>
+{{TABLE}}
+</table></div>
+<p id="none" hidden>Nothing found. Try one word of the message, without paths and numbers. If your tool is missing, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">you can add it</a>.</p>
+</section>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#table">The table</a></li>
+<li><a href="#words">What the words mean</a></li>
+<li><a href="#patterns">What goes wrong again and again</a></li>
+<li><a href="#how-we-measured">How we measured, and what we didn’t</a></li>
+<li><a href="#loadcap">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="words">What the words mean</h2>
+<ul class="words">
+{{WORDS}}
+</ul>
+<p>In two folders, {{TWO_FINE}} of the {{TWO_KNOWN}} commands we could judge work or wait. {{TWO_FAILS}} fail, and {{TWO_WRONG}} give a wrong result. In one folder it is {{SAME_FINE}} of {{SAME_KNOWN}}: {{SAME_FAILS}} fail and {{SAME_WRONG}} give a wrong result. “Other pairs” are the same tool beside something else, such as a test run beside an install.</p>
+
+<h2 id="patterns">What goes wrong again and again</h2>
+<p>These seven patterns explain most of the table. They are worth checking for a tool that isn’t in it.</p>
+<h3>Two commands that add a package</h3>
+<p>Each reads the project file, installs, and writes back what it read plus its own line. The last one wins. <a href="/loadcap/run-two-at-once/npm-pnpm-yarn-bun/">npm, pnpm, Yarn and Bun</a>, <a href="/loadcap/run-two-at-once/uv-pip-pytest-poetry/">uv and Poetry</a> and <a href="/loadcap/run-two-at-once/bundler-composer-mix-deno-zig/#deno">Deno</a> all lost a package this way, and both commands reported success. <code>go get</code> notices it and stops with an error.</p>
+<h3>A lock that lies in the temporary folder</h3>
+<p><a href="/loadcap/run-two-at-once/swift-build-swiftlint/#swift-build">SwiftPM</a>, <a href="/loadcap/run-two-at-once/bundler-composer-mix-deno-zig/#mix-elixir">Mix</a> and <a href="/loadcap/run-two-at-once/dotnet-nuget/#dotnet-restore-nuget">NuGet</a> keep their lock in <code>TMPDIR</code>. Two terminals or sandboxes with a different <code>TMPDIR</code> don’t see each other’s lock, and then the builds collide without a word about it.</p>
+<h3>A cache that remembers the wrong version of a file</h3>
+<p><a href="/loadcap/run-two-at-once/tsc-eslint-turbo-nx/#eslint">ESLint</a>, <a href="/loadcap/run-two-at-once/tsc-eslint-turbo-nx/#prettier">Prettier</a>, <a href="/loadcap/run-two-at-once/swift-build-swiftlint/#swiftlint">SwiftLint</a> and <a href="/loadcap/run-two-at-once/dotnet-nuget/#dotnet-build">dotnet build</a> can record a file as checked or built although it was saved during the run. Later runs then stay green. If agents edit while you check, run it once without the cache before you trust it.</p>
+<h3>One place for the result of every folder</h3>
+<p><a href="/loadcap/run-two-at-once/gradle-maven-sbt/#maven"><code>mvn install</code></a>, Gradle’s <code>publishToMavenLocal</code>, a shared <a href="/loadcap/run-two-at-once/cargo-nextest-sccache/#cargo"><code>CARGO_TARGET_DIR</code></a> and <a href="/loadcap/run-two-at-once/dotnet-nuget/#dotnet-restore-nuget">NuGet packages with the same version</a>: one worktree tests or runs the other one’s code. With Maven and Cargo that happens one after the other, too.</p>
+<h3>A fixed port, database name or worker number</h3>
+<p>Here the tests are at fault, not the tool. Test runners count their workers from the start again in each run, so <code>JEST_WORKER_ID</code> and its relatives don’t keep two runs apart. The worst case is a <a href="/loadcap/run-two-at-once/playwright-puppeteer-cypress/#playwright">Playwright</a> run that reaches the other folder’s server and passes.</p>
+<h3>Cleaning up that reaches further than the folder</h3>
+<p><code>gradle --stop</code>, <code>jest --clearCache</code>, <code>yarn cache clean</code>, <code>bun pm cache rm</code>, <code>go clean -cache</code>, <code>dotnet nuget locals all --clear</code> and <code>git gc</code> stop or delete something that all folders share, and work beside them failed or got lost. An agent that “cleans up first” can do this to its neighbours.</p>
+<h3>One report for two runs</h3>
+<p><a href="/loadcap/run-two-at-once/jest-vitest-mocha/#mocha">c8 and nyc</a>, <a href="/loadcap/run-two-at-once/go-golangci-lint/#go-test">Go’s <code>-coverprofile</code></a> and <a href="/loadcap/run-two-at-once/bundler-composer-mix-deno-zig/#deno">Deno</a> mix the coverage of two runs in one folder. nextest, Meson and CTest keep only one of the two reports. Vitest does it better: it refuses and says why.</p>
+
+<h2 id="how-we-measured">How we measured, and what we didn’t</h2>
+<ul>
+<li><strong>Rounds.</strong> A script starts two commands at the same moment or shortly after each other, mostly 10 to 30 times, and compares exit codes and results with a run alone. We counted {{PAIRS}} such cases.</li>
+<li><strong>“None of 10 rounds bad” is no promise.</strong> A fault that shows in one of ten pairs stays hidden in 10 rounds one time in three.</li>
+<li><strong>The rates belong to our trials.</strong> The projects are small, the starts are close together and the computer was busy. Read “7 of 30” as “it happens”, not as your risk.</li>
+<li><strong>One Mac.</strong> macOS 27.2.1 on an M5 Pro, with the versions of 30 December 2026. Nothing was tried on Linux or Windows, where locks and files behave differently in places.</li>
+<li><strong>Not run at all:</strong> <a href="/loadcap/run-two-at-once/swift-build-swiftlint/#xcodebuild">xcodebuild</a> and <a href="/loadcap/run-two-at-once/terraform-helm-ansible/#docker-compose">Docker Compose</a>, which are here from their documentation, and two <code>cypress run</code>. “Not measured” marks every other gap.</li>
+<li><strong>Who did it.</strong> Claude, an AI model, wrote the scripts, ran them and wrote these texts. In a second pass it tried to refute the most surprising results, and corrected some. No other person has repeated them yet.</li>
+</ul>
+<p>The <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">scripts and the data</a> are open. Each script works in a temporary folder of its own. If a number is wrong, or your version behaves differently, a pull request against one JSON file corrects the page.</p>
+
+<section class="with">
+<h2 id="loadcap">Where loadcap fits</h2>
+<p>Most of these cases need no queue. A folder, a port, a database or an output of its own solves them, and the table says which.</p>
+<p>If two commands must share a folder, let them take turns. A lock file can do that: <code>lockf -k .install.lock npm install zod</code> on macOS 27, <code>flock</code> on Linux. <a href="/loadcap/">loadcap</a>, our own tool, does it with a name:</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --slot install -- npm install zod</code></pre></div>
+<p>We tried it with two <code>npm install</code> of different packages in one folder. Without it, one package was missing in 10 of 10 rounds. With it, both were there in 10 of 10. It also waits until enough memory and cores are free.</p>
+<p>It can’t hold back a command that was started without it, such as the one your editor runs. And it doesn’t know which tools share something: that is what the table is for.</p>
+</section>
+</div>
+</div>
+<script>
+const form = document.getElementById('find');
+const q = document.getElementById('q'), show = document.getElementById('show');
+const rows = [...document.querySelectorAll('tr[data-q]')];
+const wrong = (v) => v === 'breaks' || v === 'wrong-result';
+const fine = (v) => v === 'safe' || v === 'waits' || v === 'slower';
+const fits = {
+  '': () => true,
+  two: (d) => wrong(d.two),
+  same: (d) => wrong(d.same),
+  fine: (d) => fine(d.two) && fine(d.same),
+};
+function find() {
+  // a pasted message: paths and numbers are different on every computer
+  const all = q.value.toLowerCase().replace(/[`"'“”‘’]/g, ' ').split(/\s+/).map((w) => w.replace(/^[([]+|[)\].,:;!]+$/g, '')).filter(Boolean);
+  const words = all.length > 1 ? all.filter((w) => /[a-z]/.test(w) && !/[/\\]/.test(w)) : all;
+  let n = 0;
+  for (const row of rows) {
+    const yes = fits[show.value](row.dataset) && words.every((w) => row.dataset.q.includes(w));
+    row.hidden = !yes;
+    n += yes;
+  }
+  for (const part of document.querySelectorAll('.pairs tbody')) part.hidden = !part.querySelector('tr[data-q]:not([hidden])');
+  document.getElementById('found').textContent = `${n} of ${rows.length} commands`;
+  document.getElementById('none').hidden = n > 0;
+}
+q.value = new URLSearchParams(location.search).get('q') || '';
+form.addEventListener('input', find);
+form.addEventListener('submit', (e) => e.preventDefault());
+form.hidden = false;
+find();
+</script>

@@ -1,0 +1,223 @@
+<!doctype html>
+<!-- made by scripts/together.py from bench/together/: change it there -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two dotnet build, test or restore runs at once, measured</title>
+<meta name="description" content="Yes in two folders, and nearly always in one. What breaks: one port in launchSettings.json, one package version from two worktrees, a deleted TMPDIR.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/run-two-at-once/dotnet-nuget/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/dotnet-nuget/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Two dotnet build, test or restore runs at once, measured">
+<meta property="og:description" content="Yes in two folders, and nearly always in one. What breaks: one port in launchSettings.json, one package version from two worktrees, a deleted TMPDIR.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Can I run two of these at the same time? Measured for npm, cargo, pytest, git and more: works, waits, fails or a wrong result.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Can two dotnet commands run at the same time?",
+  "description": "Yes in two folders, and nearly always in one. What breaks: one port in launchSettings.json, one package version from two worktrees, a deleted TMPDIR.",
+  "url": "https://ibrahem-al.github.io/loadcap/run-two-at-once/dotnet-nuget/",
+  "image": "https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Can two dotnet commands run at the same time?</h1>
+<div class="answer">
+<p>Yes. Two folders went well with <code>dotnet build</code>, <code>dotnet test</code> and <code>dotnet restore</code>, and in one folder 1 of 60 double builds failed.</p>
+<p>What breaks is what worktrees have in common: the port in <code>launchSettings.json</code>, a package of your own that both pack with the same version, and a <code>TMPDIR</code> that somebody deletes afterwards.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#dotnet-build">dotnet build</a></li>
+<li><a href="#dotnet-test">dotnet test</a></li>
+<li><a href="#dotnet-restore-nuget">dotnet restore (NuGet)</a></li>
+<li><a href="#dotnet-run-asp-net-core">dotnet run (ASP.NET Core)</a></li>
+<li><a href="#dotnet-tool-install-global">dotnet tool install --global</a></li>
+<li><a href="#how-to-read">How to read this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="dotnet-build">dotnet build</h2>
+<p class="meta"><code>dotnet build</code>, version 11.0.101 (.NET 11)</p>
+<p><strong>What to do.</strong> Two folders are fine; in one folder let one build finish first, and after a file was saved during a build run <code>dotnet build --no-incremental</code> once.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both programs were right in every round. Together 13.7 s against 11.9 s one after the other, each build limited to 2 cores: no time won on this busy computer.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>1 of 60 rounds bad</span></td><td>Usually both succeed, even with everything deleted before. One of 60 rounds failed: error MSB3030, the file <code>obj/Debug/net11.0/apphost</code> was not found. The <code>next build</code> alone worked each time.</td></tr>
+<tr><th scope="row">Beside it: <code>dotnet build -c Release</code>, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Debug and Release at once, everything deleted before: both succeeded.</td></tr>
+<tr><th scope="row">Beside it: <code>dotnet build</code>, same folder, one file changed before</th><td data-l="Verdict"><b class="v slower">Slower</b> <span>none of 10 rounds bad</span></td><td>Both succeeded; in some rounds one waited with warning MSB3026 (file in use, retry after 1 second).</td></tr>
+<tr><th scope="row">Beside it: <code>dotnet test --no-build</code>, same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>A build that started 0.5 to 3 seconds after the tests disturbed neither; all 13 tests ran.</td></tr>
+<tr><th scope="row">Beside it: a source file saved while the build runs</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>11 of 65 rounds bad</span></td><td>The next <code>dotnet build</code> says it succeeded and keeps the old program, because the output is newer than the change; so does the one after it. 9 of 45 with one build at a time, 2 of 20 when a second build started right after the change. <code>dotnet build --no-incremental</code> repaired it (9 of 9).</td></tr>
+<tr><th scope="row">Beside it: <code>dotnet build-server shutdown</code> in another folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No build failed when the servers were told to stop 1 to 5 seconds after it began.</td></tr>
+<tr><th scope="row">Beside it: an earlier build whose <code>TMPDIR</code> was deleted since</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>15 of 15 rounds bad</span></td><td>The next <code>dotnet restore</code> in another folder ended with exit code 1 and printed nothing; the command after it worked.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>MSBuild server unavailable: could not connect to the server within the timeout window; the server may have failed to start. Falling back to an in-process build.</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code class="flag">--artifacts-path</code> with a folder for each build: 10 of 10 rounds fine in the same source folder, and no bin or obj left there. The message above came in 9 of 10 rounds of two folders; it is harmless but costs about a second (2.0 s with it, 0.8 s with <code>DOTNET_CLI_USE_MSBUILD_SERVER=false</code>, which never showed it). For a <code>TMPDIR</code> that will be deleted: <code>DOTNET_CLI_USE_MSBUILD_SERVER=false</code> (15 of 15 fine), or <code>MSBUILDNODEHANDSHAKESALT</code> set to a value of the session’s own (14 of 14 fine, but every session then leaves an MSBuild server of its own behind, which a plain <code>dotnet build-server shutdown</code> doesn’t find: 10 were left after 10 rounds).</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> MSBuild server, one for each SDK and user (new as the default in SDK 11); C# compiler server (VBCSCompiler), one for each SDK and user; <code>~/.nuget/packages</code>; bin/ and obj/ of the folder.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The MSBuild server is on by default since SDK 11 and serves one build at a time; a second one runs in its own process (MSBuild’s documentation).</li>
+<li>On Windows a running program locks its file, so a build beside <code>dotnet run</code> can fail there; only macOS was measured.</li>
+</ul>
+<p><strong>About the measurement:</strong> Measured with <code>-m:2</code> and <code>DOTNET_PROCESSOR_COUNT=2</code> on a busy computer; with all cores a race may show more often. After the builds two servers stay, about 690 MB together, no matter whether two folders built one after the other or at once. With <code class="flag">--disable-build-servers</code> together 25.9 s instead of 34.4 s one after the other, so about twice as slow as with servers.</p>
+<p><strong>Tried a second time:</strong> the silent exit 1 after a deleted <code>TMPDIR</code> 5 of 5, without the server 0 of 5, with a salt 0 of 10; the old program kept in 0 of 10, 4 of 20 and 2 of 5 rounds. Two builds in one folder: 0 of 20 failed, but in 10 of these rounds each build took about 35 seconds instead of 2 to 4; that didn’t come back in 10 more rounds and we don’t know why.</p>
+<p><strong>Documentation and source:</strong> <a href="https://learn.microsoft.com/dotnet/core/whats-new/dotnet-11/sdk">learn.microsoft.com/dotnet/core/whats-new/dotnet-11/sdk</a>, <a href="https://learn.microsoft.com/dotnet/core/tools/dotnet-build">learn.microsoft.com/dotnet/core/tools/dotnet-build</a>, <a href="https://learn.microsoft.com/dotnet/core/tools/dotnet-build-server">learn.microsoft.com/dotnet/core/tools/dotnet-build-server</a>, <a href="https://learn.microsoft.com/dotnet/core/sdk/artifacts-output">learn.microsoft.com/dotnet/core/sdk/artifacts-output</a>, <a href="https://github.com/dotnet/msbuild/issues/13594">github.com/dotnet/msbuild/issues/13594</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/dotnet-together.py">dotnet-together.py</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/dotnet-server-lost-tmpdir.sh">dotnet-server-lost-tmpdir.sh</a>.</p>
+</details>
+
+<h2 id="dotnet-test">dotnet test</h2>
+<p class="meta"><code>dotnet test</code>, version 11.0.101 (.NET 11), xunit 2.9.3, Microsoft.NET.Test.Sdk 17.14.1</p>
+<p><strong>What to do.</strong> Build once, then run several <code>dotnet test --no-build</code>; never clean beside it, and let tests ask for port 0.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>All 13 tests ran in both folders in every round; 6.1 s together against 12.4 s one after the other.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 20 rounds bad</span></td><td>With <code class="flag">--no-build</code> and also after a source change: both ran all 13 tests. After a change some runs waited with warning MSB3026 (file in use, retry after 1 second).</td></tr>
+<tr><th scope="row">Beside it: <code>dotnet clean</code>, same folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>8 of 15 rounds bad</span></td><td>The test run fails with CS0006 (Metadata file could not be found) or with tests that can’t load their library.</td></tr>
+<tr><th scope="row">Beside it: tests that open a fixed port, two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>7 of 10 rounds bad</span></td><td>One of the two fails with SocketException: Address already in use.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>System.Net.Sockets.SocketException : Address already in use</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code class="flag">--no-build</code>: 10 of 10 rounds fine in the same folder. Port 0 was not tried.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> bin/ and obj/ of the folder; ports that the tests open.</p>
+<p><strong>About the measurement:</strong> Measured with <code>-m:2</code> and <code>DOTNET_PROCESSOR_COUNT=2</code> on a busy computer; with all cores a race may show more often.</p>
+<p><strong>Tried a second time:</strong> <code>dotnet clean</code> beside the tests broke them in 1 of 5 rounds.</p>
+<p><strong>Documentation and source:</strong> <a href="https://learn.microsoft.com/dotnet/core/tools/dotnet-test">learn.microsoft.com/dotnet/core/tools/dotnet-test</a>, <a href="https://learn.microsoft.com/dotnet/core/tools/dotnet-test-vstest">learn.microsoft.com/dotnet/core/tools/dotnet-test-vstest</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/dotnet-together.py">dotnet-together.py</a>.</p>
+</details>
+
+<h2 id="dotnet-restore-nuget">dotnet restore (NuGet)</h2>
+<p class="meta"><code>dotnet restore</code>, version 11.0.101 (.NET 11)</p>
+<p><strong>What to do.</strong> If sessions have a <code>TMPDIR</code> of their own, set <code>NUGET_SCRATCH</code> to one folder for all; if you test packages you packed yourself, give each worktree its own <code>NUGET_PACKAGES</code> or version.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Also with an empty package folder, when both download the same packages: no failure, and the builds after it worked.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No failure in 10 rounds. NuGet’s documentation warns against it: it doesn’t lock a project.</td></tr>
+<tr><th scope="row">Beside it: <code>dotnet restore</code> with another <code>TMPDIR</code>, empty package folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>5 of 15 rounds bad</span></td><td>NuGet keeps its locks in the temporary folder. With a <code>TMPDIR</code> for each run they don’t see each other: errors such as Could not find file, Directory not empty or being used by another process. The next run alone worked.</td></tr>
+<tr><th scope="row">Beside it: <code>dotnet nuget locals all --clear</code> in another folder</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>8 of 15 rounds bad</span></td><td>The build in the first folder fails with NETSDK1064 (package was not found) or CS0006; the <code>next build</code> alone works.</td></tr>
+<tr><th scope="row">Beside it: the same package version packed in two worktrees</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>15 of 15 rounds bad</span></td><td>Both pack Lib 1.0.0 into feeds of their own; one of the two programs then silently runs the other worktree’s library, because <code>~/.nuget/packages</code> holds one copy for each version.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>error NETSDK1064: Package Newtonsoft.Json, version 13.0.3 was not found. It might have been deleted since NuGet restore.</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>NUGET_SCRATCH</code> the same for both: 0 of 15 rounds failed instead of 5 of 15. <code>NUGET_PACKAGES</code> for each worktree: 0 of 15 wrong programs instead of 15 of 15.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>~/.nuget/packages</code>; the HTTP cache of NuGet; <code>$TMPDIR/NuGetScratch</code> (the locks).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>NuGet’s documentation: all processes must share the same temp (NuGetScratch) directory, and two processes that restore the same project at the same time can have problems even then.</li>
+</ul>
+<p><strong>About the measurement:</strong> Measured with <code>-m:2</code> and <code>DOTNET_PROCESSOR_COUNT=2</code> on a busy computer; with all cores a race may show more often.</p>
+<p><strong>Tried a second time:</strong> another <code>TMPDIR</code> 0 of 5 rounds failed (first run 5 of 10), cache cleared beside a build 2 of 5, the other worktree’s library 5 of 5.</p>
+<p><strong>Documentation and source:</strong> <a href="https://learn.microsoft.com/nuget/consume-packages/managing-the-global-packages-and-cache-folders">learn.microsoft.com/nuget/consume-packages/managing-the-global-packages-and-cache-folders</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/dotnet-together.py">dotnet-together.py</a>.</p>
+</details>
+
+<h2 id="dotnet-run-asp-net-core">dotnet run (ASP.NET Core)</h2>
+<p class="meta"><code>dotnet run</code>, version 11.0.101 (.NET 11)</p>
+<p><strong>What to do.</strong> <code>dotnet run -- --urls http://127.0.0.1:&lt;another port&gt;</code></p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>15 of 15 rounds bad</span></td><td>The port stands in <code>Properties/launchSettings.json</code>, which every worktree has: the second one ends with exit code 134, and its address shows the first worktree’s program.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured; the port is the same, so the same is to be expected.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Failed to bind to address http://127.0.0.1:8810: address already in use.</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>-- --urls</code>: 15 of 15 fine. <code class="flag">--no-launch-profile</code> with <code>ASPNETCORE_URLS</code>: 15 of 15 fine. <code>ASPNETCORE_URLS</code> alone does not help (0 of 15): the launch profile overrides it.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> the port in <code>Properties/launchSettings.json</code>.</p>
+<p><strong>Tried a second time:</strong> the same in 5 of 5 rounds for each of the four ways.</p>
+<p><strong>Documentation and source:</strong> <a href="https://learn.microsoft.com/dotnet/core/tools/dotnet-run">learn.microsoft.com/dotnet/core/tools/dotnet-run</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/dotnet-together.py">dotnet-together.py</a>.</p>
+</details>
+
+<h2 id="dotnet-tool-install-global">dotnet tool install --global</h2>
+<p class="meta"><code>dotnet tool install --global &lt;tool&gt;</code>, version 11.0.101 (.NET 11)</p>
+<p><strong>What to do.</strong> Nothing to do.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Two different tools at the same time: both were installed and listed.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>The same tool twice at the same time: both commands succeeded and the tool was listed.</td></tr>
+</tbody></table></div>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>~/.dotnet/tools</code>.</p>
+<p><strong>Documentation and source:</strong> <a href="https://learn.microsoft.com/dotnet/core/tools/dotnet-tool-install">learn.microsoft.com/dotnet/core/tools/dotnet-tool-install</a>.</p>
+<p>Measured on macOS 27.2.1, M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/dotnet-together.py">dotnet-together.py</a>.</p>
+</details>
+
+<h2 id="how-to-read">How to read this</h2>
+<p>Each round started two commands at the same moment or shortly after each other, on one Mac that was busy with other work, with small projects. We compared exit codes and results with a run alone. “None of 10 rounds bad” means that we didn’t see it fail. It is no promise: a fault that shows in one of ten pairs stays hidden in 10 rounds one time in three. Nothing here was tried on Linux or Windows.</p>
+<p><a href="/loadcap/run-two-at-once/">All tools in one table</a>, with <a href="/loadcap/run-two-at-once/#how-we-measured">how we measured and what we didn’t</a>. The numbers of this page are in <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/dotnet-nuget.json">dotnet-nuget.json</a>. If one is wrong, or your version behaves differently, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">change it there</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Mostly you don’t need it here: a folder, a port or an output of its own solves the problem. If two commands must share a folder, <a href="/loadcap/run-two-at-once/#loadcap">loadcap can make them take turns</a>, and so can a lock file. It doesn’t know what a tool shares, and it can’t hold back a command that was started without it.</p>
+</section>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

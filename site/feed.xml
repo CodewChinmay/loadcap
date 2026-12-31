@@ -8,6 +8,14 @@
 <updated>2026-12-31T00:00:00Z</updated>
 <author><name>Ibrahem-al</name><uri>https://github.com/Ibrahem-al</uri></author>
 <entry>
+<title>Can I run two of these at the same time?</title>
+<id>https://ibrahem-al.github.io/loadcap/run-two-at-once/</id>
+<link href="https://ibrahem-al.github.io/loadcap/run-two-at-once/"/>
+<published>2026-12-31T00:00:00Z</published>
+<updated>2026-12-31T00:00:00Z</updated>
+<summary>What happens when npm, cargo, pytest, Gradle, git and other tools run twice at once, in two folders and in one. Measured, with the messages and the fix.</summary>
+</entry>
+<entry>
 <title>What to write in AGENTS.md about builds and tests</title>
 <id>https://ibrahem-al.github.io/loadcap/agents-md-builds-and-tests/</id>
 <link href="https://ibrahem-al.github.io/loadcap/agents-md-builds-and-tests/"/>
@@ -284,7 +292,7 @@
 <id>https://ibrahem-al.github.io/loadcap/git-worktrees-parallel-agents/</id>
 <link href="https://ibrahem-al.github.io/loadcap/git-worktrees-parallel-agents/"/>
 <published>2026-12-25T00:00:00Z</published>
-<updated>2026-12-30T00:00:00Z</updated>
+<updated>2026-12-31T00:00:00Z</updated>
 <summary>Give each agent its own checkout, ports and dependencies. Handle missing .env files, shared databases and Cargo builds that wait for a file lock.</summary>
 </entry>
 <entry>

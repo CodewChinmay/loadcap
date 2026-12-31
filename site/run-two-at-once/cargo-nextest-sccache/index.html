@@ -1,0 +1,246 @@
+<!doctype html>
+<!-- made by scripts/together.py from bench/together/: change it there -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two cargo build or cargo test runs at once, measured</title>
+<meta name="description" content="In one folder the second waits. In two worktrees with one shared target folder, cargo test reported success for a broken test, 10 of 10 times.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/run-two-at-once/cargo-nextest-sccache/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/cargo-nextest-sccache/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Two cargo build or cargo test runs at once, measured">
+<meta property="og:description" content="In one folder the second waits. In two worktrees with one shared target folder, cargo test reported success for a broken test, 10 of 10 times.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Can I run two of these at the same time? Measured for npm, cargo, pytest, git and more: works, waits, fails or a wrong result.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Can two Cargo commands run at the same time?",
+  "description": "In one folder the second waits. In two worktrees with one shared target folder, cargo test reported success for a broken test, 10 of 10 times.",
+  "url": "https://ibrahem-al.github.io/loadcap/run-two-at-once/cargo-nextest-sccache/",
+  "image": "https://ibrahem-al.github.io/loadcap/run-two-at-once/og.png",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Can two Cargo commands run at the same time?</h1>
+<div class="answer">
+<p>Yes. In one folder the second waits until the first has compiled. Two worktrees that each have their own <code>target</code> folder don’t get in each other’s way.</p>
+<p>The trap is a shared target folder, through <code>CARGO_TARGET_DIR</code> or <code>build.build-dir</code>: a worktree with a broken test reported success in 10 of 10 rounds, because Cargo ran the other worktree’s tests.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#cargo">Cargo</a></li>
+<li><a href="#cargo-install">cargo install</a></li>
+<li><a href="#cargo-nextest">cargo-nextest</a></li>
+<li><a href="#sccache">sccache</a></li>
+<li><a href="#rust-analyzer">rust-analyzer</a></li>
+<li><a href="#how-to-read">How to read this</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="cargo">Cargo</h2>
+<p class="meta"><code>cargo build / cargo test</code>, version 1.101.0</p>
+<p><strong>What to do.</strong> Give each worktree its own target folder (the default: unset <code>CARGO_TARGET_DIR</code> and <code>build.build-dir</code>), and in one folder give a second build beside running tests its own with <code>--target-dir target/second</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>With each folder’s own target (the default) both built and tested their own code; they only wait for each other for moments while the package cache is locked.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>The second one waits until the first has finished compiling, then goes on; there was no time limit in our waits of about 2.5 seconds, and the tests of both then run at the same time.</td></tr>
+<tr><th scope="row">Beside it: <code>cargo test</code> in a second worktree, both with one <code>CARGO_TARGET_DIR</code></th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>The second worktree compiled nothing, ran the first worktree’s tests and reported success although its own test was broken; the same without any overlap (10 of 10). It happens as long as the second worktree’s files were last saved before the first one’s build; a file saved after it is compiled, and then the first worktree gets the second one’s code (one trial).</td></tr>
+<tr><th scope="row">Beside it: <code>cargo test</code> in a second worktree, both with one <code>build.build-dir</code></th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Separate target folders do not help when the build-dir is shared: the broken test passed again.</td></tr>
+<tr><th scope="row">Beside it: <code>cargo run</code> in a second worktree, both with one <code>CARGO_TARGET_DIR</code></th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>One of the two printed the other worktree’s program, exit code 0. The same condition as above.</td></tr>
+<tr><th scope="row">Beside it: <code>cargo build --features X</code> while <code>cargo test</code> runs</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>Cargo gives up the lock when the tests start, so the build replaces <code>target/debug/&lt;program&gt;</code> and a test that starts the program gets the other build.</td></tr>
+<tr><th scope="row">Beside it: <code>cargo clippy</code> beside <code>cargo build</code></th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>Same lock: clippy started compiling when the build was over.</td></tr>
+<tr><th scope="row">Beside it: <code>cargo build --release</code> beside <code>cargo build</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Debug and release have separate locks and ran at the same time (2.6 s for both, 2 s of it a sleeping build script in each).</td></tr>
+<tr><th scope="row">Beside it: <code>cargo clean</code> while <code>cargo build</code> runs</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td><code>cargo clean</code> did not wait; the build failed.</td></tr>
+<tr><th scope="row">Beside it: <code>cargo clean</code> while <code>cargo test</code> runs</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td><code>cargo clean</code> did not wait; the next test program was gone.</td></tr>
+<tr><th scope="row">Beside it: <code>cargo test</code> in two folders, a test opens a fixed port</th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>The tests' own fault, not Cargo’s: one of the two runs failed with 'Address already in use'.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Blocking waiting for file lock on build directory</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>CARGO_TARGET_DIR</code> of its own for the second build: 0 of 10 test runs failed instead of 10 of 10. <code>build.build-dir</code> with <code>{workspace-path-hash}</code>: the broken test was reported in 10 of 10 instead of 0 of 10.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>$CARGO_HOME</code> (package cache, own lock); <code>target/&lt;profile&gt;</code> (own lock per profile); <code>target/debug/&lt;program&gt;</code> (replaced by the last build).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The wrong result with a shared target folder is known and open: <a href="https://github.com/rust-lang/cargo/issues/12516">rust-lang/cargo#12516</a>. A Cargo maintainer wrote there on 5 August 2026: "while the Cargo team tries not to break this workflow, we have not endorsed this".</li>
+<li>Cargo’s changelog: a new layout of the build-dir since 1.100 (12 November 2026).</li>
+<li>Each cargo starts up to as many compilers as there are cores, so two can start twice as many; we ran with one job each.</li>
+</ul>
+<p><strong>About the measurement:</strong> Cargo 1.95.0 names the lock 'artifact directory' in the same case, 1.99.1 already 'build directory'; 1.95, 1.99 and 1.100 also passed the broken test (3 of 3 each). Short lines about 'package cache' or 'shared package cache' appeared in most runs and lasted a fraction of a second. First download of 3 crates and their dependencies into an empty <code>CARGO_HOME</code> by two folders at once: 0 of 10 failed, one waits for the other. Full project with serde: only 2 rounds, 16 s one after the other, 10 s at once with one job each on a busy computer.</p>
+<p><strong>Documentation and source:</strong> <a href="https://doc.rust-lang.org/cargo/reference/build-cache.html">doc.rust-lang.org/cargo/reference/build-cache.html</a>, <a href="https://doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir">doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir</a>, <a href="https://github.com/rust-lang/cargo/issues/12516">github.com/rust-lang/cargo/issues/12516</a>, <a href="https://doc.rust-lang.org/nightly/cargo/CHANGELOG.html">doc.rust-lang.org/nightly/cargo/CHANGELOG.html</a>.</p>
+<p>Measured on macOS 27.2.1, Apple M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/rust-together.py">rust-together.py</a>.</p>
+</details>
+
+<h2 id="cargo-install">cargo install</h2>
+<p class="meta"><code>cargo install --path .</code>, version 1.101.0</p>
+<p><strong>What to do.</strong> Install from one worktree only, or give each its own place with <code class="flag">--root</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Two worktrees of one project install into the same folder: both report success and the program of whichever finished last stays.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Blocking waiting for file lock on crate metadata</code></pre>
+<h3>What helped, tried by us</h3>
+<p>None tried; <code class="flag">--root</code> was only used to keep the trial in its own folder.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>$CARGO_HOME/bin</code>; <code>$CARGO_HOME/.crates.toml</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>Two installs of tools from crates.io at once: the cases install-same-tool and install-two-tools are in the script but did not run.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://doc.rust-lang.org/cargo/commands/cargo-install.html">doc.rust-lang.org/cargo/commands/cargo-install.html</a>.</p>
+<p>Measured on macOS 27.2.1, Apple M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/rust-together.py">rust-together.py</a>.</p>
+</details>
+
+<h2 id="cargo-nextest">cargo-nextest</h2>
+<p class="meta"><code>cargo nextest run</code>, version 0.9.155</p>
+<p><strong>What to do.</strong> Give a second run beside the first its own nextest profile (<code>--profile second</code>, with its own <code>[profile.second.junit]</code>) if you read the JUnit report.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both ran their own tests in the time of one (1.6 s against 3.2 s one after the other; the tests mostly sleep).</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>The second waits for Cargo’s lock while the first compiles, then both run their tests at the same time.</td></tr>
+<tr><th scope="row">Beside it: a second nextest run with another filter, JUnit report switched on</th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>Both exit with 0, but only one report is left: they write the same <code>junit.xml</code>. A <code>CARGO_TARGET_DIR</code> of its own does not change that, the file stays in <code>&lt;workspace&gt;/target/nextest</code> (10 of 10).</td></tr>
+<tr><th scope="row">Beside it: <code>cargo nextest run</code> in a second worktree, both with one <code>CARGO_TARGET_DIR</code></th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>As with <code>cargo test</code>: the second worktree’s broken test passed.</td></tr>
+<tr><th scope="row">Beside it: <code>cargo test</code> in the same folder</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>Waits for the same lock while compiling; both passed.</td></tr>
+<tr><th scope="row">Beside it: <code>cargo build --features X</code> during the run, <code>--test-threads 1</code></th><td data-l="Verdict"><b class="v breaks">Fails</b> <span>10 of 10 rounds bad</span></td><td>A test that starts the program got the other build. With the default number of threads that test was over before the build finished: 0 of 10 failed.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Blocking waiting for file lock on build directory</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>--profile second</code>: both runs found their own report in 10 of 10 rounds; with <code>CARGO_TARGET_DIR</code> alone 0 of 10 for one of them.</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>target/nextest/&lt;profile&gt;/junit.xml</code>; everything cargo shares.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The documentation says that the report is written to <code>target/nextest/&lt;profile&gt;/junit.xml</code> "within the workspace root", so its place is as designed.</li>
+<li>Test groups limit tests inside one run; we did not check whether two runs know of each other.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://nexte.st/docs/machine-readable/junit/">nexte.st/docs/machine-readable/junit</a>, <a href="https://nexte.st/docs/configuration/reference/">nexte.st/docs/configuration/reference</a>, <a href="https://nexte.st/docs/configuration/test-groups/">nexte.st/docs/configuration/test-groups</a>.</p>
+<p>Measured on macOS 27.2.1, Apple M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/rust-together.py">rust-together.py</a>.</p>
+</details>
+
+<h2 id="sccache">sccache</h2>
+<p class="meta"><code>cargo build with RUSTC_WRAPPER=sccache</code>, version 0.23.0</p>
+<p><strong>What to do.</strong> Let all folders use one server; with <code>SCCACHE_BASEDIRS</code> or <code>SCCACHE_BASEDIRS_GIT_ROOT</code> also set <code>SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH</code>.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>Both use one server (127.0.0.1:4226 unless set otherwise). Eight compiles at the same moment without a running server ended with one server that had counted all eight.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured; Cargo’s own lock comes first.</td></tr>
+<tr><th scope="row">Beside it: the same crate in a second folder, <code>SCCACHE_BASEDIRS_GIT_ROOT=true</code>, <code>CARGO_INCREMENTAL=0</code></th><td data-l="Verdict"><b class="v wrong-result">Wrong result</b> <span>10 of 10 rounds bad</span></td><td>A crate that reads <code>env!("CARGO_MANIFEST_DIR")</code> came from the cache with the first folder’s path in it. Without that setting there was no wrong path, but also no cache hit for the project’s own crate.</td></tr>
+<tr><th scope="row">Beside it: <code>sccache --stop-server</code> beside eight tiny compiles</th><td data-l="Verdict"><b class="v unknown">Unclear</b> <span>none of 10 rounds bad</span></td><td>No compile failed in 10 rounds, but the compiles are so short that we can’t say how many were under way.</td></tr>
+<tr><th scope="row">Beside it: a second server on another port with the same <code>SCCACHE_DIR</code></th><td data-l="Verdict"><b class="v unknown">Unclear</b> <span>none of 10 rounds bad</span></td><td>Not reproduced in 10 rounds of 2 x 4 tiny compiles, although the documentation warns of failures.</td></tr>
+</tbody></table></div>
+<h3>What helped, tried by us</h3>
+<p>With <code>SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS</code> the wrong path appeared in 0 of 10 rounds instead of 10 of 10 (that crate is then compiled again in each folder).</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> 127.0.0.1:4226 (server); <code>~/Library/Caches/Mozilla.sccache</code> or <code>~/.cache/sccache</code>.</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>The path problem and its setting are described in sccache’s <code>docs/Rust.md</code>.</li>
+<li><code>docs/Local.md</code>: 'The local storage only supports a single sccache server at a time. Multiple concurrent servers will race and cause spurious build failures.'</li>
+<li>Time saved in a second worktree with many dependencies: not measured.</li>
+<li>Full project, two cold builds at once with no server yet: only 2 rounds, both fine.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://github.com/mozilla/sccache/blob/main/docs/Rust.md">github.com/mozilla/sccache/blob/main/docs/Rust.md</a>, <a href="https://github.com/mozilla/sccache/blob/main/docs/Local.md">github.com/mozilla/sccache/blob/main/docs/Local.md</a>, <a href="https://github.com/mozilla/sccache#sharing-the-cache-between-git-worktrees">github.com/mozilla/sccache#sharing-the-cache-between-git-worktrees</a>.</p>
+<p>Measured on macOS 27.2.1, Apple M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/rust-together.py">rust-together.py</a>.</p>
+</details>
+
+<h2 id="rust-analyzer">rust-analyzer</h2>
+<p class="meta"><code>cargo check on save (rust-analyzer's default)</code>, version 1.101.0 (rustup component)</p>
+<p><strong>What to do.</strong> Set <code>rust-analyzer.cargo.targetDir</code> to true if your terminal keeps waiting for the editor; it costs disk space.</p>
+<div class="tablewrap"><table class="pairs">
+<thead><tr><th scope="col">Twice at once</th><th scope="col">Verdict</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+<tr><th scope="row">In two folders</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Not measured.</td></tr>
+<tr><th scope="row">In the same folder</th><td data-l="Verdict"><b class="v unknown">Not measured</b></td><td>Two editors on one folder: not measured.</td></tr>
+<tr><th scope="row">Beside it: <code>cargo build</code> in a terminal, same folder</th><td data-l="Verdict"><b class="v waits">Waits</b> <span>none of 10 rounds bad</span></td><td>The terminal waits for the check that a save started (2.1 s, nearly the whole check).</td></tr>
+<tr><th scope="row">Beside it: the same with <code>rust-analyzer.cargo.targetDir = true</code></th><td data-l="Verdict"><b class="v safe">Works</b> <span>none of 10 rounds bad</span></td><td>No waiting line in 10 rounds; the check then fills a second target folder.</td></tr>
+</tbody></table></div>
+<h3>The message</h3>
+<pre class="says"><code>Blocking waiting for file lock on build directory</code></pre>
+<h3>What helped, tried by us</h3>
+<p><code>rust-analyzer.cargo.targetDir = true</code>: waiting in 0 of 10 rounds instead of 10 of 10 (0.0 s instead of 2.1 s).</p>
+<details>
+<summary>Details, limits and sources</summary>
+<p><strong>What two runs share:</strong> <code>target/debug</code> (Cargo’s lock).</p>
+<p><strong>Only read, or not tried:</strong></p>
+<ul>
+<li>Driven by a small script that speaks the editor protocol, not by a real editor.</li>
+<li>One rust-analyzer needed about 690 MB for this very small project, its peak; two for two folders were not measured.</li>
+</ul>
+<p><strong>Documentation and source:</strong> <a href="https://rust-analyzer.github.io/book/faq.html">rust-analyzer.github.io/book/faq.html</a>, <a href="https://rust-analyzer.github.io/book/configuration.html">rust-analyzer.github.io/book/configuration.html</a>.</p>
+<p>Measured on macOS 27.2.1, Apple M5 Pro. Run it again: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/scripts/rust-together.py">rust-together.py</a>.</p>
+</details>
+
+<h2 id="how-to-read">How to read this</h2>
+<p>Each round started two commands at the same moment or shortly after each other, on one Mac that was busy with other work, with small projects. We compared exit codes and results with a run alone. “None of 10 rounds bad” means that we didn’t see it fail. It is no promise: a fault that shows in one of ten pairs stays hidden in 10 rounds one time in three. Nothing here was tried on Linux or Windows.</p>
+<p><a href="/loadcap/run-two-at-once/">All tools in one table</a>, with <a href="/loadcap/run-two-at-once/#how-we-measured">how we measured and what we didn’t</a>. The numbers of this page are in <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/cargo-nextest-sccache.json">cargo-nextest-sccache.json</a>. If one is wrong, or your version behaves differently, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/together/README.md">change it there</a>.</p>
+
+<p>More on this: <a href="/loadcap/cargo-build-directory-lock/">Why Cargo waits for a file lock on the build directory</a>, <a href="/loadcap/codex-worktrees-cargo-target/">Cargo in Codex worktrees: a full disk, waiting builds and tests that lie</a>, <a href="/loadcap/rust-linker-out-of-memory/">Cargo runs out of memory while linking</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Mostly you don’t need it here: a folder, a port or an output of its own solves the problem. If two commands must share a folder, <a href="/loadcap/run-two-at-once/#loadcap">loadcap can make them take turns</a>, and so can a lock file. It doesn’t know what a tool shares, and it can’t hold back a command that was started without it.</p>
+</section>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

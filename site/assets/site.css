@@ -278,6 +278,43 @@ thead th { border-bottom: 2px solid var(--ink); font-weight: 700; }
 td code, th code { overflow-wrap: normal; }
 th code { white-space: nowrap; }
 
+/* run-two-at-once: verdicts are words; the colours only repeat them. Dashed = waiting, as everywhere on this site. */
+.v { display: inline-block; padding: 0.15rem 0.5rem 0; border: 2px solid transparent; border-radius: 4px; font-size: 0.9375rem; line-height: 1.35; font-weight: 700; white-space: nowrap; }
+.v.safe { background: var(--go); color: var(--on-colour); }
+.v.waits { border: 2px dashed var(--muted); }
+.v.slower { border-color: var(--line); }
+.v.breaks { border-color: var(--lost); color: var(--lost); }
+.v.wrong-result { background: var(--bad); color: var(--on-colour); }
+.v.unknown { padding-inline: 0; color: var(--muted); font-weight: 500; }
+.v + span { display: block; margin-top: 0.25rem; color: var(--muted); font-size: 0.9375rem; line-height: 1.35; }
+.pairs th { font-weight: 600; }
+.pairs td { overflow-wrap: anywhere; }
+.pairs :is(td, th) code { overflow-wrap: anywhere; }
+.pairs th code { white-space: normal; }
+.text .says { white-space: pre-wrap; overflow-wrap: anywhere; }
+.text .pairs { font-size: 1rem; }
+.text .pairs th:nth-child(1) { width: 32%; }
+.text .pairs th:nth-child(2) { width: 8.5rem; }
+.words { list-style: none; }
+.text .words { padding-left: 0; }
+.words .v { margin-right: 0.4rem; }
+.text details { margin-top: 1.375rem; padding: 0.8rem 0; border-block: 1px solid var(--line); font-size: 1rem; }
+.text summary { min-height: 1.75rem; font-weight: 700; cursor: pointer; }
+.two { padding-top: clamp(1.5rem, 4vw, 3rem); }
+.two h2 { font-size: clamp(1.625rem, 2.6vw, 2rem); }
+.two .tablewrap { overflow-x: visible; }
+.two #none { margin-top: 1.375rem; }
+#find { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem 1.25rem; margin-top: 1.125rem; }
+#find[hidden] { display: none; }
+#find label { display: block; margin-bottom: 0.3rem; font-weight: 700; }
+#find :is(input, select) { width: 19rem; max-width: 100%; min-height: 3rem; padding: 0.3rem 0.75rem 0.15rem; border: 2px solid var(--muted); border-radius: 6px; background: var(--bg); color: var(--ink); font: 600 1.0625rem/1.3 var(--body); }
+#find ::placeholder { color: var(--muted); font-weight: 400; opacity: 1; }
+#found { padding-bottom: 0.7rem; color: var(--muted); }
+.all th:nth-child(1) { width: 23%; }
+.all th:nth-child(2), .all th:nth-child(3) { width: 9.5rem; }
+.all tbody th code { display: block; width: fit-content; margin-top: 0.3rem; font-weight: 400; }
+.all .fam th { padding-top: 1.75rem; border-bottom: 2px solid var(--line); font-size: 1.1875rem; font-weight: 800; }
+
 /* charts drawn in the page: 640 units wide, so the words grow on a phone */
 .chart { margin-top: 1.5rem; }
 .chart svg { display: block; width: 100%; height: auto; }
@@ -323,10 +360,13 @@ thead th:lang(zh) { word-break: keep-all; }
   .bench tbody th, .bench .dead, .bench .ok { font-size: 0.9375rem; }
   .bench tbody th { overflow-wrap: normal; }
   .step h3 { padding-left: 2.6rem; }
-  .text thead { position: absolute; left: -999rem; }
-  .text tr { display: block; padding-block: 0.9rem; border-bottom: 1px solid var(--line); }
-  .text tbody th, .text td { display: block; border: 0; padding: 0.15rem 0; }
-  .text td[data-l]::before { content: attr(data-l) ": "; color: var(--muted); }
+  :is(.text, .two) thead { position: absolute; left: -999rem; }
+  :is(.text, .two) tr:not([hidden]) { display: block; padding-block: 0.9rem; border-bottom: 1px solid var(--line); }
+  :is(.text, .two) :is(tbody th, td) { display: block; border: 0; padding: 0.15rem 0; }
+  :is(.text, .two) td[data-l]::before { content: attr(data-l) ": "; color: var(--muted); }
+  .text .pairs th:nth-child(n), .all th:nth-child(n) { width: auto; }
+  .v + span { display: inline; margin-left: 0.3rem; }
+  #find p, #find :is(input, select) { width: 100%; }
   th code { white-space: normal; overflow-wrap: anywhere; }
 }
 

@@ -1,0 +1,438 @@
+{
+ "name": "Bundler, RSpec, Composer, PHPUnit, Mix, Deno, Zig",
+ "title": "Bundler, Composer, Mix, Deno and Zig twice at once",
+ "heading": "Can Bundler, Composer, Mix, Deno or Zig run twice?",
+ "description": "Bundler, Mix and Deno wait for each other. Two composer install in one folder failed in 10 of 10 rounds, and two deno add lose a package silently.",
+ "answer": [
+  "In two folders, yes, except with RubyGems 4.0: three overlapping `bundle install`, or two `gem install`, can fail in the gem folder they share. RubyGems 4.1 has the repair.",
+  "In one folder, Bundler, Mix and `deno install` wait for each other. Composer doesn’t: two `composer install` failed in 10 of 10 rounds. And two `deno add` both report success, but one package was missing in 98 of 100 rounds."
+ ],
+ "related": [],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "Bundler",
+   "version": "4.1.4 with RubyGems 4.0.20 (Ruby 4.0.10); again with RubyGems 4.1.4",
+   "command": "bundle install",
+   "do": "Update RubyGems to 4.1 or newer (`gem update --system`) when three or more installs can overlap, or give each worktree its own gems with `BUNDLE_PATH=vendor/bundle`.",
+   "two_folders": {
+    "verdict": "waits",
+    "says": "Both use the same gem folder; the second prints one line, waits until the first is done and then finds the gems installed. With RubyGems 4.0.20 the lock fails as soon as three installs overlap (see below).",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "waits",
+    "says": "The second waits and then has nothing left to install; also with three started at once.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "two more `bundle install`, started while the first runs (RubyGems 4.0.20)",
+     "verdict": "breaks",
+     "says": "The first removes the lock file while the second waits on it, so the third gets in beside the second: 11 of 30 commands failed, and in 10 of 20 checks afterwards the bundle was broken.",
+     "rounds": 10,
+     "bad": 6
+    },
+    {
+     "with": "the same with RubyGems 4.1.4",
+     "verdict": "waits",
+     "says": "No failure, no gem installed twice, every bundle worked afterwards.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`bundle exec rspec` while `bundle install --redownload` or `--force` replaces the gems",
+     "verdict": "breaks",
+     "says": "The tests stop with LoadError, because a gem's folder is gone for a moment; the next run works.",
+     "rounds": 10,
+     "bad": 3
+    },
+    {
+     "with": "`bundle add`, another gem at the same time",
+     "verdict": "safe",
+     "says": "Both gems were in Gemfile and `Gemfile.lock` every time.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "Waiting for another process to let go of lock: <gem folder>/bundler.lock"
+   ],
+   "tried": "RubyGems 4.1.4: rounds with a failure 0 of 10 instead of 6 of 10. `BUNDLE_PATH=vendor/bundle` in two folders: 0 of 10 failed, no waiting, 3.7 s instead of 2.6 s for both (median), because both install everything.",
+   "shares": [
+    "the gem folder (gem env gemdir), unless `BUNDLE_PATH` is set",
+    "`bundler.lock` in that folder",
+    "`~/.bundle/cache`"
+   ],
+   "read": [
+    "The repair is in the change list of RubyGems 4.1.0: 'Fix file locks letting multiple processes in when lock files are removed'.",
+    "Only gems without native extensions were installed."
+   ],
+   "again": "Three overlapping installs with RubyGems 4.0.20: 5 of 10 rounds failed, 4 of 20 checks afterwards were broken.",
+   "docs": [
+    "https://guides.rubygems.org/command-reference/bundle-config/",
+    "https://github.com/ruby/rubygems/pull/9930"
+   ],
+   "scripts": [
+    "scripts/scripts-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "gem install",
+   "version": "RubyGems 4.0.20; again with 4.1.4",
+   "command": "gem install sinatra",
+   "do": "Run it again, or update RubyGems to 4.1 or newer, which locks each gem.",
+   "two_folders": {
+    "verdict": "breaks",
+    "says": "The folder does not matter, both write into the same gem folder: now and then one of the two ends with 'ERROR:  While executing gem ...' (twice Errno::`ENOENT`, once Gem::Package::FormatError). The gem worked afterwards every time.",
+    "rounds": 30,
+    "bad": 3
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "The same case.",
+    "rounds": 30,
+    "bad": 3
+   },
+   "messages": [
+    "ERROR:  While executing gem ... (Errno::ENOENT)"
+   ],
+   "tried": "RubyGems 4.1.4: 0 of 10 rounds failed; it prints 'Waiting for another process to let go of lock: ...' instead.",
+   "shares": [
+    "the gem folder (gem env gemdir)"
+   ],
+   "read": [
+    "RubyGems 4.1.4 takes a lock per gem in `lib/rubygems/installer.rb`."
+   ],
+   "again": "0 of 10 rounds failed (counted in the 30 above).",
+   "docs": [
+    "https://github.com/ruby/rubygems/pull/9930"
+   ],
+   "scripts": [
+    "scripts/scripts-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "RSpec",
+   "version": "3.13",
+   "command": "bundle exec rspec",
+   "do": "Nothing for RSpec itself; ports, databases and files your tests use are another matter.",
+   "two_folders": {
+    "verdict": "unknown",
+    "says": "Not measured on its own; RSpec keeps nothing outside the folder in this project."
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Two runs of different files, one failure in each: right results, and the status file for `--only-failures` knew both failures and all 80 examples.",
+    "rounds": 20,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`bundle install --redownload` or `--force`",
+     "verdict": "breaks",
+     "says": "See Bundler: LoadError while the gems are replaced.",
+     "rounds": 10,
+     "bad": 3
+    }
+   ],
+   "shares": [
+    "the file set as example_status_persistence_file_path"
+   ],
+   "again": "3 rounds in one folder: right.",
+   "docs": [
+    "https://rspec.info/features/3-13/rspec-core/command-line/only-failures/"
+   ],
+   "scripts": [
+    "scripts/scripts-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Composer",
+   "version": "2.11.4 (PHP 8.6.1)",
+   "command": "composer install",
+   "do": "Never run two installs in one folder: put a lock around it or give each its own worktree; after a failure run `composer install` once more.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Both worked with an empty shared cache; sometimes one says it cannot create the cache directory and goes on without it (6 lines in 20 commands).",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "Without vendor/, both commands failed every time: both use the same names for their temporary zip files and delete each other's. Another `composer install` repaired it every time.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "beside": [
+    {
+     "with": "`composer require`, two packages at the same time",
+     "verdict": "wrong-result",
+     "says": "Both packages were in `composer.json` every time, but once `composer.lock` did not fit it and `composer install` refused; both commands had ended with 0.",
+     "rounds": 10,
+     "bad": 1
+    },
+    {
+     "with": "`vendor/bin/phpunit` during `composer reinstall`",
+     "verdict": "breaks",
+     "says": "'Could not open input file: `vendor/bin/phpunit`' while the package is replaced.",
+     "rounds": 10,
+     "bad": 7
+    },
+    {
+     "with": "`vendor/bin/phpunit` during `composer dump-autoload`",
+     "verdict": "safe",
+     "says": "80 PHPUnit runs beside it, none failed.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "messages": [
+    "unzip:  cannot find or open <folder>/vendor/composer/tmp-<32 characters>.zip."
+   ],
+   "tried": "A file lock around the command (PHP's flock, in the script): failed commands 0 of 20 instead of 20 of 20, 2.1 s for both.",
+   "shares": [
+    "`~/.composer/cache` or `~/.cache/composer`",
+    "vendor/ in the same folder"
+   ],
+   "read": [
+    "The documentation of the commands says nothing about two at the same time.",
+    "composer-exclusive-install is a plugin by somebody else that adds a lock per project, but its only release (2019) asks for the plugin API of Composer 1, so it does not fit Composer 2."
+   ],
+   "again": "Two installs in one folder: 10 of 10 commands failed; the shell line `composer install -n & composer install -n & wait`: 6 of 6 rounds.",
+   "docs": [
+    "https://getcomposer.org/doc/03-cli.md",
+    "https://packagist.org/packages/erickskrauch/composer-exclusive-install"
+   ],
+   "scripts": [
+    "scripts/scripts-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "PHPUnit",
+   "version": "13.5.7",
+   "command": "vendor/bin/phpunit",
+   "do": "Nothing for PHPUnit itself; do not change vendor/ while it runs.",
+   "two_folders": {
+    "verdict": "unknown",
+    "says": "Not measured on its own; the cache lies in the project (cacheDirectory)."
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Two runs of different files, one failure in each: right results, and the cache for `--order-by=defects` knew both failures.",
+    "rounds": 20,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`composer reinstall`",
+     "verdict": "breaks",
+     "says": "See Composer.",
+     "rounds": 10,
+     "bad": 7
+    }
+   ],
+   "shares": [
+    "`.phpunit.cache` in the project"
+   ],
+   "read": [
+    "The run history is written under a file lock (`src/Runner/TestRunHistory/DefaultTestRunHistory.php`). Older versions were not tried."
+   ],
+   "again": "3 rounds in one folder: right.",
+   "docs": [
+    "https://docs.phpunit.de/en/13.0/configuration.html"
+   ],
+   "scripts": [
+    "scripts/scripts-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Mix (Elixir)",
+   "version": "1.20.5 (OTP 29)",
+   "command": "mix compile",
+   "do": "Use a worktree per session; in one folder give all shells the same `TMPDIR`, or the second one its own `MIX_BUILD_PATH`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Nothing waits, both build; `mix deps.get` with an empty `~/.hex` was safe too (another 10 rounds).",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "waits",
+    "says": "The second says so, waits, and then has nothing to compile. `mix deps.get` does the same for deps/.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`mix compile` from a shell with another `TMPDIR`",
+     "verdict": "breaks",
+     "says": "The lock lies in the temporary folder, so there is none between the two: both compile into _build, and one failed. The next run worked every time.",
+     "rounds": 10,
+     "bad": 4
+    },
+    {
+     "with": "`mix test`",
+     "verdict": "safe",
+     "says": "No waiting: dev and test have their own folders below _build, so everything is compiled twice.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`mix test`, two different files at the same time",
+     "verdict": "wrong-result",
+     "says": "The results are right, but `mix test --failed` afterwards knows only the failures of the run that ended last.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`mix test`, while files change and a second `mix test` compiles them",
+     "verdict": "wrong-result",
+     "says": "The first run loads modules when it needs them, so it can test the changed code and fail with it.",
+     "rounds": 10,
+     "bad": 5
+    }
+   ],
+   "messages": [
+    "Waiting for lock on the build directory (held by process 12345)"
+   ],
+   "tried": "`MIX_BUILD_PATH` for the second shell: failed rounds 0 of 10 instead of 4 of 10 (4.1 s for both; both compile everything). `MIX_OS_CONCURRENCY_LOCK=0` switches the lock off, do not set it.",
+   "shares": [
+    "`~/.mix`",
+    "`~/.hex`",
+    "_build and deps in the same folder",
+    "lock files in `$TMPDIR/mix_lock_user<id>`"
+   ],
+   "read": [
+    "In Elixir's main branch the list of failures is read again at the end of a run (`lib/ex_unit/lib/ex_unit/failures_manifest.ex`), so the loss for `mix test --failed` should be gone in the next version.",
+    "The lock files still lie in the temporary folder there."
+   ],
+   "again": "Another `TMPDIR`: 3 of 5 rounds failed; code changed during `mix test`: 2 of 5; `mix test --failed`: 3 of 3.",
+   "docs": [
+    "https://mix.hexdocs.pm/Mix.html",
+    "https://mix.hexdocs.pm/Mix.Tasks.Test.html"
+   ],
+   "scripts": [
+    "scripts/scripts-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Deno",
+   "version": "2.9.10",
+   "command": "deno test / deno install",
+   "do": "Add all packages with one command (`deno add npm:a npm:b`), and give each run its own `--coverage=folder` and `--port`.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "`deno test` with an empty shared `DENO_DIR`: right results; `deno install` with `node_modules` was safe too (another 10 rounds).",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "waits",
+    "says": "`deno install` with `node_modules`: the second waits for the folder and says so; everything worked afterwards.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`deno add`, another package at the same time",
+     "verdict": "wrong-result",
+     "says": "Both print 'Add ...' and end with 0, but one of the two packages is missing in `deno.json`. In one round `deno.json` was left as broken JSON and both ended with 1.",
+     "rounds": 100,
+     "bad": 98
+    },
+    {
+     "with": "`deno test --coverage`, another file at the same time",
+     "verdict": "wrong-result",
+     "says": "Both write into coverage/, and each report also shows files that only the other run loaded.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`deno serve` on the same port",
+     "verdict": "breaks",
+     "says": "The second ends at once with AddrInUse; it does not look for another port.",
+     "rounds": 10,
+     "bad": 10
+    }
+   ],
+   "messages": [
+    "Blocking waiting for file lock on node_modules directory"
+   ],
+   "tried": "`--coverage=cov_a` and `--coverage=cov_b`: reports with foreign files 0 of 10 instead of 10 of 10.",
+   "shares": [
+    "`DENO_DIR` (`~/Library/Caches/deno` or `~/.cache/deno`)",
+    "`node_modules`, `deno.json`, `deno.lock` and coverage/ in the same folder",
+    "port 8000 (`deno serve`)"
+   ],
+   "read": [
+    "Port 8000 is the documented default of `deno serve`; measured with `--port` 8820."
+   ],
+   "again": "`deno add` twice: 9 of 10 rounds in the script, 70 of 70 with the loop of the issue (all counted in the 100 above); coverage: 3 of 3.",
+   "docs": [
+    "https://docs.deno.com/runtime/reference/cli/add/",
+    "https://docs.deno.com/runtime/reference/cli/serve/"
+   ],
+   "scripts": [
+    "scripts/scripts-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Zig",
+   "version": "0.17.1",
+   "command": "zig build",
+   "do": "Give builds with other options their own `--prefix`, and let one build fill the global cache before you start several.",
+   "two_folders": {
+    "verdict": "safe",
+    "says": "Right programs every time. With an empty global cache both compile everything themselves: 49 s for both at once, against 50 s and then 4 s one after the other.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "same_folder": {
+    "verdict": "safe",
+    "says": "Right program every time, no message.",
+    "rounds": 10,
+    "bad": 0
+   },
+   "beside": [
+    {
+     "with": "`zig build -Doptimize=ReleaseFast` in the same folder",
+     "verdict": "wrong-result",
+     "says": "Both write `zig-out/bin`; the one that ends last wins, so after plain `zig build` the fast program lay there every time, without a message.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`zig build test`",
+     "verdict": "safe",
+     "says": "No failure.",
+     "rounds": 10,
+     "bad": 0
+    }
+   ],
+   "tried": "`--prefix zig-out-fast` for the second: the debug program was in zig-out in 10 of 10 rounds, 8.3 s for both.",
+   "shares": [
+    "the global cache (`ZIG_GLOBAL_CACHE_DIR`, `~/.cache/zig`)",
+    "`.zig-cache` and zig-out in the same folder"
+   ],
+   "again": "Two modes in one folder: 3 of 3, with `--prefix` 0 of 3.",
+   "docs": [
+    "https://ziglang.org/learn/build-system/"
+   ],
+   "scripts": [
+    "scripts/scripts-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  }
+ ]
+}

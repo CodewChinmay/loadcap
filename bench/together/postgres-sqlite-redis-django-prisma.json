@@ -1,0 +1,406 @@
+{
+ "name": "SQLite, PostgreSQL, Redis, Django, Prisma",
+ "title": "Two test runs, one database: PostgreSQL, SQLite, Redis",
+ "heading": "Can two test runs share one database?",
+ "description": "No, but one server is enough if each run has a database, a number or a file of its own. Measured with PostgreSQL, SQLite, Redis, Django and Prisma.",
+ "answer": [
+  "Not the same database. Two runs that used one PostgreSQL database name, one Redis database or one SQLite test file broke each other in every round.",
+  "One server is enough, if each run has a database name (PostgreSQL), a database number (Redis) or a file (SQLite) of its own. And let only one process migrate: `manage.py migrate` twice at once ran a data migration twice, without a message."
+ ],
+ "related": [
+  "address-already-in-use-parallel-tests"
+ ],
+ "published": "2026-12-31",
+ "updated": "2026-12-31",
+ "tools": [
+  {
+   "tool": "SQLite",
+   "version": "3.55.0",
+   "command": "two programs that write one database file",
+   "do": "Give each test run its own file (or :memory:); where two programs must write one file, set a busy timeout and start transactions that write with `BEGIN IMMEDIATE`.",
+   "two_folders": {
+    "verdict": "unknown",
+    "says": "Not measured as a case of its own: each folder has its own file here, so nothing is shared."
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "With BEGIN, then a read, then a write, half of the steps failed with 'database is locked' although a busy timeout of 5 s was set (median 200 of 400), in WAL mode as well; no step was lost silently and the file stayed intact.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "beside": [
+    {
+     "with": "a second program that reads and then writes without a transaction (busy timeout 5 s)",
+     "verdict": "wrong-result",
+     "says": "Both end with exit code 0 and half of the steps are lost (median 200 of 400).",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`sqlite3 app.db < inserts.sql` (the command line tool, twice)",
+     "verdict": "breaks",
+     "says": "The tool doesn't wait: both exit 1 and a median of 3536.5 of 4000 rows are missing.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "a second test run that deletes and makes the same `test.db` at its start",
+     "verdict": "breaks",
+     "says": "The first run fails with 'attempt to write a readonly database' (journal mode DELETE), or keeps writing into the deleted file and finds the other run's rows afterwards (WAL).",
+     "rounds": 20,
+     "bad": 20
+    }
+   ],
+   "messages": [
+    "database is locked"
+   ],
+   "tried": "`BEGIN IMMEDIATE` with a busy timeout of 5 s: 0 of 400 steps failed in 10 rounds, in WAL and in DELETE mode. `BEGIN IMMEDIATE` without a timeout: a median of 271 failed. WAL with the timeout but plain BEGIN: 200 failed. `sqlite3 -cmd '.timeout 10000'`: no row missing in 10 rounds.",
+   "shares": [
+    "the database file with its `-journal`, `-wal` and `-shm` files"
+   ],
+   "read": [
+    "The documentation says that a read transaction can't be upgraded when another connection has written meanwhile (`SQLITE_BUSY`), which is why the timeout doesn't help there.",
+    "Python's sqlite3 waits 5 s by default, the C library doesn't wait.",
+    "Replacing a database file that is open can corrupt it (howtocorrupt, 2.5); we saw no corruption."
+   ],
+   "again": "WAL with a timeout of 5 s: half of the steps failed in 3 of 3 rounds; with `BEGIN IMMEDIATE` 0 of 3.",
+   "docs": [
+    "https://www.sqlite.org/lang_transaction.html",
+    "https://www.sqlite.org/c3ref/busy_timeout.html",
+    "https://www.sqlite.org/howtocorrupt.html",
+    "https://docs.python.org/3/library/sqlite3.html"
+   ],
+   "scripts": [
+    "scripts/data-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "PostgreSQL",
+   "version": "19.0",
+   "command": "pg_ctl start; test runs on one server",
+   "do": "One server is enough: give each worktree or run its own database name; if you want a server each, give each its own port or its own socket folder with a short path.",
+   "two_folders": {
+    "verdict": "breaks",
+    "says": "Two data folders with the same port: one server starts, the other exits 1; `pg_ctl` says only 'could not start server', the reason is in the log.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "The second server for the same data folder refuses to start and leaves the first alone.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "beside": [
+    {
+     "with": "a second test run that drops, creates and uses the same database name",
+     "verdict": "breaks",
+     "says": "One of the two fails: 'database app_test does not exist' (7 rounds) or a duplicate key in pg_database_datname_index (3).",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "the same with `DROP DATABASE ... WITH (FORCE)`",
+     "verdict": "breaks",
+     "says": "The run that comes second throws the first out: 'terminating connection due to administrator command' (6 rounds).",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`CREATE DATABASE x TEMPLATE app_template` twice",
+     "verdict": "safe",
+     "says": "Both copies succeed; but while anybody is connected to the template it fails after about 5 s with 'source database is being accessed by other users' (10 of 10).",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "a second test run in the same tables that empties them before each test",
+     "verdict": "breaks",
+     "says": "At least one run fails in every round, both in 4 of 10.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "a second test run with a database of its own on the same server",
+     "verdict": "safe",
+     "says": "No failed test; both together take 1.7 s, one alone 1.6 s.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`CREATE TABLE IF NOT EXISTS` for the same tables in a second session",
+     "verdict": "breaks",
+     "says": "`IF NOT EXISTS` doesn't protect against a second session: one of the two fails mostly with a duplicate key in a system catalog, now and then with 'relation \"t0\" already exists'.",
+     "rounds": 10,
+     "bad": 10
+    }
+   ],
+   "messages": [
+    "LOG:  could not bind IPv4 address \"127.0.0.1\": Address already in use\nHINT:  Is another postmaster already running on port 5432? If not, wait a few seconds and retry."
+   ],
+   "tried": "Own ports: 10 of 10 rounds both start. Same port number, no TCP (`listen_addresses=''`) and a socket folder each: 10 of 10, each client reached the right server. `CREATE TABLE IF NOT EXISTS` behind `pg_advisory_xact_lock(42)` in one transaction: 0 of 10 rounds failed, against 10 of 10 without.",
+   "shares": [
+    "port 5432",
+    "the socket folder",
+    "database names on one server"
+   ],
+   "read": [
+    "A socket path may have at most 103 bytes on macOS; a folder deep in a worktree is quickly too long (the refusal was measured, 10 of 10: 'Unix-domain socket path ... is too long (maximum 103 bytes)')."
+   ],
+   "again": "`CREATE TABLE IF NOT EXISTS` twice: 5 of 5 rounds failed.",
+   "docs": [
+    "https://www.postgresql.org/docs/current/runtime-config-connection.html",
+    "https://www.postgresql.org/docs/current/manage-ag-templatedbs.html",
+    "https://www.postgresql.org/docs/current/functions-admin.html"
+   ],
+   "scripts": [
+    "scripts/data-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Redis",
+   "version": "8.10.3 (8.12.2 was the newest release; conda-forge had 8.10.3)",
+   "command": "redis-server; test runs on one server",
+   "do": "On one server give each run its own database number and use `FLUSHDB`, never `FLUSHALL`; for a server each, set `--port` and a folder (`--dir`), or `--save \"\"` for tests.",
+   "two_folders": {
+    "verdict": "breaks",
+    "says": "Two servers with the same port: the second exits 1 at once.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "same_folder": {
+    "verdict": "wrong-result",
+    "says": "Two servers with their own ports started in one folder share `dump.rdb`: both run, but after a restart the one that was stopped first had lost its 100 keys and had the other's instead; no message.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "beside": [
+    {
+     "with": "a second server in the same folder with `--appendonly yes`",
+     "verdict": "wrong-result",
+     "says": "They share appendonlydir: in 6 of 20 rounds one server didn't start, in the others keys of both were mixed after a restart.",
+     "rounds": 20,
+     "bad": 20
+    },
+    {
+     "with": "a second test run on one server, `FLUSHDB` before each test",
+     "verdict": "breaks",
+     "says": "Each run empties the other's data: a median of 113 of 120 tests failed.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "a second test run with its own database number, `FLUSHALL` before each test",
+     "verdict": "breaks",
+     "says": "`FLUSHALL` empties every database number: a median of 97.5 of 120 tests failed.",
+     "rounds": 10,
+     "bad": 10
+    }
+   ],
+   "messages": [
+    "Warning: Could not create server TCP listening socket 127.0.0.1:6379: bind: Address already in use\nFailed listening on port 6379 (tcp), aborting."
+   ],
+   "tried": "Two servers with a port and a start folder each: both kept their own 100 keys after a restart, 10 of 10. Database numbers 0 and 1 with `FLUSHDB`: 0 of 120 tests failed in 10 rounds. A message published in database 1 still arrived in database 0 in 10 of 10 rounds.",
+   "shares": [
+    "port 6379",
+    "`dump.rdb` and appendonlydir in the folder where the server was started",
+    "Pub/Sub channels across all database numbers"
+   ],
+   "read": [
+    "`--dir` itself was not tried; the servers were started in different folders."
+   ],
+   "again": "Shared `dump.rdb`: 3 of 3; own folders: 0 of 3.",
+   "docs": [
+    "https://redis.io/docs/latest/commands/flushall/",
+    "https://redis.io/docs/latest/commands/select/",
+    "https://redis.io/docs/latest/develop/pubsub/",
+    "https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/"
+   ],
+   "scripts": [
+    "scripts/data-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Django",
+   "version": "6.1.4 (Python 3.14.11, psycopg 3.3.11, pytest-django 4.14.0)",
+   "command": "manage.py test",
+   "do": "Set `DATABASES['default']['TEST']['NAME']` from a variable that differs for each worktree, and let only one process run migrate (or hold a database lock around it).",
+   "two_folders": {
+    "verdict": "breaks",
+    "says": "PostgreSQL, same settings in both folders: both use the database test_shop, so one run fails, mostly the second at a question nobody answers (`EOFError`). With `--noinput` it is worse: the second run deletes the database of the first in the middle of its tests, and in 9 of 10 rounds the first failed.",
+    "rounds": 20,
+    "bad": 20
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "SQLite with `--parallel`: all tests pass in both runs, but one exits 1, because the other has removed `default_1.sqlite3` in the common folder.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "beside": [
+    {
+     "with": "`manage.py migrate` twice, one new data migration (RunPython), PostgreSQL",
+     "verdict": "wrong-result",
+     "says": "Both exit 0 and say nothing, and the migration ran twice: its row was there two times.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`manage.py migrate` twice, empty PostgreSQL database",
+     "verdict": "breaks",
+     "says": "One fails with a duplicate key or 'already exists' in 9 of 10 rounds; running migrate again worked each time.",
+     "rounds": 10,
+     "bad": 9
+    },
+    {
+     "with": "`manage.py test` with SQLite: one folder without `--parallel`, or two folders with `--parallel`",
+     "verdict": "safe",
+     "says": "The test database is in memory: no failed run (10 rounds each).",
+     "rounds": 20,
+     "bad": 0
+    },
+    {
+     "with": "`manage.py runserver` on a port that is taken",
+     "verdict": "breaks",
+     "says": "It exits 1 with 'Error: That port is already in use.' and doesn't look for another port.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "pytest with pytest-django in two folders, same settings, PostgreSQL",
+     "verdict": "breaks",
+     "says": "At least one run failed in 10 of 10 rounds, in 9 both.",
+     "rounds": 10,
+     "bad": 10
+    },
+    {
+     "with": "`manage.py migrate` twice, empty SQLite database",
+     "verdict": "breaks",
+     "says": "One fails in 7 of 15 rounds; in 5 rounds a migration was recorded twice.",
+     "rounds": 15,
+     "bad": 7
+    }
+   ],
+   "messages": [
+    "FileNotFoundError: [Errno 2] No such file or directory: 'default_1.sqlite3'"
+   ],
+   "tried": "A TEST NAME for each folder: 0 of 10 rounds failed; for each run also with SQLite and `--parallel` in one folder: 0 of 10. `--keepdb` still failed in 2 of 10. migrate called while holding `pg_advisory_lock`: the row was there once in 10 of 10 rounds.",
+   "shares": [
+    "the test database's name test_<NAME> on one server",
+    "`default_1.sqlite3`, `default_2.sqlite3`, ... in the current folder (SQLite with `--parallel`)",
+    "port 8000"
+   ],
+   "read": [
+    "Ticket 30490 asked for a unique index on django_migrations because migrations ran twice; it was closed as wontfix, with the advice to run migrate in one separate step of the deployment.",
+    "Older versions may differ: ticket 36946 (fixed on the main branch early in 2026) says that `--parallel` with SQLite and the spawn start method did not work with a TEST NAME of one's own. Only 6.1.4 was measured."
+   ],
+   "again": "Data migration ran twice in 5 of 5 rounds, with the lock 0 of 5; test `--noinput`: 5 of 5; SQLite with `--parallel`: 5 of 5.",
+   "docs": [
+    "https://docs.djangoproject.com/en/6.1/ref/settings/",
+    "https://docs.djangoproject.com/en/6.1/topics/testing/overview/",
+    "https://docs.djangoproject.com/en/6.1/ref/django-admin/",
+    "https://code.djangoproject.com/ticket/30490",
+    "https://code.djangoproject.com/ticket/36946"
+   ],
+   "scripts": [
+    "scripts/data-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  },
+  {
+   "tool": "Prisma",
+   "version": "7.10.1 and 8.0.1",
+   "command": "prisma generate; prisma migrate deploy; prisma db push",
+   "do": "Let one step run `prisma generate`, and give each worktree its own database; if generate refuses, delete the generated folder and run it again.",
+   "two_folders": {
+    "verdict": "wrong-result",
+    "says": "`prisma 7 db push` from two branches to one database, one after the other: the second drops the table that only the other branch has, with exit code 0, when it is empty; with a row in it, it refuses (10 of 10 each). `prisma 7 migrate dev` reports drift and stops, `prisma 8 db update` asks for consent and stops.",
+    "rounds": 10,
+    "bad": 10
+   },
+   "same_folder": {
+    "verdict": "breaks",
+    "says": "`prisma 7 generate`: in 13 of 25 rounds one run failed (`EEXIST` or 'doesn't look like a generated Prisma Client'), after 4 files were missing, and after 1 of these every later generate refused until the folder was deleted.",
+    "rounds": 25,
+    "bad": 13
+   },
+   "beside": [
+    {
+     "with": "a program that imports the client while `prisma 7 generate` runs",
+     "verdict": "breaks",
+     "says": "In 2 of 10 rounds an import failed with `ERR_MODULE_NOT_FOUND` (2 of 120 imports).",
+     "rounds": 10,
+     "bad": 2
+    },
+    {
+     "with": "`prisma 7 generate` in two folders",
+     "verdict": "safe",
+     "says": "Both exit 0 and take as long as one (0.5 s).",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`prisma 7 migrate deploy` twice on one database",
+     "verdict": "waits",
+     "says": "The second waits for a database lock and both exit 0; the migration was recorded once.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`prisma 7 migrate deploy` twice, first migration takes 15 s",
+     "verdict": "breaks",
+     "says": "The second gives up after 10 s with P1002 and exit code 1. Two databases on one server don't wait for each other (3 of 3).",
+     "rounds": 3,
+     "bad": 3
+    },
+    {
+     "with": "`prisma 8 db migrate`, or `db update`, twice on one empty database",
+     "verdict": "safe",
+     "says": "Both exit 0 and `db verify` is content afterwards (10 rounds each).",
+     "rounds": 20,
+     "bad": 0
+    },
+    {
+     "with": "`prisma 8 contract emit` twice in one folder",
+     "verdict": "safe",
+     "says": "Both exit 0, the files are the same as from one run.",
+     "rounds": 10,
+     "bad": 0
+    },
+    {
+     "with": "`prisma 7 db push` twice on one empty database",
+     "verdict": "breaks",
+     "says": "`db push` takes no lock: one failed in 5 of 10 rounds, the tables were complete afterwards.",
+     "rounds": 10,
+     "bad": 5
+    }
+   ],
+   "messages": [
+    "<folder>/generated exists and is not empty but doesn't look like a generated Prisma Client. Please check your output path and remove the existing directory if you indeed want to generate the Prisma Client in that location."
+   ],
+   "tried": "No setting. A changed copy of the generator (keep the files that are written again, write by rename) had 0 bad rounds of 25.",
+   "shares": [
+    "the generated client's folder",
+    "the advisory lock 72707369 of each PostgreSQL database",
+    "port 5555 (Studio)"
+   ],
+   "read": [
+    "`prisma studio --help` (8.0.1): port 5555, 'or any free port when 5555 is taken'.",
+    "The documentation says that the wait for the advisory lock ends after 10 seconds and can't be configured; `PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK` switches the lock off."
+   ],
+   "again": "Version 7. `db push` from two branches: 3 of 3; generate twice: 3 of 20 rounds with a failed run; `client.ts` gone for good after round 12 of a loop.",
+   "docs": [
+    "https://pris.ly/d/migrate-advisory-locking",
+    "https://www.prisma.io/docs/cli/generate",
+    "https://www.prisma.io/docs/cli/db/push"
+   ],
+   "scripts": [
+    "scripts/data-together.py"
+   ],
+   "system": "macOS 27.2.1, M5 Pro"
+  }
+ ]
+}

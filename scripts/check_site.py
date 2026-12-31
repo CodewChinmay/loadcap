@@ -8,6 +8,7 @@
 The pages are plain HTML and are edited by hand. The header and footer are repeated in every page of a language;
 this script fails if one copy differs, if the hreflang links of two languages don't match, if a page is missing from
 sitemap.xml, if the structured data says something else than the page, or if feed.xml or llms.txt is out of date.
+The pages in site/run-two-at-once/ are made by scripts/together.py; this script also fails if one is out of date.
 """
 import argparse
 import concurrent.futures
@@ -26,6 +27,7 @@ from pathlib import Path
 
 import indexnow
 import site_lists
+import together
 
 REPO = Path(__file__).resolve().parent.parent
 SITE = REPO / "site"
@@ -188,6 +190,11 @@ def check():
         errors.append(str(e))
     for name in site_lists.stale():
         errors.append("%s is out of date: python scripts/site_lists.py" % name)
+    try:
+        for name in together.stale():
+            errors.append("%s is out of date: python scripts/together.py" % name)
+    except ValueError as e:
+        errors.append(str(e))
     listed = set(dates)
     for u in sorted(urls ^ listed):
         errors.append("sitemap.xml: %s %s" % ("is missing" if u in urls else "lists a page that does not exist:", u))

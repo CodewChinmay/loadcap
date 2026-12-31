@@ -66,6 +66,11 @@ Three small programs that have nothing to do with loadcap's own speed. They belo
 
 All three only sleep, need little memory and run on macOS and Linux. On Linux we have not run them yet.
 
+## The same tool twice at once
+
+[`together/`](together/README.md) holds the measurements and scripts behind [Can I run two of these at the same time?](https://ibrahem-al.github.io/loadcap/run-two-at-once/),
+and says how to correct or add a tool.
+
 ## Tools in worktrees, and the memory of type checks
 
 For two more pages of the website, again not about loadcap's own speed:
