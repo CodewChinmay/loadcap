@@ -276,6 +276,22 @@ def test_default_ram_headroom_scales_with_the_machine():
     assert d(None) == 8.0 and d(0) == 8.0
 
 
+def test_a_container_or_server_with_little_memory_takes_jobs(tmp_path):
+    """With 1.5 GB kept free, all were refused where there is 1 GB, and with 2 GB the first run of a command waited half a minute."""
+    from loadcap.core import Core
+    from loadcap.core.config import default_ram_headroom_gb as d
+    from loadcap.db import DB
+    assert [d(t) for t in (0.5, 1, 2, 3, 4, 5)] == [0.2, 0.4, 0.8, 1.2, 1.5, 1.5]
+    c = Core(DB(str(tmp_path / "s.db")))
+    for total, ram in ((1.0, 0.5), (1.5, 0.5), (2.0, 1.0)):
+        c.mac = dict(c.mac, ram_total_gb=total, ram_available_gb=total - 0.06, cores=2, pressure="normal")
+        got = c.check_lease({"cpu_cores": 1, "ram_gb": ram})
+        assert got["status"] == "granted", got
+        guess = {"id": "l", "job_id": None, "backend": "mac", "cpu_cores": 2, "ram_gb": 2, "guessed": "cpu_cores,ram_gb"}
+        c.fit_guess(guess, [])          # (the first run of a command: cut to what is free, so that it starts at once)
+        assert ram - 0.05 <= guess["ram_gb"] <= total - 0.06 - d(total), (total, guess)
+
+
 def test_the_default_headroom_follows_the_machine_until_the_user_saves_one(tmp_path):
     from loadcap.core import Core
     from loadcap.db import DB
