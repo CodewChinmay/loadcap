@@ -224,11 +224,14 @@ def group_members(pgid):
 
 def getpgid(pid):
     """The group a process is in, of those this process knows: its own (it is the leader) or one it has looked at.
-    0: none of them."""
+    0: none of them. ProcessLookupError: it has ended, as elsewhere."""
     pid = int(pid)
     if group_members(pid) is None:
         return pid
-    return next((g for g in [pid] + sorted(_asked) if pid in (group_members(g) or ())), 0)
+    group = next((g for g in [pid] + sorted(_asked) if pid in (group_members(g) or ())), 0)
+    if not group and not psutil.pid_exists(pid):
+        raise ProcessLookupError(pid)
+    return group
 
 
 def getpgrp():
