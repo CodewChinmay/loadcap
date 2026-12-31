@@ -1091,12 +1091,12 @@ def test_what_a_command_would_wait_for(core, clock):
     core.mac.update(cores=8)
     ahead = lambda cpu, ram, **kw: core.wait_ahead(dict({"cpu_cores": str(cpu), "ram_gb": str(ram)}, **kw))  # noqa: E731
     assert ahead(4, 4) == {"waits": False}
-    j = core.create_job({"session_id": core.sid, "backend": "mac", "label": "next build"})["job_id"]
+    j = core.create_job({"session_id": core.sid, "backend": "mac", "label": "next build", "cwd": "/w/shop"})["job_id"]
     ask(core, job_id=j, cpu_cores=6, ram_gb=4)
     clock["now"] += 90
     assert ahead(2, 2) == {"waits": False}
     r = ahead(4, 4)
-    assert r["waits"] and r["ahead"] == 0 and r["holder"]["label"] == "next build" and "CPU cores" in r["reason"]
+    assert r["waits"] and r["ahead"] == 0 and r["holder"] == {"label": "next build", "for_s": 90, "cwd": "/w/shop"} and "CPU cores" in r["reason"]
     ask(core, cpu_cores=4, ram_gb=4)
     first, rows = dict(core._guess_first), core.db.q("SELECT * FROM leases")
     r = ahead(1, 1, guessed=True)           # it would fit, but one is in front of it

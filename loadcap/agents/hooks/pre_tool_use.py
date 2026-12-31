@@ -512,7 +512,17 @@ def _ago(seconds):
     return "%d s" % seconds if seconds < 60 else "%d min" % (seconds // 60) if seconds < 7200 else "%d h" % (seconds // 3600)
 
 
-def waits_for(agent, hit):
+def _elsewhere(there, here):
+    """" in shop-login": the part of the holder's folder that differs from ours, as with worktrees. "" when it is the same folder."""
+    there, here = (os.path.normpath(p).split(os.sep) if isinstance(p, str) and os.path.isabs(p) else [] for p in (there, here))
+    if not there or not here or there == here:
+        return ""
+    same = next((i for i, (a, b) in enumerate(zip(there, here)) if a != b), min(len(there), len(here)))
+    name = "".join(c if c.isprintable() else " " for c in (there[same:] or there)[0 if there[same:] else -1])
+    return " in " + (name if len(name) <= 40 else name[:37] + "...") if name else ""
+
+
+def waits_for(agent, hit, cwd=None):
     """One line while the queue is busy: what this command waits for and how many are ahead. (Its own `loadcap run` says that
     too, but into the command's output: a person sees it late, and not at all behind `| tail`.) It may: this asks with a guess, and
     `loadcap run` can know from earlier runs that the command needs less, so that it starts at once. The command is queued with or without this line, so any error means: nothing is said."""
@@ -525,7 +535,9 @@ def waits_for(agent, hit):
         holder, more = r.get("holder"), int(r["ahead"])
         label = " ".join("".join(c if c.isprintable() else " " for c in str((holder or {}).get("label") or "a job")).split())
         label = label if len(label) <= 40 else label[:37] + "..."
-        why = "'%s' has run for %s" % (label, _ago(int(holder["for_s"]))) if holder else str(r["reason"])[:200]
+        # (two worktrees with the same build: "'npm run build' has run for 2 s" alone would sound as if it waited for itself)
+        where = _elsewhere(holder.get("cwd"), cwd) if holder and holder.get("label") == hit[0] else ""
+        why = "'%s'%s has run for %s" % (label, where, _ago(int(holder["for_s"]))) if holder else str(r["reason"])[:200]
         most = "up to " if "agents take turns" in str(r["reason"]) else ""      # (it may pass some of another agent's: core/order.py)
         ahead = ", and %s%d %s ahead in the queue" % (most, more, "job is" if more == 1 else "jobs are") if more else ""
         return "loadcap: this command may wait for its turn%s: %s%s." % (" unless its last runs took only seconds" if hit[3:] == MAY_BE_SHORT else "", why, ahead)
@@ -587,7 +599,7 @@ def answer(agent, event):
         return {"systemMessage": LEFT_ALONE[alone]} if told else None
     says = [kept_out(agent, cwd, kept)]
     if new and time.time() - began < 1.5:           # (else it is too busy to be asked again: respond() has 5 seconds)
-        says += [waits_for(agent, hit) for hit in sizes[:1]]
+        says += [waits_for(agent, hit, cwd) for hit in sizes[:1]]
     says = {"systemMessage": "\n".join(s for s in says if s)} if any(says) else {}
     if not new:
         return says or None

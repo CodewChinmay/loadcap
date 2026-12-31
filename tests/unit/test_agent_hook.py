@@ -701,6 +701,18 @@ def test_it_says_what_a_command_waits_for(says, monkeypatch, env):
         assert says("cargo build") == (None, True), answers         # queued all the same
 
 
+@pytest.mark.parametrize("there, here, label, words", [
+    ("/w/shop-cart", "/w/shop-login", "cargo build", "'cargo build' in shop-cart has"),
+    ("/w/shop-cart/web", "/w/shop-login/web", "cargo build", "'cargo build' in shop-cart has"),
+    ("/w/shop", "/w/shop/web", "cargo build", "'cargo build' in shop has"),
+    ("/w/shop", "/w/shop", "cargo build", "'cargo build' has"), (None, "/w/shop", "cargo build", "'cargo build' has"),
+    ("/w/shop-cart", "/w/shop-login", "next build", "'next build' has")])
+def test_the_same_command_in_another_worktree_is_named_with_its_folder(monkeypatch, there, here, label, words):
+    monkeypatch.setattr(hook, "_get", lambda path, timeout: {"waits": True, "reason": "r", "ahead": 0, "holder": {"label": label, "for_s": 2, "cwd": there}})
+    monkeypatch.setattr(hook, "may_talk", lambda agent: True)
+    assert hook.waits_for("claude", ("cargo build", 4, 4), here) == "loadcap: this command may wait for its turn: %s run for 2 s." % words
+
+
 def test_a_command_that_may_pass_the_queue_is_not_said_to_wait(says, monkeypatch, env):
     monkeypatch.setattr(hook, "_get", lambda path, timeout: {"waits": True, "reason": "r", "ahead": 0, "holder": None})
     assert "may wait for its turn unless its last runs took only seconds: r." in says("pytest")[0]

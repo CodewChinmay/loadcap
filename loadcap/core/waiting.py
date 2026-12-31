@@ -151,7 +151,7 @@ class WaitingMixin(object):
 
     def wait_ahead(self, b):
         """For the agents' hook, just before it queues a command: would it wait now, for what, and how many are ahead?
-        -> {waits, reason, ahead, holder: {label, for_s} or None}. A dry run like check_lease(), with one difference: sizes that are
+        -> {waits, reason, ahead, holder: {label, for_s, cwd} or None}. A dry run like check_lease(), with one difference: sizes that are
         guessed are cut to what fits, as they will be."""
         rows = self.db.q("SELECT * FROM leases WHERE status IN ('granted','queued') ORDER BY created_at")
         granted = [r for r in rows if r["status"] == "granted"]
@@ -169,5 +169,6 @@ class WaitingMixin(object):
         # (what holds up only the first in front of it holds it up too)
         line = [mine] + sorted((l for l in rows if l["id"] in {q["id"] for q in ahead}), key=lambda l: l["position"])
         held = next((h for l in line for h in l.get("held_by") or [] if h.get("since")), None)
+        job = self.job(held["job_id"], must=False) if held else None
         return {"waits": True, "reason": r["reason"], "ahead": len(ahead),
-                "holder": {"label": held["label"], "for_s": max(0, round(now() - held["since"]))} if held else None}
+                "holder": {"label": held["label"], "for_s": max(0, round(now() - held["since"])), "cwd": job["cwd"] if job else None} if held else None}
