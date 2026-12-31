@@ -1232,6 +1232,22 @@ def test_vitest_watches_in_a_terminal(tmp_path, monkeypatch, command, once):
     assert label(command, cwd)
 
 
+@pytest.mark.parametrize("version, ends", [("0.34.0", False), ("2.1.9", False), ("3.1.4", False), ("3.2.0", True), ("5.1.2", True), ("beta", True)])
+def test_a_vitest_before_3_2_watches_without_a_terminal_too(tmp_path, monkeypatch, version, ends):
+    """An agent's `npm test` never ended, and kept half of the cores in the queue meanwhile."""
+    monkeypatch.delenv("CI", raising=False)
+    cwd = scripts(tmp_path, test="npm run unit", unit="vitest --environment jsdom", check="tsc && vitest", once="vitest run", both="run-s once unit")
+    web = scripts(tmp_path / "web", "web", test="vitest")
+    (tmp_path / "node_modules" / "vitest").mkdir(parents=True)
+    (tmp_path / "node_modules" / "vitest" / "package.json").write_text(json.dumps({"name": "vitest", "version": version}))
+    for c in ("npm test", "npx vitest", "npm run check", "npm run both"):
+        assert bool(label(c, cwd)) == ends, c
+    assert bool(label("npm test", web)) == ends             # (a package of a workspace: Vitest lies above it)
+    assert label("npm run once", cwd) and label("npm run unit -- --run", cwd) and label("npx vitest --watch=false", cwd)
+    monkeypatch.setenv("CI", "1")
+    assert label("npm test", cwd)
+
+
 LAUNCHERS = [line.rsplit(" -> ", 1) for line in """
 nice -10 cargo build -> cargo build
 nice -n 10 cargo build -> cargo build

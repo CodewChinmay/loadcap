@@ -591,16 +591,32 @@ def _zig(prog, args):
     return set(steps) <= {"install", "test"} and _hit("zig build", _count(prog, args))
 
 
-def _vitest_watches(args):
+OLD_VITEST = True       # does it count? (project_file.watches() asks what would be without)
+
+
+def _old_vitest(cwd):
+    """Is the project's Vitest older than 3.2? It waits for changes without a terminal too."""
+    while OLD_VITEST and cwd:
+        try:
+            # (never more than this much, and no waiting: a hostile project may have a link to /dev/zero or a pipe there)
+            path = os.path.join(cwd, "node_modules", "vitest", "package.json")
+            with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)), encoding="utf-8") as f:
+                major, minor = json.loads(f.read(100000))["version"].split(".")[:2]
+                return (int(major), int(minor)) < (3, 2)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            cwd = os.path.dirname(cwd) if os.path.dirname(cwd) != cwd else None
+    return False
+
+
+def _vitest_watches(args, cwd):
     """In a terminal, Vitest without `run` waits for changes when it is done."""
     once = _words(args, VITEST_VALUED)[:1] in (["run"], ["related"]) or {"--run", "--watch=false", "--no-watch"} & set(args) or os.environ.get("CI")
-    return TERMINAL and not once
+    return not once and (TERMINAL or _old_vitest(cwd))
 
 
 def _vitest(prog, args):
-    """Without `run` too: where an agent runs commands there is no terminal, and then vitest runs once and ends."""
-    if _vitest_watches(args):
-        return None
+    """Without `run` too: where an agent runs commands there is no terminal, and then vitest runs once and ends. (heavy() has
+    asked _vitest_watches() before)"""
     if _words(args, VITEST_VALUED)[:1] == ["run"]:      # (also `vitest --testTimeout 8000 run`)
         at = args.index("run")
         args = args[:at] + args[at + 1:]

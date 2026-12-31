@@ -54,7 +54,7 @@ class Run(object):
         self.ask = run_retry.Patient(self.api, args.quiet, self.limit)       # (never starts a coordinator: one that goes away is waited for)
         self.known = project_file.heavy(cmd, run_max_wait.here())
         self.named = bool(args.label or self.known)     # (else it is just the command line, which the public page doesn't show)
-        self.watches = bool(self.known) and project_file.watches(cmd, run_max_wait.here())
+        self.watches = project_file.watches(cmd, run_max_wait.here())
         self.label = args.label or (self.known[0] if self.known else shown(cmd))
         self.jid = self.lid = None      # the job and the lease
         self.sid = self.own = None      # the session, and the same if this run has opened it
@@ -291,7 +291,7 @@ class Run(object):
         self.note(sizes.line(lease))
         self.note(run_max_wait.back(lease))
         if self.watches:
-            self.note("loadcap run: in a terminal Vitest waits for changes and keeps its place in the queue until you quit it. "
+            self.note("loadcap run: this Vitest waits for changes when it is done, and keeps its place in the queue until you quit it. "
                       "To run the tests once, add --run (npm test -- --run)")
         return lease
 

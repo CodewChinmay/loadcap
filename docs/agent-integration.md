@@ -83,6 +83,7 @@ All programs and their rules are in [`heavy_programs.py`](../loadcap/agents/hook
   With pnpm write `pnpm test src/a.test.ts`: with a `--` in between, Vitest runs everything.
 - **What may never end isn't queued,** since it would keep its place for ever: servers, watchers, `docker compose up`. So a package script
   with another name than `build`, `test` or `build:web` is queued only if nothing after its build could run for ever.
+  **Vitest before 3.2** is a watcher too, unless you write `vitest run` or `--run`: your agent's `npm test` then doesn't end by itself, with or without loadcap.
 - **A script called `build` or `test` is queued by its name** when it starts something that isn't in the list, such as `node scripts/build.js` or `mocha`.
   With words behind it, as in `npm test -- test/a.js`, it isn't.
 - **Quick tests don't wait.** When the last successful runs (up to three) of a test command, type check, linter or such a script took under 10 seconds each, the

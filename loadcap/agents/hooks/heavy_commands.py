@@ -205,14 +205,14 @@ def _waits_for_somebody(words):
     return any(re.match(r"PWDEBUG=(?!0?$)", w) for w in words)
 
 
-def _runs_on(words):
+def _runs_on(words, cwd):
     """Does this command of a package script start a server or a watcher, which runs until somebody ends it?"""
     argv = unwrap(words)
     if not argv:
         return False
     prog = _program(argv[0])
     args = _spelled(prog, argv[1:])
-    if prog in SERVERS or (prog == "vite" and not _sub(args, "build", "optimize")) or (prog == "vitest" and _vitest_watches(args)):
+    if prog in SERVERS or (prog == "vite" and not _sub(args, "build", "optimize")) or (prog == "vitest" and _vitest_watches(args, cwd)):
         return True
     if prog == "webpack-bundle-analyzer":
         return not {"static", "json"} & {w for a in args for w in a.split("=")}
@@ -233,7 +233,7 @@ def _runs_on(words):
         return True
     if prog in PM_EXEC or prog in ("turbo", "nx", "lerna", "composer"):
         args = _behind_run(args)
-    if prog in PM_EXEC and args and args[0][:1] != "-" and _runs_on(args):      # (`bun run vite`)
+    if prog in PM_EXEC and args and args[0][:1] != "-" and _runs_on(args, cwd):      # (`bun run vite`)
         return True
     if prog in TASKS and any(_endless(a) for a in _words(args, ("-C", "-f"))[1 if prog == "mise" else 0:]):
         return True
@@ -265,7 +265,7 @@ def _steps(script, cwd, depth, extra=(), trusted=False):
         if words[:1] == ["cd"] and len(words) == 2 and cwd is not None and os.path.isdir(os.path.join(cwd, words[1])):
             cwd = os.path.normpath(os.path.join(cwd, words[1]))         # (`cd web && npm run build`)
             continue
-        if _runs_on(words):
+        if _runs_on(words, cwd):
             raise RunsOn()
         hit = heavy(words, cwd, depth + 1, trusted)
         if hit:
@@ -597,7 +597,7 @@ def _run_all(prog, args, cwd, depth, trusted=False):
         return None                         # (-k: it ends when the first one does, `concurrently -k -s first "vite preview" "playwright test"`)
     started, hits = _started_by(prog, args, cwd), []
     for words in started or ():
-        if _runs_on(words):
+        if _runs_on(words, cwd):
             raise RunsOn()
         hits.append(heavy(words, cwd, depth + 1) or (None if trusted or _ends(words, cwd, depth + 1) else False))
     return None if False in hits else _largest(prog, [h for h in hits if h])
@@ -639,7 +639,7 @@ def _deno(args, cwd, depth):
         return None
     name, d, command, before = found
     try:
-        if any(_runs_on(w) for w in before):
+        if any(_runs_on(w, d) for w in before):
             raise RunsOn()
         first = [heavy(w, d, depth + 1) for w in before]
         hits, ends = _steps(command, d, depth, args[2:])
@@ -774,6 +774,8 @@ def heavy(argv, cwd, depth=0, trusted=False):
             if depth:
                 raise
             return None
+    if prog == "vitest" and _vitest_watches(mine, cwd):
+        return None
     rule = HEAVY.get(prog)
     hit = rule(prog, mine) or None if rule else None
     if not hit and prog in RECIPES:         # (`make -j8 test` is heavy whatever is in the Makefile)

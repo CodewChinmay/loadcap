@@ -76,7 +76,9 @@ def changed(line, work):
 def lines(rnd):
     while True:
         words = [rnd.choice(WORDS) for _ in range(rnd.choice((0, 1, 1, 1, 2, 2, 3)))]
-        yield rnd.choice(BEFORE) + " ".join([rnd.choice(HEAVY)] + words) + rnd.choice(AFTER)
+        heavy, after = rnd.choice(HEAVY), rnd.choice(AFTER)
+        if not (heavy.startswith("time ") and ("2>" in after or "&>" in after)):      # (loadcap's own lines go where `time` writes: no -q there)
+            yield rnd.choice(BEFORE) + " ".join([heavy] + words) + after
 
 
 def test_a_changed_line_does_the_same(env, tools, tmp_path):                        # noqa: F811

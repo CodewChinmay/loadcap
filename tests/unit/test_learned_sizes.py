@@ -817,6 +817,18 @@ def test_vitest_that_watches_says_so_and_teaches_no_cores(loadcap_run, monkeypat
     assert not sys.modules["heavy_programs"].TERMINAL
 
 
+def test_an_old_vitest_watches_without_a_terminal_and_says_so(loadcap_run, monkeypatch, tmp_path):
+    in_a_terminal(monkeypatch, tmp_path, False)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    (tmp_path / "node_modules" / "vitest").mkdir(parents=True)
+    (tmp_path / "node_modules" / "vitest" / "package.json").write_text('{"version": "2.1.9"}')
+    vitest = stand_in(tmp_path / "vitest")
+    assert "add --run" in loadcap_run("--", *vitest)[2] and "add --run" not in loadcap_run("--", *vitest, "run")[2]
+    assert sys.modules["heavy_programs"].OLD_VITEST
+    (tmp_path / "vitest.config.ts").write_text("export default { test: { watch: false } }\n")
+    assert "add --run" not in loadcap_run("--", *vitest)[2]
+
+
 def test_what_does_not_watch_in_a_terminal_is_not_called_vitest(loadcap_run, monkeypatch, tmp_path):
     in_a_terminal(monkeypatch, tmp_path)
     (tmp_path / ".git").mkdir()

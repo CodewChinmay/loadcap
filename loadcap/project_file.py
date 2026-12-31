@@ -76,22 +76,22 @@ WATCH_OFF = re.compile(r"^[^/\n]*\bwatch\s*:\s*false\b", re.M)
 
 
 def watches(cmd, cwd):
-    """Would this command end without a terminal, but wait for changes in this one? (Vitest without `run`; Vitest 5 doesn't when an
-    agent runs it, and `watch: false` in its configuration turns it off.)"""
-    if not system.typed_in() or any(os.environ.get(m) for m in MARKERS):
-        return False
+    """Will this command wait for changes when it is done? (Vitest without `run`, in a terminal, and before 3.2 also without one. Vitest 5
+    doesn't when an agent runs it, and `watch: false` in its configuration turns it off.)"""
     hook, programs = hook_part("pre_tool_use"), sys.modules["heavy_programs"]
-    before = programs.TERMINAL
+    before = programs.TERMINAL, programs.OLD_VITEST
     try:
         cmd = _named(hook, cmd)
+        programs.OLD_VITEST = False
         if not hook.heavy(cmd, cwd):        # (only listed in .loadcap.json: nothing is known of it)
             return False
-        programs.TERMINAL = True
+        programs.TERMINAL = system.typed_in() and not any(os.environ.get(m) for m in MARKERS)
+        programs.OLD_VITEST = True
         return not hook.heavy(cmd, cwd) and not _watch_off(cwd)
     except Exception:
         return False
     finally:
-        programs.TERMINAL = before
+        programs.TERMINAL, programs.OLD_VITEST = before
 
 
 def _watch_off(cwd):

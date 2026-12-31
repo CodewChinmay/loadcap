@@ -127,7 +127,7 @@ def test_loadcap_is_called_as_on_the_other_systems(tmp_path):
     assert git_bash.call(EXE) == LINE.split()[0] == hook.quote(git_bash.call(EXE))
     assert hook.quote(git_bash.call("C:\\Users\\J Doe\\loadcap.exe")) == "'C:/Users/J Doe/loadcap'"
     exe = put(tmp_path / "loadcap.exe", "")
-    assert git_bash.call(str(exe)) == str(tmp_path / "loadcap")
+    assert git_bash.call(str(exe)) == str(tmp_path / "loadcap").replace("\\", "/")
     put(tmp_path / "loadcap", "")
     assert git_bash.call(str(exe)) == str(exe)
 
