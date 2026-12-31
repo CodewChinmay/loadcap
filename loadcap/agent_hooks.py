@@ -62,9 +62,9 @@ def windows_line(argv):
     return system.CMD_EXE + " /d /c call " + " ".join('"%s"' % a if re.search(r"[^\w.:\\/-]", a) else a for a in argv)
 
 
-def tool(name):
-    """What the agent calls the tool that the hook is for. Claude Code's other one on Windows, Bash (Git Bash), is left alone."""
-    return "PowerShell" if system.WINDOWS and name == "claude" else "Bash"
+def tools(name):
+    """What the agent calls the tools that the hook is for. Claude Code has two on Windows, or only one of them: Bash is Git Bash there."""
+    return ("PowerShell", "Bash") if system.WINDOWS and name == "claude" else ("Bash",)
 
 
 def handler(name, depth):
@@ -85,7 +85,7 @@ def is_current(name, there, depth):
 def group(name, depth):
     # Claude Code calls a hook for "Bash" for its Monitor tool too, names the tool Bash there and ignores the changed command.
     # Only with Monitor in the matcher does the hook see which one it is, and says nothing about waiting.
-    return {"matcher": "Bash|Monitor" if tool(name) == "Bash" and name == "claude" else tool(name), "hooks": [handler(name, depth)]}
+    return {"matcher": "|".join(("Bash", "Monitor") + tools(name)[:-1]) if name == "claude" else "Bash", "hooks": [handler(name, depth)]}
 
 
 def _mark(h):
@@ -213,7 +213,7 @@ def _update_hook(text, name, path):
     if not is_current(name, _decode(text, start)[0], depth):        # (settings around it may differ)
         text = text[:start] + _dump(text, handler(name, depth), _indent_of(text, start)) + text[end:]
     at = _member(text, grp, "matcher")
-    if count == 1 and at is not None and _decode(text, at)[0] in ("Bash", "Bash|Monitor", "PowerShell"):     # (from another version or system)
+    if count == 1 and at is not None and _decode(text, at)[0] in ("Bash", "Bash|Monitor", "PowerShell", "Bash|Monitor|PowerShell"):     # (from another version or system)
         text = text[:at] + json.dumps(group(name, depth)["matcher"]) + text[_decode(text, at)[1]:]
     return text
 

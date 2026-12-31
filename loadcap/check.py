@@ -297,9 +297,9 @@ def _why_left_alone(name):
     return "it left a heavy command (`%s`) as it was" % SAMPLE
 
 
-def _program(line):
+def _program(line, tool="PowerShell"):
     """The program that a line from the hook starts."""
-    if system.WINDOWS:                      # (PowerShell: a path, or & 'a path')
+    if system.WINDOWS and tool != "Bash":   # (PowerShell: a path, or & 'a path')
         m = re.match(r"& '((?:[^']|'')+)'|(\S+)", line)
         return m.group(2) or m.group(1).replace("''", "'")
     return shlex.split(line)[0]
@@ -313,8 +313,8 @@ def _as_started(handler):
     return '"%s" /d /s /c "%s"' % (system.CMD_EXE, handler["command"]) if system.WINDOWS else ["sh", "-c", handler["command"]]
 
 
-def try_hook(name, handler):
-    """Start the hook as the agent does, with a heavy command. -> (what it makes of the command or "", why not)"""
+def try_hook(name, handler, tool="Bash"):
+    """Start the hook as the agent does, with a heavy command for this tool. -> (what it makes of the command or "", why not)"""
     # (CLAUDE_CODE_*: they can say that nobody is there to answer a prompt)
     env = {k: v for k, v in os.environ.items() if k not in NOT_OURS and not k.startswith("CLAUDE_CODE_")}
     with tempfile.TemporaryDirectory() as d:
@@ -324,7 +324,7 @@ def try_hook(name, handler):
         os.chmod(prog, 0o755)
         env["LOADCAP_NO_START"] = "1"
         env["PATH"] = d + os.pathsep + env.get("PATH", "")
-        event = {"hook_event_name": "PreToolUse", "tool_name": agent_hooks.tool(name), "tool_input": {"command": SAMPLE}, "cwd": d,
+        event = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {"command": SAMPLE}, "cwd": d,
                  "permission_mode": "default"}
         try:
             r = subprocess.run(_as_started(handler), input=json.dumps(event), env=env, cwd=d, capture_output=True, text=True,
@@ -332,7 +332,7 @@ def try_hook(name, handler):
             new = json.loads(r.stdout)["hookSpecificOutput"]["updatedInput"]["command"] if r.stdout.strip() else ""
             if not new:
                 return "", _why_left_alone(name)
-            exe = _program(new)
+            exe = _program(new, "PowerShell" if name == "codex" else tool)
             if subprocess.run(system.tool([exe, "--version"]), env=env, cwd=d, capture_output=True, timeout=30).returncode:
                 return "", "it uses %s, which does not start" % exe
             return new, ""
@@ -421,17 +421,22 @@ def _hook(name, hook, config, has_rules, up, again):
         return TODO, "the hook is switched off by LOADCAP_HOOK=%s in this shell" % os.environ["LOADCAP_HOOK"]
     if not agent_hooks.is_current(name, hook["handler"], hook["depth"]):
         return TODO, "the hook is of another loadcap version or installation: %s" % again
-    if not for_shell_commands(hook["matcher"], agent_hooks.tool(name)):
+    tools = agent_hooks.tools(name)
+    called = [t for t in tools if for_shell_commands(hook["matcher"], t)]
+    if not called:
         return TODO, 'the hook is set to run for "%s", not for shell commands: set its "matcher" to "%s" in %s' % (
-            hook["matcher"], agent_hooks.tool(name), hook["path"])
+            hook["matcher"], agent_hooks.group(name, 0)["matcher"] if system.WINDOWS else tools[0], hook["path"])
     closed = project_file.hook_part("powershell_line").out_of_reach(config) if system.WINDOWS and name == "codex" else None
     if closed:
         return NOTE, "the hook is installed, but leaves every command alone: with %s, Codex lets no command without network access " \
                      "reach loadcap (docs/agent-integration.md, On Windows)" % closed
-    new, why = try_hook(name, hook["handler"]) if up else ("", "")
+    for tool in called:
+        new, why = try_hook(name, hook["handler"], tool) if up else ("", "")
+        if not new:
+            break
     works = "the hook works" if up else "the hook is installed"
     if up and not new:
-        return TODO, "the hook does nothing: %s" % why
+        return TODO, "the hook does nothing%s: %s" % (" for the tool " + tool if len(tools) > 1 else "", why)
     if name == "claude" and _off_in_claude(config):
         return TODO, "%s, but \"disableAllHooks\" in %s turns it off" % (works, _config(name))
     trust = codex_trust(hook, config) if name == "codex" else "trusted"
@@ -450,14 +455,17 @@ def _hook(name, hook, config, has_rules, up, again):
     if name == "claude" and os.environ.get("CLAUDECODE") and project_file.hook_part("pre_tool_use").nobody_to_ask(None) == "app":
         return TODO, works + ", but in this app it leaves commands alone when Claude Code asks for permission: set LOADCAP_HOOK=on in the " \
                      "environment that the app gives Claude Code (docs/works-with.md, Apps that run several agents)"
+    if len(called) < len(tools):            # (installed by 0.6.1 or older, which left Git Bash alone)
+        return NOTE, "%s for commands of its tool %s, but isn't called for those of %s: %s" % (
+            works, called[0], next(t for t in tools if t not in called), again)
     return OK, "ready: %sthe hook that queues heavy commands works%s" % (
         "its instructions have loadcap's rules, and " if has_rules else "", " and is trusted" if name == "codex" else
-        ", for commands of its PowerShell tool only, not of Bash" if system.WINDOWS and name == "claude" else "")
+        ", in PowerShell and in Git Bash" if len(tools) > 1 else "")
 
 
 def rule_lines(name):
     """The user's rules that keep commands out of the queue, if the agent has the hook."""
-    if name not in agent_hooks.AGENTS or system.WINDOWS:
+    if name not in agent_hooks.AGENTS or system.WINDOWS and name != "claude":       # (there only those for Bash, not for PowerShell)
         return []
     if plugin(name, _read(_config(name))) != "on" and agent_hooks.installed(name) is None:
         return []

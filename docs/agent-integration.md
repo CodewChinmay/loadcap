@@ -131,7 +131,7 @@ pattern only running the file would tell, such as one made in a loop, counts for
 
 **Never allow a rule with a `*` before the `--`, nor `Bash(loadcap run *)`, nor `["loadcap", "run"]` in Codex: any other command can stand in its
 place.** If you have such a rule, replace it: `loadcap doctor` names it.
-On Windows neither the hook nor `loadcap doctor` names such rules yet.
+On Windows the hook and `loadcap doctor` name only Claude Code's rules for `Bash(...)`, not yet those for `PowerShell(...)` and Codex's.
 
 ### After a restart of the computer
 
@@ -378,11 +378,14 @@ be installed too, and `python3`. macOS and Linux.
 
 `loadcap agents install --codex --claude --hooks` works there too. The hook is new and experimental, and queues less than on macOS and Linux. The plugins have no hook there.
 
-- **Claude Code:** commands of its `PowerShell` tool. Its `Bash` tool (Git Bash) is left alone. Some installations have only `Bash`, and then the hook does nothing: ask Claude Code
-  which tools it has. If `PowerShell` is missing, run `setx CLAUDE_CODE_USE_POWERSHELL_TOOL 1` and start Claude Code in a new terminal
-  ([when it is there by itself](https://code.claude.com/docs/en/tools-reference#powershell-tool)).
+- **Claude Code:** commands of both its tools, `PowerShell` and `Bash` (Git Bash). Up to 0.6.1 the hook left `Bash` alone, and
+  [some sessions have only that one](https://code.claude.com/docs/en/tools-reference#powershell-tool). After an upgrade run
+  `loadcap agents install --claude --hooks` once more; `loadcap doctor` says if it is needed.
 - **Codex:** only where its sandbox lets commands reach loadcap (see below), and `loadcap` must be on the `PATH`. Trust the hook under `/hooks`.
-- **Only simple lines:** programs with plain words, joined by `;`, `|`, and in PowerShell 7 `&&`. Left alone are for example variables (`$env:CI = '1'`), `$(...)`, `&`, options like
+- **In Git Bash** the hook reads a line [as on macOS and Linux](#what-it-leaves-alone), with a few more exceptions. It leaves alone what isn't surely the
+  same program behind `loadcap run`: a script for `sh` without a `.cmd`, `.bat` or `.exe` of the same name beside it (`./build.sh`), and programs that are only on Git Bash's own `PATH`.
+  And for `make` from MSYS2 and for `.cmd` programs such as npm, words that would arrive changed, such as `PREFIX=/usr/local` or `'a&b'`.
+- **In PowerShell only simple lines:** programs with plain words, joined by `;`, `|`, and in PowerShell 7 `&&`. Left alone are for example variables (`$env:CI = '1'`), `$(...)`, `&`, options like
   `-p:Configuration=Release` (write `/p:Configuration=Release`), and in Windows PowerShell 5.1 builds with `2>&1`.
 - **From Codex even fewer,** since the hook can't tell which shell will run the line: `cd web; npm run build` and, with PowerShell 7, `npm ci && npm run build` are queued,
   `npm ci; npm run build` is not.

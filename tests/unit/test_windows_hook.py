@@ -37,7 +37,7 @@ def test_no_shell_is_involved(settings, monkeypatch):
     assert agent_hooks.install("claude", **quiet) == "added"
     g, = groups(settings)
     h, = g["hooks"]
-    assert g["matcher"] == "PowerShell" and h["command"] == "C:\\Program Files\\Python\\python.exe" and h["onFailure"] == "continue"
+    assert g["matcher"] == "Bash|Monitor|PowerShell" and h["command"] == "C:\\Program Files\\Python\\python.exe" and h["onFailure"] == "continue"
     assert h["args"][:3] == ["-I", "-S", "-c"] and h["args"][4:] == [agent_hooks.SCRIPT, "claude", "loadcap:hook:3"]
     assert agent_hooks.install("claude", **quiet) == "unchanged"
     assert agent_hooks.uninstall("claude", **quiet) == "removed" and not settings.exists()
@@ -48,7 +48,7 @@ def test_no_shell_is_involved(settings, monkeypatch):
 def test_uninstall_gives_back_the_exact_bytes(settings, text):
     settings.write_bytes(text.encode("utf-8"))
     agent_hooks.install("claude", **quiet)
-    assert agent_hooks.installed("claude")["matcher"] == "PowerShell" and agent_hooks.install("claude", **quiet) == "unchanged"
+    assert agent_hooks.installed("claude")["matcher"] == "Bash|Monitor|PowerShell" and agent_hooks.install("claude", **quiet) == "unchanged"
     agent_hooks.uninstall("claude", **quiet)
     assert settings.read_bytes() == text.encode("utf-8")
 
@@ -183,7 +183,7 @@ def test_init_sees_a_hook_that_is_there_without_rules(codex, settings):
 def test_doctor_knows_when_codexs_sandbox_keeps_the_queue_away(codex, monkeypatch):
     agent_hooks.install("codex", **quiet)
     config = codex.parent / "config.toml"
-    monkeypatch.setattr(check, "try_hook", lambda name, handler: ("loadcap run -- x", ""))
+    monkeypatch.setattr(check, "try_hook", lambda *_a: ("loadcap run -- x", ""))
     config.write_text('[windows]\nsandbox = "elevated"\n')
     state, words = check.agent("codex")
     assert state == check.NOTE and 'leaves every command alone: with its sandbox "elevated"' in words
@@ -231,7 +231,23 @@ def test_the_installed_hook_answers_for_its_own_agent(monkeypatch, name, depth):
 
 def test_which_tool_the_matcher_must_name():
     assert [check.for_shell_commands(m, "PowerShell") for m in ("PowerShell", "Bash|PowerShell", "*", "Power.*", "Bash", "Power")] == [True] * 4 + [False] * 2
-    assert (agent_hooks.tool("claude"), agent_hooks.tool("codex")) == ("PowerShell", "Bash")
+    assert (agent_hooks.tools("claude"), agent_hooks.tools("codex")) == (("PowerShell", "Bash"), ("Bash",))
+
+
+@pytest.mark.parametrize("up", [True, False])
+def test_a_hook_that_leaves_git_bash_alone_is_named_and_updated(settings, monkeypatch, up):
+    """0.6.1 and older wrote it so: where Claude Code has only its tool Bash, no command ever waited, and `doctor` said "ready"."""
+    tried = []
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.setattr(check, "try_hook", lambda _name, _handler, tool: tried.append(tool) or ("loadcap run -- x", ""))
+    agent_hooks.install("claude", **quiet)
+    now = settings.read_text()
+    settings.write_text(now.replace("Bash|Monitor|PowerShell", "PowerShell"))
+    state, words = check.agent("claude", up)
+    assert state == check.NOTE and tried == ["PowerShell"] * up
+    assert not up or "but isn't called for those of Bash: loadcap agents install --claude --hooks" in words
+    assert agent_hooks.install("claude", **quiet) == "updated" and settings.read_text() == now
+    assert check.agent("claude", up)[0] == (check.OK if up else check.NOTE) and tried == ["PowerShell", "PowerShell", "Bash"] * up
 
 
 @pytest.mark.parametrize("line,program", [
@@ -270,7 +286,7 @@ def test_doctor_tries_it(settings, monkeypatch, tmp_path):
                            os.pathsep + os.environ["PATH"])
         monkeypatch.setattr(check, "_get", lambda path: {})
         agent_hooks.install("claude", **quiet)
-        assert check.agent("claude") == (check.OK, "ready: the hook that queues heavy commands works, for commands of its PowerShell tool only, not of Bash")
-        settings.write_text(settings.read_text().replace('"PowerShell"', '"Bash"'))
+        assert check.agent("claude") == (check.OK, "ready: the hook that queues heavy commands works, in PowerShell and in Git Bash")
+        settings.write_text(settings.read_text().replace('"Bash|Monitor|PowerShell"', '"Edit"'))
         state, words = check.agent("claude")
-        assert state == check.TODO and 'set its "matcher" to "PowerShell"' in words
+        assert state == check.TODO and 'set its "matcher" to "Bash|Monitor|PowerShell"' in words

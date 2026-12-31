@@ -79,7 +79,8 @@ There are no sizes in the line, so a permission rule can name it exactly. `loadc
 the upgrade, and an ask or deny rule of yours that fits only that line.
 
 In `loadcap/agents/hooks/`: `run.sh` finds a Python for `pre_tool_use.py` (Codex, Claude Code); `gemini.py` is for Gemini CLI, `other_agents.py` for the
-others. They share `shell_line.py` and `powershell_line.py` (reading a line), `heavy_programs.py` and `heavy_commands.py` (what is heavy), `recipes.py` (what `make test` starts),
+others. They share `shell_line.py` and `powershell_line.py` (reading a line), `git_bash.py` (which program a word starts there),
+`heavy_programs.py` and `heavy_commands.py` (what is heavy), `recipes.py` (what `make test` starts),
 `permission_rules.py` (your rules) and `project_commands.py` (`.loadcap.json`). The hooks can't import loadcap: the agent may run them with any Python.
 
 <a id="shims-loadcapshimspy-loadcapshimsh-loadcapagentshooksshimpy"></a>

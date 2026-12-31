@@ -12,6 +12,7 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "loadcap", "agents", "hooks"))
+import git_bash  # noqa: E402
 import powershell_line as ps  # noqa: E402
 import pre_tool_use as hook  # noqa: E402
 from hook_tools import agree, program, put  # noqa: E402
@@ -399,6 +400,8 @@ def test_codex_rules_of_the_user(codex, home):
 def as_windows(monkeypatch):
     monkeypatch.setitem(sys.modules, "pre_tool_use", hook)
     monkeypatch.setattr(hook, "os", type("Windows", (), dict({k: getattr(os, k) for k in dir(os) if k[:2] != "__"}, name="nt")))
+    monkeypatch.setattr(hook, "WINDOWS", True)
+    monkeypatch.setattr(hook, "git_bash", git_bash, raising=False)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ATTENDED", "1")
 
 
@@ -457,7 +460,9 @@ def test_the_answer_on_windows(codex, as_windows, agent, tool):
     event = {"tool_name": tool, "tool_input": {"command": "cargo build"}, "cwd": str(codex), "permission_mode": "default"}
     out = hook.answer(agent, event)["hookSpecificOutput"]
     assert out["updatedInput"]["command"].endswith(" -- cargo build") and out.get("permissionDecision") == ("allow" if agent == "codex" else None)
-    assert hook.answer(agent, dict(event, tool_name={"Bash": "PowerShell"}.get(tool, "Bash"))) is None
+    other = hook.answer(agent, dict(event, tool_name={"Bash": "PowerShell"}.get(tool, "Bash")))
+    # (Codex calls every shell Bash. Claude Code's Bash is Git Bash: test_git_bash.py)
+    assert other is None if agent == "codex" else other["hookSpecificOutput"]["updatedInput"]["command"].endswith(" -- cargo build")
 
 
 @pytest.mark.parametrize("change", [change, for_codex])
