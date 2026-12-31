@@ -58,11 +58,13 @@ class SchedulerMixin(object):
         asked_at = kept and kept["asked_at"]
         if asked_at:
             row.update(created_at=asked_at, passed=kept.get("passed"))      # (the queue is sorted by created_at)
-        with self.db.write_tx():
+
+        def store():
             self.db.insert("leases", row)
             if row["job_id"] and row["status"] != "refused":
                 # kept on the job: a relaunch asks for the same again, also after housekeeping has deleted this row
                 self.db.update("jobs", "id", row["job_id"], {"resources": lease_resources(row)})
+        self.db.whole(store)
         if row["status"] == "refused":
             self.event("Lease refused: %s" % row["reason"], level="warn", session_id=sid,
                        private=row["private"] or bool(self._lease_local.get(lid)), job_id=row["job_id"])

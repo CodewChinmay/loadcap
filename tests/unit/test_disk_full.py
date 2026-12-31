@@ -121,6 +121,20 @@ def test_a_transaction_is_undone_as_a_whole_and_works_the_next_time(full):
     assert full.db.kv_get("a") == 1
 
 
+def test_a_lease_that_is_asked_for_first_after_the_disk_is_full_is_queued(full, job):
+    full.fill()
+    lease = full.request_lease({"backend": "mac", "cpu_cores": 1, "ram_gb": 0, "session_id": full.job(job.id)["session_id"], "job_id": job.id})
+    assert lease["status"] in ("granted", "queued") and full.db.one("SELECT id FROM leases")["id"] == lease["lease_id"]
+
+
+def test_the_queue_moves_with_a_clock_that_is_set_back_while_the_disk_is_full(full, job):
+    lid = full.request_lease({"backend": "mac", "cpu_cores": 1, "ram_gb": 0, "session_id": full.job(job.id)["session_id"]})["lease_id"]
+    at = full.db.one("SELECT created_at FROM leases WHERE id=?", (lid,))["created_at"]
+    full.fill()
+    full.times_back(3600)
+    assert full.db.one("SELECT created_at FROM leases WHERE id=?", (lid,))["created_at"] == at - 3600
+
+
 def test_a_long_history_is_not_taken_into_memory(full, monkeypatch):
     monkeypatch.setattr(db_mod, "MEMORY_MOST", 1000)
     full.fill()

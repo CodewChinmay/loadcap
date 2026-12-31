@@ -434,6 +434,18 @@ class DB:
                         self._to_memory()
                 raise
 
+    def whole(self, write):
+        """write() in one write_tx. If that is where the disk turns out to be full, it is done once more, in memory."""
+        before = self.in_memory
+        try:
+            with self.write_tx():
+                return write()
+        except sqlite3.OperationalError:
+            if before or not self.in_memory:
+                raise
+        with self.write_tx():
+            return write()
+
     @staticmethod
     def _enc(k, v):
         if k in JSON_COLS and not isinstance(v, str) and v is not None:

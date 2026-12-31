@@ -96,12 +96,14 @@ class SleepMixin(object):
                 "sessions": ("status!='ended'", ("last_heartbeat",)),
                 "jobs": ("state!='finished'", ("created_at", "updated_at", "last_progress_at", "running_since", "started_at", "paused_at",
                                                "waiting_since", "linger_since"))}
-        with db.write_tx():
+
+        def store():
             for table, (which, times) in live.items():
                 db.x("UPDATE %s SET %s WHERE %s" % (table, ", ".join("%s=%s-?" % (c, c) for c in times), which), [by] * len(times))
             # (whose turn it is goes by the last start of an agent, also of a job that is over)
             db.x("UPDATE leases SET granted_at=? WHERE granted_at>?", (t, t))
             db.kv_set(places.KV, [dict(p, asked_at=p["asked_at"] - by, until=p["until"] - by) for p in db.kv_get(places.KV, None) or []])
+        db.whole(store)
         self._missed = {jid: min(at, t) for jid, at in self._missed.items()}
         self.sandbox_jobs = {jid: min(at, t) for jid, at in self.sandbox_jobs.items()}
 
