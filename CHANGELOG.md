@@ -7,6 +7,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- When the computer's clock is set back, new jobs no longer overtake those that wait, a place kept by `--max-wait` stays, and a client that is gone gives its lease back.
+- A job that asks for its place in the moment the disk fills up waits in the queue instead of running outside it.
+- `loadcap status`, `loadcap report` and the dashboard stay fast after thousands of jobs.
+
 ## [0.6.2] - 2026-12-31
 
 Three security repairs, and on Windows the commands that Claude Code runs in Git Bash now queue. If you saved a hook file for Cursor, Antigravity, Copilot, Cline or Qwen Code, delete it
