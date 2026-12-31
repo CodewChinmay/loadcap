@@ -113,7 +113,7 @@ n/private/tmp/guide17.noHuAuIT</code></pre>
 <p>Vite 6 had started an esbuild helper (Vite 8 starts none). Both belonged to group 8175. Here are the rows with the long path shortened.</p>
 <pre tabindex="0"><code> 8175     1  8175   00:03 node
  8243  8175  8175   00:02 …/bin/esbuild</code></pre>
-<p>Check every member. If the group includes your shell, another job or anything you cannot identify, leave the group alone. Only for a numeric PGID greater than 1 dedicated to your finished task, use <code>kill -TERM -- "-$group"</code> in Bash or Zsh. The minus sign targets the entire group. A child that started a new group escapes that signal.</p>
+<p>Check every member. If the group includes your shell, another job or anything you cannot identify, leave the group alone. Only for a numeric PGID greater than 1 dedicated to your finished task, use <code>kill -TERM -- "-$group"</code> in Bash or Zsh. The minus sign targets the entire group. A child that started a new group escapes that signal. On a Mac, <a href="/loadcap/stop-a-build-lost-signals-macos/">a process that starts at that very moment can miss it too</a>.</p>
 <p>Repeat the group and port checks. Our Vite port was free a second later. If a new PID takes the port, find its parent. A watcher may be restarting the server.</p>
 
 <h2 id="give-the-agent-a-cleanup-rule">Give the agent a cleanup rule</h2>

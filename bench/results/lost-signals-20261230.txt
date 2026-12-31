@@ -1,0 +1,32 @@
+bench/lost_signals.c on one Mac that did other work too. "make" is `make -j400` with 400 targets that each run `sleep 20`;
+"/bin/sh" is `sh -c 'for i in 1 2 3 4; do /bin/sleep 20 & done; wait'`. The date is UTC.
+
+27.2.1 Apple M5 Pro, 18 cores, GNU Make 3.81, and GNU Make 4.4.1, 2026-12-31
+load average { 37.44 37.08 36.64 }
+exec, fork: SIGSTOP lost in 203 of 1000 (ended by itself: 0); after a second one in 0
+load average { 38.46 37.18 36.68 }
+exec, spawn: SIGSTOP lost in 0 of 1000 (ended by itself: 0); after a second one in 0
+load average { 30.47 35.36 36.04 }
+group TERM, fork: something ran on after 1 s in 101 of 300 rounds (101 processes); 1 s after a second signal in 0
+load average { 25.64 29.59 33.24 }
+group TERM, spawn: something ran on after 1 s in 79 of 300 rounds (79 processes); 1 s after a second signal in 0
+load average { 6.93 19.63 28.34 }
+group KILL, fork: something ran on after 1 s in 77 of 300 rounds (77 processes); 1 s after a second signal in 0
+load average { 14.16 15.73 24.76 }
+group KILL, spawn: something ran on after 1 s in 80 of 300 rounds (80 processes); 1 s after a second signal in 0
+load average { 8.38 13.23 21.86 }
+group TERM, make 3.81: something ran on after 1 s in 0 of 200 rounds (0 processes); 1 s after a second signal in 0
+load average { 6.62 12.34 21.24 }
+group KILL, make 3.81: something ran on after 1 s in 184 of 200 rounds (215 processes); 1 s after a second signal in 0
+load average { 11.62 10.80 16.99 }
+group KILL, make 4.4.1: something ran on after 1 s in 183 of 200 rounds (211 processes); 1 s after a second signal in 0
+load average { 11.71 12.85 15.84 }
+empty KILL, fork: something ran on after 1 s in 0 of 300 rounds (0 processes); 1 s after a second signal in 0; signals needed at most: 2
+load average { 8.58 11.86 15.32 }
+empty KILL, spawn: something ran on after 1 s in 0 of 300 rounds (0 processes); 1 s after a second signal in 0; signals needed at most: 2
+load average { 6.88 11.01 14.85 }
+empty KILL, make 3.81: something ran on after 1 s in 0 of 200 rounds (0 processes); 1 s after a second signal in 0; signals needed at most: 4
+load average { 7.12 10.71 14.61 }
+group INT, /bin/sh: something ran on after 1 s in 50 of 50 rounds (200 processes); 1 s after a second signal in 50
+load average { 4.96 8.73 13.35 }
+group TERM, /bin/sh: something ran on after 1 s in 0 of 50 rounds (0 processes); 1 s after a second signal in 0

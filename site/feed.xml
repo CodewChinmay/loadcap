@@ -96,6 +96,22 @@
 <summary>Find out whether the linker or rustc was killed, which linker you use, and what LLD, less debug info, LTO and cargo -j change. Measured on one program.</summary>
 </entry>
 <entry>
+<title>You stop a build, and one process runs on</title>
+<id>https://ibrahem-al.github.io/loadcap/stop-a-build-lost-signals-macos/</id>
+<link href="https://ibrahem-al.github.io/loadcap/stop-a-build-lost-signals-macos/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>One kill to a process group misses processes that start at that moment. Measured on macOS, with SIGSTOP, jobserver tokens and exit codes of make, Cargo and Ninja.</summary>
+</entry>
+<entry>
+<title>“All tests pass”, and no test ran</title>
+<id>https://ibrahem-al.github.io/loadcap/tests-pass-but-none-ran/</id>
+<link href="https://ibrahem-al.github.io/loadcap/tests-pass-but-none-ran/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Ask for a test that does not exist, and most test runners report success. What Cargo, Go, Jest, Vitest, pytest and others return, and a rule for coding agents.</summary>
+</entry>
+<entry>
 <title>/tmp is in RAM on Ubuntu 26.04, and coding agents fill it</title>
 <id>https://ibrahem-al.github.io/loadcap/tmp-in-ram-ubuntu-coding-agents/</id>
 <link href="https://ibrahem-al.github.io/loadcap/tmp-in-ram-ubuntu-coding-agents/"/>

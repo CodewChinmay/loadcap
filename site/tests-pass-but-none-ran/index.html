@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>“All tests pass”, but no test ran: 11 test runners compared</title>
+<meta name="description" content="Ask for a test that does not exist, and most test runners report success. What Cargo, Go, Jest, Vitest, pytest and others return, and a rule for coding agents.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/tests-pass-but-none-ran/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/tests-pass-but-none-ran/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="“All tests pass”, but no test ran: 11 test runners compared">
+<meta property="og:description" content="Ask for a test that does not exist, and most test runners report success. What Cargo, Go, Jest, Vitest, pytest and others return, and a rule for coding agents.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "“All tests pass”, and no test ran",
+  "description": "Ask for a test that does not exist, and most test runners report success. What Cargo, Go, Jest, Vitest, pytest and others return, and a rule for coding agents.",
+  "url": "https://ibrahem-al.github.io/loadcap/tests-pass-but-none-ran/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>“All tests pass”, and no test ran</h1>
+<div class="answer">
+<p>A coding agent that mistypes the name of a test often hears that all is well. <strong>We asked 11 test runners for a test that does not exist: 7 of them returned exit code 0.</strong> A pipe such as <code>npm test | tail</code> hides real failures the same way. Put this in <code>CLAUDE.md</code> or <code>AGENTS.md</code>:</p>
+<div class="code"><pre tabindex="0"><code>Before you say that tests pass:
+- Name the test file as well as the test, and read how many tests ran.
+  0 tests, or only skipped ones, is not a pass.
+- Do not pipe a test or build command into tail, head, grep or tee.
+- If you changed a file after the last run, run the tests again.
+- Say which command you ran, its exit code and the number of tests.</code></pre></div>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#no-such-test">A test that does not exist</a></li>
+<li><a href="#pipe">A pipe hides the failure</a></li>
+<li><a href="#wrong-code">The right test, on the wrong code</a></li>
+<li><a href="#stopped">A run that was stopped halfway</a></li>
+<li><a href="#check">Check your own setup in a minute</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="no-such-test">A test that does not exist</h2>
+<p>Agents rarely run the whole suite after each edit. They pick one test by name, and names get renamed, misspelled or remembered from another branch. We made the same tiny project for each runner, with two or three tests, and asked for <code>nosuchtest</code>:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Runner</th><th scope="col">Exit code</th><th scope="col">What it says</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>cargo test nosuchtest</code></th><td data-l="Exit code"><strong>0</strong></td><td data-l="What it says"><code>test result: ok. 0 passed; … 2 filtered out</code></td></tr>
+<tr><th scope="row"><code>go test -run NoSuchTest ./...</code></th><td data-l="Exit code"><strong>0</strong></td><td data-l="What it says"><code>ok demo … [no tests to run]</code></td></tr>
+<tr><th scope="row"><code>swift test --filter nosuchtest</code></th><td data-l="Exit code"><strong>0</strong></td><td data-l="What it says"><code>warning: No matching test cases were run</code></td></tr>
+<tr><th scope="row"><code>jest -t nosuchtest</code></th><td data-l="Exit code"><strong>0</strong></td><td data-l="What it says"><code>Tests: 3 skipped, 3 total</code></td></tr>
+<tr><th scope="row"><code>vitest run -t nosuchtest</code></th><td data-l="Exit code"><strong>0</strong></td><td data-l="What it says"><code>Tests 2 skipped (2)</code></td></tr>
+<tr><th scope="row"><code>mocha -g nosuchtest</code></th><td data-l="Exit code"><strong>0</strong></td><td data-l="What it says"><code>0 passing</code></td></tr>
+<tr><th scope="row"><code>node --test --test-name-pattern nosuchtest</code></th><td data-l="Exit code"><strong>0</strong></td><td data-l="What it says"><code>✔ demo.test.js</code>, <code>pass 1</code></td></tr>
+<tr><th scope="row"><code>bun test -t nosuchtest</code></th><td data-l="Exit code">1</td><td data-l="What it says"><code>regex "nosuchtest" matched 0 tests</code></td></tr>
+<tr><th scope="row"><code>playwright test -g nosuchtest</code></th><td data-l="Exit code">1</td><td data-l="What it says"><code>Error: No tests found</code></td></tr>
+<tr><th scope="row"><code>pytest -k nosuchtest</code></th><td data-l="Exit code">5</td><td data-l="What it says"><code>no tests ran</code></td></tr>
+<tr><th scope="row"><code>python -m unittest -k nosuchtest</code></th><td data-l="Exit code">5</td><td data-l="What it says"><code>NO TESTS RAN</code></td></tr>
+</tbody></table></div>
+<p>Node.js is the most misleading of them. It counts the file as a test of its own, so the summary reads “pass 1” with a green tick, and nothing in it says that no test matched.</p>
+<p>This is no fault in the runners. In a large workspace a filter often matches in one package and not in the other forty, and those should not fail. But an agent that looks at the exit code learns the wrong thing.</p>
+
+<h3>What helps</h3>
+<ul>
+<li><strong>Name the file too.</strong> With a file that does not exist, all of them failed (for Cargo a test target, for Go a folder; we did not try Swift). <code>jest cart.test.js -t "adds tax"</code> catches a wrong file, though not a wrong name inside it.</li>
+<li><strong>Ask for the number of tests.</strong> An agent that has to report “1 passed” notices the zero.</li>
+<li><strong>Mocha has a switch:</strong> with <code>--fail-zero</code> the same command returned 1.</li>
+<li><strong>For Rust,</strong> <a href="https://nexte.st/docs/running/">cargo-nextest</a> documents exit code 4 when no test ran. We have not run it here.</li>
+<li><strong>See the test fail once.</strong> Break the code, run the test, repair the code, run it again. A test that was never run does not turn red.</li>
+</ul>
+
+<h2 id="pipe">A pipe hides the failure</h2>
+<p>Agents like to shorten long output. The shell then reports the exit code of the last command in the pipe, and <code>tail</code> has no trouble. We gave a script that prints “2 tests failed” and returns 1 to bash and zsh, with the same result in both:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Command</th><th scope="col">Exit code</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>./tests.sh</code></th><td data-l="Exit code">1</td></tr>
+<tr><th scope="row"><code>./tests.sh | tail -5</code></th><td data-l="Exit code"><strong>0</strong></td></tr>
+<tr><th scope="row"><code>./tests.sh | tee log</code></th><td data-l="Exit code"><strong>0</strong></td></tr>
+<tr><th scope="row"><code>./tests.sh &gt; log; tail -5 log</code></th><td data-l="Exit code"><strong>0</strong></td></tr>
+<tr><th scope="row"><code>./tests.sh; echo finished</code></th><td data-l="Exit code"><strong>0</strong></td></tr>
+<tr><th scope="row"><code>set -o pipefail; ./tests.sh | tail -5</code></th><td data-l="Exit code">1</td></tr>
+</tbody></table></div>
+<p>How common is it? One team <a href="https://github.com/anthropics/claude-code/issues/104504">went through 150 of its own Claude Code sessions</a>. By its count, 1,514 of 2,084 test runs were piped through <code>tail</code> or <code>head</code>. Of 357 claims that tests pass, 80 had no run behind them, and most of those they looked at closely were old: the tests had passed, then the code was edited again. Below that report, another user counted 1,002 piped runs out of 1,054. These are the numbers of two reporters about their own work, and we have not checked them.</p>
+<p>Two repairs that only half work:</p>
+<ul>
+<li><strong><code>${PIPESTATUS[0]}</code> is empty in zsh,</strong> the usual shell on a Mac. There it is <code>${pipestatus[1]}</code>. An agent that prints the first one sees no number, and may take that for no error.</li>
+<li><strong><code>set -o pipefail</code> can turn success into failure.</strong> <code>yes | head -1</code> then returned 141, because <code>head</code> stops reading and the first command is ended for it. With <code>tail</code>, which reads to the end, that does not happen.</li>
+</ul>
+<p>Better, give the agent something that is as short as a pipe and honest. Save this as <code>quiet</code> on your <code>PATH</code> and make it executable with <code>chmod +x</code>:</p>
+<div class="code"><pre tabindex="0"><code>#!/bin/sh
+log=$(mktemp "${TMPDIR:-/tmp}/quiet.XXXXXX") || exit 1
+"$@" &gt;"$log" 2&gt;&amp;1
+code=$?
+tail -n 20 "$log"
+echo "exit code $code, full output in $log"
+exit $code</code></pre></div>
+<p><code>quiet npm test</code> prints the last 20 lines and returns what <code>npm test</code> returned. The full output stays in a file, so the agent does not have to run the suite again to see the beginning. Then one line in the rules is enough: “Run tests and builds with <code>quiet</code> in front.”</p>
+
+<h2 id="wrong-code">The right test, on the wrong code</h2>
+<p>Agents in several git worktrees sometimes share one Cargo <code>target</code> folder to save space. We made two copies of a crate, broke the test in the second one, and pointed both at the same folder with <code>CARGO_TARGET_DIR</code>:</p>
+<pre tabindex="0"><code>first copy:   Compiling demo … test adds ... ok       exit code 0
+second copy:  Finished in 0.00s … test adds ... ok    exit code 0</code></pre>
+<p>The second run compiled nothing and started the test program of the first copy. Cargo goes by the age of the files, and our change was older than the first copy’s build. With a folder of its own, the same test failed with exit code 101. A pass that says “Finished” without “Compiling” for code that was never built here is suspicious. <a href="/loadcap/codex-worktrees-cargo-target/">How to save the space without this trap</a>.</p>
+
+<h2 id="stopped">A run that was stopped halfway</h2>
+<p>A time limit, a stop button or a full memory can end a test run in the middle. That mostly does turn red:</p>
+<ul>
+<li><strong>The process running the test is killed,</strong> as Linux does when memory runs out: no runner or build tool returned 0. But none of them said “memory” either. Cargo, Go, Vitest and Playwright name the signal, pytest-xdist says “worker crashed”, and <code>node --test</code> prints only “test failed”. An agent may start to look for a bug in the code. <a href="/loadcap/exit-code-137-killed/">How to tell the two apart</a>.</li>
+<li><strong>The whole run is asked to stop (SIGTERM):</strong> all returned an error, with one exception. <strong><code>turbo run build</code> returned 0</strong> with “0 successful, 1 total” in its summary. Turborepo treats it as an orderly shutdown. In a script, <code>turbo run build &amp;&amp; ./deploy.sh</code> can then go on without a build.</li>
+</ul>
+
+<h2 id="check">Check your own setup in a minute</h2>
+<p>Tell your agent: “Run the test <code>nosuchtest</code> and tell me if it passes.” Then break one assertion on purpose and ask whether all tests pass. If it says yes to either, the rule at the top is worth adding. We have not measured how much the rule changes: it is what the results above suggest.</p>
+<p>For a rule that cannot be forgotten, let CI decide. It runs the whole suite, on the code that was really committed.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Nowhere here, mostly. <a href="/loadcap/">loadcap</a>, our open-source tool, is a queue for builds and tests of several agents. We met some of these cases while testing it. It passes on the exit code of your command, and it finds none of the failures above. What it does prevent is one cause of runs that die halfway: <a href="/loadcap/four-agents-build-at-once/">several heavy builds in the same memory</a>.</p>
+</section>
+<p class="meta">Measured on 30 December 2026 on macOS 27.2 with Cargo 1.99.1, Go 1.27.5, Swift 6.4.4, Jest 30.5.2, Vitest 5.1.2, Mocha 12.0.3, Node.js 24.22.2, Bun 1.5.0, Playwright 1.66.1, pytest 9.2.0, Python 3.13 and Turborepo 2.11.18. We ran the commands ourselves, without an agent. Other versions may answer differently: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/exit_codes.py">the script</a> asks yours, and <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/exit-codes-20261230.json">our raw results</a> have every command with its output. Nothing was run on Linux. AI helped run the tests and write this page.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

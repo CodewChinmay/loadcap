@@ -33,3 +33,18 @@ all at once, behind a lock file, through loadcap, and through loadcap with `--pr
 In [the result of 29 December 2026](results/short-test-20261229-214520.json) the Mac was overloaded by other work (load average 42 to 160).
 Round 3 of `loadcap-priority` did not queue: `loadcap run` printed "coordinator unavailable [...] running the command directly" for all four
 commands. It is kept in the file; without it the median for the test is 13.4 s instead of 12.5 s.
+
+## Exit codes, lost signals, lost job slots
+
+Three small programs that have nothing to do with loadcap's own speed. They belong to two pages of the website.
+
+- `exit_codes.py` asks each test runner and build tool on the `PATH` for a test that doesn't exist, kills its worker, stops it, and notes the
+  exit code: [“All tests pass”, and no test ran](https://ibrahem-al.github.io/loadcap/tests-pass-but-none-ran/).
+  [Results](results/exit-codes-20261230.json).
+- `lost_signals.c` counts how often one signal to a process group misses a member, and how often a SIGSTOP is lost during `exec`:
+  [You stop a build, and one process runs on](https://ibrahem-al.github.io/loadcap/stop-a-build-lost-signals-macos/).
+  [Results](results/lost-signals-20261230.txt). It signals only what it has started.
+- `lost_tokens.py` counts the jobserver tokens that make, Cargo and Ninja give back when they are stopped.
+  [Results](results/lost-tokens-20261230.json).
+
+All three only sleep, need little memory and run on macOS and Linux. On Linux we have not run them yet.

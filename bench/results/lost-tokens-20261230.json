@@ -1,0 +1,223 @@
+{
+ "system": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+ "date": "2026-12-31",
+ "tokens": 7,
+ "tools": {
+  "make": {
+   "version": "GNU Make 3.81",
+   "SIGINT": [
+    {
+     "jobs at once": 8,
+     "tokens back": 7,
+     "exit": 2
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 1,
+     "exit": 2
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 4,
+     "exit": 2
+    }
+   ],
+   "SIGTERM": [
+    {
+     "jobs at once": 8,
+     "tokens back": 1,
+     "exit": 2
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 4,
+     "exit": 2
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 4,
+     "exit": 2
+    }
+   ],
+   "SIGKILL": [
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -9
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -9
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -9
+    }
+   ]
+  },
+  "cargo": {
+   "version": "cargo 1.99.1 (5f94df478 2026-08-27)",
+   "SIGINT": [
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -2
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -2
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -2
+    }
+   ],
+   "SIGTERM": [
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -15
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -15
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -15
+    }
+   ],
+   "SIGKILL": [
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -9
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -9
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -9
+    }
+   ]
+  },
+  "ninja": {
+   "version": "1.13.2.git.kitware.jobserver-pipe-1",
+   "SIGINT": [
+    {
+     "jobs at once": 8,
+     "tokens back": 7,
+     "exit": 130
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 7,
+     "exit": 130
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 7,
+     "exit": 130
+    }
+   ],
+   "SIGTERM": [
+    {
+     "jobs at once": 8,
+     "tokens back": 7,
+     "exit": 130
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 7,
+     "exit": 130
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 7,
+     "exit": 130
+    }
+   ],
+   "SIGKILL": [
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -9
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -9
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -9
+    }
+   ]
+  },
+  "another make": {
+   "version": "GNU Make 4.4.1",
+   "SIGINT": [
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -2
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -2
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -2
+    }
+   ],
+   "SIGTERM": [
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -15
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -15
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -15
+    }
+   ],
+   "SIGKILL": [
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -9
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -9
+    },
+    {
+     "jobs at once": 8,
+     "tokens back": 0,
+     "exit": -9
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,13 @@
+bench/lost_signals.c on Linux: Ubuntu 24.04 (kernel 6.8.0-155), 2 cores, 4 GB, a virtual machine on the same Mac, idle otherwise.
+"make" is `make -j400` (GNU Make 4.3) with 400 targets that each run `sleep 20`. "signals needed at most: 1000" is the program's own limit:
+on Linux a leader that has ended and isn't collected still takes signals, so the loop never hears that nobody is left.
+
+group TERM, fork: something ran on after 1 s in 0 of 300 rounds (0 processes); 1 s after a second signal in 0
+group TERM, spawn: something ran on after 1 s in 0 of 300 rounds (0 processes); 1 s after a second signal in 0
+group KILL, fork: something ran on after 1 s in 0 of 300 rounds (0 processes); 1 s after a second signal in 0
+group KILL, spawn: something ran on after 1 s in 0 of 300 rounds (0 processes); 1 s after a second signal in 0
+group TERM, make: something ran on after 1 s in 0 of 100 rounds (0 processes); 1 s after a second signal in 0
+group KILL, make: something ran on after 1 s in 0 of 100 rounds (0 processes); 1 s after a second signal in 0
+empty KILL, fork: something ran on after 1 s in 0 of 100 rounds (0 processes); 1 s after a second signal in 0; signals needed at most: 1000
+exec, fork: SIGSTOP lost in 0 of 1000 (ended by itself: 0); after a second one in 0
+exec, spawn: SIGSTOP lost in 0 of 1000 (ended by itself: 0); after a second one in 0
