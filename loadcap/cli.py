@@ -253,6 +253,8 @@ def cmd_fan(args):
     print(_fan_line(st))
     if val not in ("full", "off") and not (st.get("mac") or {}).get("fans"):
         print("A fan limit needs fan readings, and there are none now. Without them, this makes it quieter: loadcap cap 30 --jobs-only")
+        if sys.platform.startswith("linux"):
+            print("Many desktop boards need a driver first. `sudo sensors-detect` from lm-sensors can help find it.")
     if val and before != _fan_set(st["settings"]):
         print(run_limits.NO_UNDO if (st.get("limits") or {}).get("locked") else "Undo: loadcap fan " + before)
     return 0
