@@ -1,5 +1,6 @@
 """Finding the busy children of agent CLIs, with processes that end while they are read."""
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -16,7 +17,10 @@ from loadcap.db import DB
 @pytest.fixture
 def agent_child():
     """A process that calls itself codex, and the `sleep` it started. -> pid of the sleep"""
-    agent = subprocess.Popen(["codex", "-c", "sleep 60 & wait"], executable="/bin/sh", start_new_session=True)
+    sh = "/bin/sh"
+    if os.path.basename(os.path.realpath(sh)) == "busybox":     # (Alpine's takes the name it is started by for the program to be)
+        sh = shutil.which("bash") or pytest.skip("BusyBox's sh can't call itself codex, and there is no bash")
+    agent = subprocess.Popen(["codex", "-c", "sleep 60 & wait"], executable=sh, start_new_session=True)
     try:
         end = time.time() + 10
         # between fork and exec the child still carries its parent's command line, and counts as an agent itself

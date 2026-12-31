@@ -740,7 +740,7 @@ def test_with_a_systemd_user_session_the_kernel_holds_the_limit(run):
     if job_cgroup.limited(mine):              # pytest itself has a limit: the watcher must take over
         assert run("--max-ram", "0.2", code="m = hold(300); time.sleep(2)")[0] == 122
         return
-    where = "/sys/fs/cgroup$(sed s/^0::// /proc/self/cgroup)"
+    where = "/sys/fs/cgroup$(sed -n s/^0:://p /proc/self/cgroup)"
     show = "cd %s && pwd && cat memory.max memory.swap.max memory.oom.group ../pids.max" % where
     rc, out, err = run("--max-ram", "0.25", "--", "sh", "-c", show)
     folder, rest = out.split("\n", 1)

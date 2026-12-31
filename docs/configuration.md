@@ -22,7 +22,7 @@ curl -X PUT http://127.0.0.1:7777/settings -H 'Content-Type: application/json' -
 | Setting | Default | Type and range | Meaning |
 |---|---|---|---|
 | `backends` | `{"mac": true, "colab": true, "kaggle": true}` | an object with `true` or `false` for `mac`, `colab` or `kaggle` | Where new jobs may start. `mac` means this computer, also on Linux and Windows. |
-| `ram_headroom_gb` | 15% of the memory, from 1.5 to 8 (8 GB machine: 1.5, 16 GB: 2.4, 32 GB: 4.8, 64 GB and up: 8) | a number from 0 to 100000 | Memory that stays free: a job starts only if it leaves this much ([one exception](architecture.md#a-job-that-fits-only-without-the-headroom)), and below it the memory guard stops jobs. `loadcap limits --keep-ram 16`, `auto` for the default. |
+| `ram_headroom_gb` | 15% of the memory, from 1.5 to 8 (8 GB machine: 1.5, 16 GB: 2.4, 32 GB: 4.8, 64 GB and up: 8); 40% of it below 4 GB | a number from 0 to 100000 | Memory that stays free: a job starts only if it leaves this much ([one exception](architecture.md#a-job-that-fits-only-without-the-headroom)), and below it the memory guard stops jobs. `loadcap limits --keep-ram 16`, `auto` for the default. |
 | `guard_mode` | `"growth"` | `growth` or `strict` | When the [memory guard](architecture.md#the-swapram-guard) stops running jobs, one after the other, and starts no new ones, because of swap. `growth`: swap grows by more than `swap_growth_mb` while memory is short. `strict`: any swap in use, also with plenty of memory free (refused on Windows). |
 | `swap_growth_mb` | `64` | a number from 0 to 100000000 | See `guard_mode`. Not used on Windows. |
 | `pause_cloud_on_sleep` | `false` | `true` or `false` | Also pause cloud jobs when this computer sleeps. |

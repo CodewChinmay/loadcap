@@ -324,6 +324,7 @@ class LearnedMixin(object):
             l["cpu_cores"] = min(cpu, self.mac["cores"], st["max_cpu_cores"] or self.mac["cores"])
         if "ram_gb" in names:
             ram, head = l["ram_gb"], st["ram_headroom_gb"]
+            most = max(0.0, _down(self.mac["ram_total_gb"] - head))
             if granted is not None:
                 mine = [g for g in granted if g["backend"] == "mac"]
                 room = self._ram_free(mine) - head
@@ -336,6 +337,8 @@ class LearnedMixin(object):
                 # With nothing of ours running, only other programs are in the way: then less than PLAIN is asked for, or on a
                 # small machine with a browser open nothing would ever start. Not when it is known to need more than there is.
                 alone = not mine and self.used_before(l["job_id"])[0] + self._alone_reserve() <= self.mac["ram_available_gb"]
-                ram = min(ram, max((SMALL if alone else PLAIN)["ram_gb"], _down(room)))
-            ram = min(ram, max(0.0, _down(self.mac["ram_total_gb"] - head)))
+                # (in a container with 1 GB, SMALL is more than there ever is: a little of `most` is always in use)
+                least = min(SMALL["ram_gb"], _down(most * 0.75)) if alone else PLAIN["ram_gb"]
+                ram = min(ram, max(least, _down(room)))
+            ram = min(ram, most)
             l["ram_gb"] = min(ram, st["max_ram_gb"] or ram)
