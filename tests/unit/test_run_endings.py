@@ -325,6 +325,18 @@ def test_the_end_is_awaited_while_loadcap_run_is_there(world):
     assert (j["state"], j["end_reason"], j["reason"], j["run_s"]) == ("finished", "done", None, 3)
 
 
+@pytest.mark.parametrize("reason", ["user", "sleep", "heat"])
+@pytest.mark.parametrize("how, code", [("done", 0), ("failed", 1)])
+def test_a_pause_that_comes_as_the_command_ends_does_not_change_how_it_ended(world, reason, how, code):
+    jid, p = world.job()
+    world.kill(p)
+    world.core.request_pause(jid, reason)
+    world.core.request_resume(jid)                          # (nothing to go on with: it is not run a second time)
+    answer = world.core.report_state(jid, {"state": "finished", "exited": True, "wrapper": True, "end_reason": how})
+    assert run_endings.by_loadcap(answer, code) is None
+    assert world.ends(jid) == ("finished", how) and world.lease_status() == "released"
+
+
 def test_the_place_of_a_killed_loadcap_run_is_free_once_nothing_of_its_command_runs(world, monkeypatch):
     clock = time.time()
     monkeypatch.setattr(core_mod, "now", lambda: clock)
