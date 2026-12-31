@@ -343,10 +343,15 @@ def install(name, say=print):
 
 def renew():
     """After an upgrade that brought another Python, lib/python3.X in the hook's path is gone, and the hook lets every command
-    pass without a word. `loadcap init` writes such a hook anew; one whose script is there may belong to another installation."""
-    for name in AGENTS if not system.WINDOWS else ():       # (no Python version in the path there)
+    pass without a word. `loadcap init` writes such a hook anew; one whose script is there may belong to another installation.
+    (On Windows no Python version is in the path. There 0.6.1 and older left Claude Code's commands in Git Bash alone.)"""
+    for name in AGENTS:
         try:
             there = installed(name)
+            if system.WINDOWS:
+                if there and there["matcher"] == "PowerShell" and is_current(name, there["handler"], there["depth"]):
+                    install(name)
+                continue
             script = there and re.match(r"test -f (.+?) && ", str(there["handler"].get("command")))
             if script and not os.path.exists(shlex.split(script.group(1))[0]):
                 install(name)

@@ -180,6 +180,65 @@ def test_init_sees_a_hook_that_is_there_without_rules(codex, settings):
     assert init_asks.new_agents() == []
 
 
+@pytest.fixture
+def console(home, monkeypatch):
+    """Somebody at a terminal on Windows. typed: what they have typed that nobody has read yet."""
+    typed = []
+    for k in init_asks.NOBODY:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(init_asks, "person_reads", lambda: True)
+    monkeypatch.setattr(system, "can_ask", lambda: not typed, raising=False)
+    if os.name != "nt":             # (what the question must not touch there: Windows doesn't have it)
+        monkeypatch.delattr(os, "tcgetpgrp")
+    monkeypatch.setitem(sys.modules, "termios", None)
+    return typed
+
+
+@pytest.mark.parametrize("answer, early, want", [("y", False, ["claude"]), ("", False, []), ("y", True, [])])
+def test_init_asks_about_the_agents_on_windows_too(settings, console, monkeypatch, capsys, answer, early, want):
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda question: asked.append(question) or answer)
+    console += ["y"] * early
+    assert init_asks.ask() == want and asked == ["Set up Claude Code too? [y/N] "] * (not early)
+    assert early or "hook   %s" % settings in capsys.readouterr().out
+
+
+@real
+@pytest.mark.parametrize("stdin", ["console", "NUL"])
+def test_init_asks_in_a_real_console(home, tmp_path, stdin):
+    (tmp_path / "ask.py").write_text("""
+import builtins, ctypes, json, msvcrt, sys
+from loadcap import init_asks
+sys.stdin, sys.stdout = open("CONIN$" if sys.argv[2] == "console" else "NUL"), open("CONOUT$", "w")
+for number, stream in ((-10, sys.stdin), (-11, sys.stdout)):
+    ctypes.windll.kernel32.SetStdHandle(number, ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno())))
+builtins.input = lambda question: "y"
+got = [init_asks.ask()]
+msvcrt.ungetch(b"y")
+got.append(init_asks.ask())
+json.dump(got, open(sys.argv[1], "w"))
+""")
+    (home / ".claude").mkdir(exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if k not in init_asks.NOBODY}
+    env["PYTHONPATH"] = os.path.dirname(os.path.dirname(check.__file__))
+    subprocess.run([sys.executable, str(tmp_path / "ask.py"), str(tmp_path / "got"), stdin], env=env, timeout=60, check=True,
+                   creationflags=subprocess.CREATE_NEW_CONSOLE)
+    assert json.loads((tmp_path / "got").read_text()) == [["claude"] if stdin == "console" else [], []]
+
+
+def test_init_updates_a_hook_that_leaves_git_bash_alone(settings, monkeypatch, capsys):
+    agent_hooks.install("claude", **quiet)
+    now = settings.read_text()
+    settings.write_text(now.replace("Bash|Monitor|PowerShell", "PowerShell"))
+    agent_hooks.renew()
+    assert settings.read_text() == now and "updated the loadcap hook" in capsys.readouterr().out
+    agent_hooks.renew()
+    other = now.replace("Bash|Monitor|PowerShell", "PowerShell").replace(json.dumps(sys.executable), '"another python.exe"')
+    settings.write_text(other)      # (of another installation)
+    agent_hooks.renew()
+    assert settings.read_text() == other and not capsys.readouterr().out
+
+
 def test_doctor_knows_when_codexs_sandbox_keeps_the_queue_away(codex, monkeypatch):
     agent_hooks.install("codex", **quiet)
     config = codex.parent / "config.toml"

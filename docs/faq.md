@@ -252,8 +252,8 @@ loadcap doctor
 loadcap run -- npm run build
 ```
 
-To keep it, run `loadcap init`: loadcap then starts at every login (an entry under Settings > Apps > Startup). It doesn't ask about your agents there;
-[one line sets up Codex and Claude Code](../README.md#how-agents-use-it).
+To keep it, run `loadcap init`: loadcap then starts at every login (an entry under Settings > Apps > Startup). It also asks whether to set up your
+agents. If it doesn't, as in Git Bash's own window, [one line does it for Codex and Claude Code](../README.md#how-agents-use-it).
 
 **Why experimental:** builds, the queue, pause, stop and limits were tried on one Windows 11 desktop and on GitHub's test machines. The hook ran in the real
 Codex CLI and Claude Code, but with a stand-in for the model. Not tried yet: a real model, the start after a restart of the

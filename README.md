@@ -78,7 +78,7 @@ One that waits says for what. You get its output and [exit code](docs/run.md#how
 `loadcap status` shows what runs and waits. `loadcap shutdown` ends the trial.
 [If it does not start](docs/faq.md#it-does-not-start-or-loadcap-run-says-coordinator-unavailable)
 
-<a id="keep-it-running"></a>**To keep it, run `loadcap init`.** loadcap then starts at every login. On macOS and Linux it also offers to
+<a id="keep-it-running"></a>**To keep it, run `loadcap init`.** loadcap then starts at every login. It also offers to
 [set up your agents](#how-agents-use-it). An agent in a sandbox, such as Codex, needs this most: a `loadcap run` in there can't start loadcap.
 
 **If loadcap can't be reached, your command still runs**, without the queue, and says so. With

@@ -83,6 +83,8 @@ def called(names):
 def _typed():
     """Has something been typed that nobody has read yet? Also a line without its Enter, which a terminal keeps to itself:
     after a "y" typed too early, Enter alone would be a yes. Nothing is read: it may be a pasted command, for the shell."""
+    if system.WINDOWS:
+        return not system.can_ask()
     import termios
     fd = sys.stdin.fileno()
     was = termios.tcgetattr(fd)
@@ -103,10 +105,10 @@ def person_reads():
 
 
 def somebody_there():
-    if system.WINDOWS or not person_reads():        # (the question needs a POSIX terminal)
+    if not person_reads():
         return False
     try:
-        if os.tcgetpgrp(sys.stdin.fileno()) != os.getpgrp():        # in the background: only touching the terminal stops us
+        if not system.WINDOWS and os.tcgetpgrp(sys.stdin.fileno()) != os.getpgrp():        # in the background: only touching the terminal stops us
             return False
     except OSError:             # (not our controlling terminal: nobody stops us)
         pass
