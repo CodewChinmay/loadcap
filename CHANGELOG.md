@@ -7,8 +7,29 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The agents' hook looks into `Makefile` and `justfile`: `make test` and `just ci` wait for their turn when they start something heavy.
+- Builds that IntelliJ IDEA or Android Studio start with Gradle can wait in the queue too: [one file](packaging/integrations/ide/README.md) for `~/.gradle/init.d`. There are also
+  tasks and settings for VS Code and Cursor.
+
+### Changed
+
+- First steps: `loadcap init` is shorter, the plugin's hint names the line that installs loadcap, `loadcap doctor` says when Codex doesn't trust the plugin's hook yet, the agents'
+  hook names the worktree it waits for, and `loadcap init` offers Codex again after its plugin was removed.
+- `loadcap project init` shows an example that fits the project, not `npm run build` in every one.
+- The agents' hook also queues `turbo run build --summarize true`, `tsc -b -v`, a whole project of Vitest, and `npm run build` or `npm test` when nobody knows what is in them.
+
+### Security
+
+- A repository could fill the memory or keep `loadcap run` waiting for ever, with special files, patterns or scripts (0.6.0 and 0.6.1).
+- While loadcap was off, another user of the same computer with a program on its port could make `loadcap run` overwrite a `.json` file of yours.
+- The hook files for Cursor, Antigravity, Copilot, Cline and Qwen Code could start a program called `loadcap` from the project's `.venv` (0.6.0 and 0.6.1). **If you saved
+  one with `loadcap hook NAME --write`, delete that file and run the command again.**
+
 ### Fixed
 
+- `loadcap report --days 0` says which numbers are allowed, before it asks the coordinator (thanks to @jamalstingray).
 - `loadcap agents show | head -1`, and every other command whose reader stops early, no longer ends with "Exception ignored ... BrokenPipeError".
 - With `limits_locked`, `loadcap limits --turns off` said that it can't be undone. It can, and it now prints how.
 - `loadcap status --line` said "loadcap needs a restart" when another program has loadcap's port. It says "loadcap off".
