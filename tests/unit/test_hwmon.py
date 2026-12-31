@@ -184,8 +184,10 @@ def test_which_monitor_is_started(monkeypatch, tmp_path):
     assert app.fan_monitor() == [str(helper)]
 
 
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
 @pytest.mark.parametrize("fans, note", [([{"rpm": 900, "max": None}], False), ([], True), (None, True)])
-def test_the_command_says_when_there_are_no_readings(monkeypatch, capsys, fans, note):
+def test_the_command_says_when_there_are_no_readings(monkeypatch, capsys, fans, note, platform):
+    monkeypatch.setattr(sys, "platform", platform)
     settings = {"fan_limit": "full", "fan_max_rpm": 3000}
     monkeypatch.setattr(cli, "api", lambda method, path, body=None: settings.update(body) if method == "PUT" else
                         {"mac": {"fans": fans}, "settings": dict(settings)})
@@ -194,6 +196,7 @@ def test_the_command_says_when_there_are_no_readings(monkeypatch, capsys, fans, 
     assert end.value.code == 0
     out = capsys.readouterr().out
     assert ("needs fan readings, and there are none" in out) is ("loadcap cap 30 --jobs-only" in out) is note and "Undo: loadcap fan full" in out
+    assert ("sudo sensors-detect" in out) is ("lm-sensors" in out) is (note and platform == "linux")
 
 
 @pytest.mark.skipif(bool(system.refuse("fan")), reason="no fan limit here")

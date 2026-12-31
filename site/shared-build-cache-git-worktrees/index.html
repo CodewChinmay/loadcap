@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Share a build cache between git worktrees: what is safe</title>
+<meta name="description" content="Turborepo, Nx, sccache, ccache, Gradle, uv and pnpm in several worktrees, measured: what a second build saves, and when a test passes on another worktree’s files.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/shared-build-cache-git-worktrees/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/shared-build-cache-git-worktrees/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Share a build cache between git worktrees: what is safe">
+<meta property="og:description" content="Turborepo, Nx, sccache, ccache, Gradle, uv and pnpm in several worktrees, measured: what a second build saves, and when a test passes on another worktree’s files.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Share a build cache between git worktrees without wrong results",
+  "description": "Turborepo, Nx, sccache, ccache, Gradle, uv and pnpm in several worktrees, measured: what a second build saves, and when a test passes on another worktree’s files.",
+  "url": "https://ibrahem-al.github.io/loadcap/shared-build-cache-git-worktrees/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>Share a build cache between git worktrees without wrong results</h1>
+<div class="answer">
+<p>Several worktrees can use one cache at the same time. The danger is a different one: the cache may answer with a result from <em>another</em> worktree. In our tests this happened in Turborepo, Nx and sccache, and a test passed that had to fail. It takes a file the cache does not know about, or a path stored in the output.</p>
+<p>So share the cache, declare what your tests read, and run the last test before a merge without it:</p>
+<div class="code"><pre tabindex="0"><code>turbo run test --force
+nx run app:test --skip-nx-cache</code></pre></div>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#tools">Which caches are shared already</a></li>
+<li><a href="#turbo-nx">Turborepo and Nx: a test that passes without running</a></li>
+<li><a href="#rust">Rust: clone target first, then think about sccache</a></li>
+<li><a href="#ccache">C and C++: ccache needs two settings</a></li>
+<li><a href="#gradle">Gradle: switch the build cache on</a></li>
+<li><a href="#packages">uv and pnpm: share the packages, do not edit them</a></li>
+<li><a href="#check">Check your own project in two minutes</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="tools">Which caches are shared already</h2>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Tool</th><th scope="col">Shared between worktrees</th><th scope="col">What to know</th></tr></thead>
+<tbody>
+<tr><th scope="row">Turborepo, Nx</th><td data-l="Shared between worktrees">Yes, by default</td><td data-l="What to know"><a href="#turbo-nx">Declare ignored files</a> that a task reads</td></tr>
+<tr><th scope="row">sccache</th><td data-l="Shared between worktrees">Only what has no worktree path in it</td><td data-l="What to know"><a href="#rust">One variable</a>, and a trap with <code>env!</code> and <code>__FILE__</code></td></tr>
+<tr><th scope="row">ccache</th><td data-l="Shared between worktrees">Not for debug builds</td><td data-l="What to know"><a href="#ccache">Two settings</a></td></tr>
+<tr><th scope="row">Gradle</th><td data-l="Shared between worktrees">No: the build cache is off</td><td data-l="What to know"><a href="#gradle">One line</a> in <code>gradle.properties</code></td></tr>
+<tr><th scope="row">uv, pnpm</th><td data-l="Shared between worktrees">Yes, the downloaded packages</td><td data-l="What to know"><a href="#packages">Do not edit installed packages</a></td></tr>
+<tr><th scope="row">Cargo’s <code>target</code></th><td data-l="Shared between worktrees">No, and leave it so</td><td data-l="What to know"><a href="/loadcap/codex-worktrees-cargo-target/#shared">Tests can pass on another branch’s code</a></td></tr>
+</tbody></table></div>
+<p>Running at the same time was not the problem. We started three worktrees at once, with some sources different and some the same: five rounds each for Turborepo, Nx and Gradle, and three for uv and pnpm starting with an empty cache. Every worktree got its own result. That is a small test, not a proof. uv <a href="https://docs.astral.sh/uv/concepts/cache/#cache-safety">promises it</a> in its documentation.</p>
+
+<h2 id="turbo-nx">Turborepo and Nx: a test that passes without running</h2>
+<p><a href="https://turborepo.dev/docs/crafting-your-repository/caching#git-worktree-cache-sharing">Turborepo</a> sends every linked worktree to the cache of the main one. <a href="https://nx.dev/docs/kb/change-cache-location">Nx</a> keeps one cache for all checkouts in <code>~/.nx</code>. Both leave files that Git ignores out of the key.</p>
+<p>We gave two worktrees the same code and a test that needs <code>LIMIT=5</code> in an ignored <code>.env</code>. The second worktree had <code>LIMIT=7</code>, so its test must fail:</p>
+<div class="code"><pre tabindex="0"><code>a:check: cache hit, replaying logs 2176511c7c4f76e8
+a:check: pass LIMIT=5
+Cached:    1 cached, 1 total</code></pre></div>
+<p>That is Turborepo in the second worktree, shortened. Nx did the same. The test never ran there.</p>
+<h3>Declare the file</h3>
+<p>In <code>turbo.json</code>, under <code>tasks</code>:</p>
+<div class="code"><pre tabindex="0"><code>"test": { "inputs": ["$TURBO_DEFAULT$", ".env"] }</code></pre></div>
+<p>In Nx, <code>{projectRoot}/.env</code> as an input did not help, because the file is ignored. A command as input did. Its path starts at the root of the workspace:</p>
+<div class="code"><pre tabindex="0"><code>"inputs": ["default", { "runtime": "cat packages/a/.env" }]</code></pre></div>
+<p>After that, the second worktree failed as it should, in both tools.</p>
+<h3>Output that contains a path</h3>
+<p>Our build wrote its own folder into a file. In the second worktree, both tools restored the file with the folder of the first. Turborepo’s documentation warns about this, and <a href="https://github.com/vercel/turborepo/issues/13651">one report</a> names Next.js output. If your output has such paths, give each worktree its own cache. That is <code>"cacheDir": ".turbo/cache"</code> in <code>turbo.json</code>, or <code>"cacheDirectory": ".nx/cache"</code> in <code>nx.json</code>.</p>
+<p>With Nx, do not run <code>nx reset</code> while another worktree builds: it can delete the shared cache under it, according to <a href="https://github.com/nrwl/nx/issues/36688">an open report</a>. We did not try that.</p>
+
+<h2 id="rust">Rust: clone target first, then think about sccache</h2>
+<p>We built <a href="https://github.com/sharkdp/bat">bat</a>, about 300 crates, in a new worktree with two jobs:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">New worktree</th><th scope="col">First build</th><th scope="col">From the cache</th></tr></thead>
+<tbody>
+<tr><th scope="row">No cache</th><td data-l="First build">51 s</td><td data-l="From the cache">–</td></tr>
+<tr><th scope="row">sccache as installed</th><td data-l="First build">23–27 s</td><td data-l="From the cache">210 of 277</td></tr>
+<tr><th scope="row">sccache with <code>SCCACHE_BASEDIRS_GIT_ROOT</code></th><td data-l="First build">18 s</td><td data-l="From the cache">226 of 277</td></tr>
+<tr><th scope="row"><a href="/loadcap/codex-worktrees-cargo-target/#clone-a-finished-target-folder-instead">Clone <code>target</code>, then clean your own packages</a></th><td data-l="First build">8 s</td><td data-l="From the cache">–</td></tr>
+</tbody></table></div>
+<p>Cloning won, needs no extra tool and works on a Mac with APFS. sccache helps when there is no finished <code>target</code> to clone, or when branches use different dependencies. For Rust, the variable needs sccache 0.23 or newer:</p>
+<div class="code"><pre tabindex="0"><code>export RUSTC_WRAPPER=sccache
+export SCCACHE_BASEDIRS_GIT_ROOT=true</code></pre></div>
+<p>Programs and incremental builds are not cached by default. In a debug build, that means your own crates are compiled in every worktree.</p>
+<h3 id="env-trap">The trap: env!("CARGO_MANIFEST_DIR")</h3>
+<p>To let sccache keep your own crates too, its README suggests turning incremental builds off, for example with <code>CARGO_INCREMENTAL=0</code>. We did that with a library that finds a data file through <code>env!("CARGO_MANIFEST_DIR")</code>. In the second worktree we changed the data so that the test must fail. It passed, because the cached library still read the file of the first worktree. The same happens with <code>SCCACHE_BASEDIRS</code>. <a href="https://github.com/mozilla/sccache/blob/main/docs/Rust.md">sccache’s documentation</a> has the cure, and with it the test failed as it should:</p>
+<div class="code"><pre tabindex="0"><code>export SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH</code></pre></div>
+
+<h2 id="ccache">C and C++: ccache needs two settings</h2>
+<p>We built <a href="https://github.com/fmtlib/fmt">{fmt}</a> with its tests as a debug build, with CMake, Ninja and two jobs:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">New worktree</th><th scope="col">Build</th></tr></thead>
+<tbody>
+<tr><th scope="row">No cache</th><td data-l="Build">23 s</td></tr>
+<tr><th scope="row">ccache as installed</th><td data-l="Build">18–19 s</td></tr>
+<tr><th scope="row">ccache with <code>base_dir</code></th><td data-l="Build">21 s</td></tr>
+<tr><th scope="row">ccache with <code>base_dir</code> and <code>hash_dir = false</code></th><td data-l="Build">3 s</td></tr>
+<tr><th scope="row">sccache as installed</th><td data-l="Build">24–25 s</td></tr>
+<tr><th scope="row">sccache with <code>SCCACHE_BASEDIRS_GIT_ROOT</code></th><td data-l="Build">6–7 s</td></tr>
+</tbody></table></div>
+<p>The gain in the second row comes from files that this project compiles twice, not from the other worktree. Set both, with the folder that holds all your worktrees:</p>
+<div class="code"><pre tabindex="0"><code>ccache --set-config base_dir=$HOME/code
+ccache --set-config hash_dir=false</code></pre></div>
+<p>What you pay: the debug information names the build folder of the worktree that compiled first, so a debugger can open the wrong copy of a source file. sccache with the variable has the same effect.</p>
+<h3>Tests that find files through __FILE__</h3>
+<p>With sccache and <code>SCCACHE_BASEDIRS_GIT_ROOT</code>, a program in the second worktree read the data file of the first, because <code>__FILE__</code> held the old path. With ccache and <code>base_dir</code>, <code>__FILE__</code> became a relative path, and the file was not found from another folder. Pass the folder in as a definition instead. The value is then part of the key, and both tools gave the right answer:</p>
+<div class="code"><pre tabindex="0"><code>target_compile_definitions(my_tests PRIVATE
+  TEST_DATA="${CMAKE_SOURCE_DIR}/data")</code></pre></div>
+
+<h2 id="gradle">Gradle: switch the build cache on</h2>
+<p>Worktrees share downloaded libraries, but compile everything again until you add this to <code>gradle.properties</code>:</p>
+<div class="code"><pre tabindex="0"><code>org.gradle.caching=true</code></pre></div>
+<p>750 small classes in three modules took 4.6 seconds in a second worktree without it and about 1 second with it. The first build has to fill the cache. The files are in <code>~/.gradle/caches</code>.</p>
+<p>Three builds at once started three daemons, and they stay in memory afterwards. <code>./gradlew --stop</code> ends them, <a href="/loadcap/gradle-daemon-disappeared/">also those that are building for somebody else</a>.</p>
+
+<h2 id="packages">uv and pnpm: share the packages, do not edit them</h2>
+<p>Nothing to set. With a full cache, numpy, pandas, scipy and matplotlib were in a new environment after 0.2 seconds, and a Next.js project’s packages after 0.9.</p>
+<p>What can cross over is an edit. An agent that adds a print line to an installed package may change it for everybody:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">How packages are linked</th><th scope="col">An edit in one worktree</th></tr></thead>
+<tbody>
+<tr><th scope="row">Clone: uv and pnpm on a Mac</th><td data-l="An edit in one worktree">Stays there</td></tr>
+<tr><th scope="row">Hard link: pnpm on Linux, uv on Windows</th><td data-l="An edit in one worktree">Shows up in the other one</td></tr>
+<tr><th scope="row">pnpm with <code>virtualStoreType: global</code></th><td data-l="An edit in one worktree">Shows up in the other one, and in new installs</td></tr>
+</tbody></table></div>
+<p>We forced each way on a Mac. With uv and hard links, new environments got the edited file too. The defaults for Linux and Windows are from the documentation of <a href="https://pnpm.io/settings/node-modules#packageimportmethod">pnpm</a> and <a href="https://docs.astral.sh/uv/reference/settings/#link-mode">uv</a>. To repair uv, empty its whole cache with <code>uv cache clean</code>, then run <code>uv sync --reinstall</code> in each worktree. Cleaning only the one package brought the edited file back in our test. For a lasting change, use <code>pnpm patch</code>.</p>
+
+<h2 id="check">Check your own project in two minutes</h2>
+<p>In a second worktree, change something that a test must notice, without committing it. Take a source file first, then an ignored one such as <code>.env</code>. Run the test in the first worktree, then in the second. If it passes in the second, the cache answered.</p>
+<p>Before you believe a surprising green result, run it once without the cache:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Tool</th><th scope="col">Once without the cache</th></tr></thead>
+<tbody>
+<tr><th scope="row">Turborepo</th><td data-l="Once without the cache"><code>turbo run test --force</code></td></tr>
+<tr><th scope="row">Nx</th><td data-l="Once without the cache"><code>nx run app:test --skip-nx-cache</code></td></tr>
+<tr><th scope="row">Gradle</th><td data-l="Once without the cache"><code>./gradlew test --rerun-tasks</code></td></tr>
+<tr><th scope="row">sccache</th><td data-l="Once without the cache"><code>SCCACHE_RECACHE=1</code>, after <code>cargo clean</code></td></tr>
+<tr><th scope="row">ccache</th><td data-l="Once without the cache"><code>CCACHE_RECACHE=1</code>, after a clean</td></tr>
+</tbody></table></div>
+<p>We ran the first two on the <code>.env</code> test, and both then failed as they should. The others are from the documentation. For coding agents, one line in <a href="/loadcap/agents-md-builds-and-tests/">AGENTS.md</a> is enough: “A cached pass is not proof. Run the final test without the cache.”</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>A cache saves work that was done before. It does not help when three agents build new code at the same moment. For that, <a href="/loadcap/">loadcap</a>, our open-source tool, lets a build wait until the cores and memory it asks for are free:</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 -- npm run build</code></pre></div>
+<p>It does not cache anything and does not check your cache. If your builds take a few seconds with a full cache, you do not need it.</p>
+</section>
+<p class="meta">Measured on 30 December 2026 on a busy Mac with macOS 27.2, one or two builds for each time, so read them as a direction: Turborepo 2.11.18, Nx 24.2.1, sccache 0.23.0, Cargo 1.101.0, ccache 4.14.4, Gradle 9.9.4, uv 0.14.0, pnpm 12.31.0. Nothing here was run on Linux or Windows.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>
