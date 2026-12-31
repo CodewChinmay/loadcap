@@ -5,6 +5,8 @@ Guard starts a small process in a session of its own for every `loadcap run` who
 /bin/sh, which reads from a pipe and takes 2 MB (a Python that waits: 13 MB and 60 ms). When the pipe closes without a word, `loadcap run`
 was killed: then the shell becomes this file as a program (`python -I -S`, standard library only), which ends the group, tells the
 coordinator why, so that the lease is free at once, and is gone.
+The command names itself to that shell before it becomes the command (naming). `loadcap run` alone can come too late: on a busy CI runner
+it was killed after its command had started and before it could say which one that was, and the build went on with nobody to end it.
 
 What goes on:
 - after `nohup` (SIGHUP is ignored): there somebody wants it to. Not in a CI step, where nothing is to outlive the job (run_ci.py).
@@ -23,8 +25,8 @@ import time
 
 TERM_S = 5.0            # from SIGTERM to SIGKILL: a CI runner that killed its step starts the next job soon
 ASK_S = 2.0
-# The first line says what to end, the second one that it is over. (Both `read` fail when the pipe closes before a line end.)
-WAIT = 'IFS= read -r what && ! IFS= read -r over && exec "$@" "$what"'
+# The last line says what to end, or that it is over. (`read` fails when the pipe closes, also in the middle of a line.)
+WAIT = 'what=; while IFS= read -r line; do [ "$line" = over ] && exit; what=$line; done; [ -n "$what" ] && exec "$@" "$what"'
 
 
 # ------------------------------------------------------------------------------------------------ in `loadcap run`
@@ -32,7 +34,7 @@ class Guard(object):
 
     def __init__(self):
         from . import run_ci, service, system       # (not at the top: the program below runs without the package)
-        self.proc, self.begun, self.ci = None, False, run_ci.name() is not None
+        self.proc, self.its, self.ci = None, None, run_ci.name() is not None
         if system.WINDOWS or (signal.getsignal(system.SIGHUP) == signal.SIG_IGN and not self.ci):
             return
         try:
@@ -52,22 +54,38 @@ class Guard(object):
         except (OSError, ValueError):       # (somebody has ended it)
             pass
 
-    def begin(self, pid, jid, url=None, session=None):
-        """The command runs. It is our child, so pid can't be anybody else yet. url: the coordinator, if it can be reached from here.
-        session: the one that ends with the job."""
+    def naming(self, jid, url=None, session=None):
+        """-> what the new process has to call before it becomes the command (preexec_fn of Popen), or None. url: the coordinator, if it
+        can be reached from here. session: the one that ends with the job.
+        That process has the pipe open until it is the command, so the shell can't see its end before it has read the name."""
         if self.proc is None:
+            return None
+        from . import run_endings
+        self.its = {"always": self.ci, "job": jid, "session": session, "url": url, "folder": run_endings.place() if url else None,
+                    "reason": run_endings.KILLED}
+        pipe, rest = self.proc.stdin.fileno(), json.dumps(self.its).encode()[1:] + b"\n"
+
+        def name():         # (between fork and exec, with other threads in the parent: as little as possible, and no import)
+            signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+            try:
+                os.write(pipe, b'{"pid": %d, ' % os.getpid() + rest)
+            except OSError:         # (somebody has ended the shell: the command starts all the same)
+                pass
+            signal.signal(signal.SIGPIPE, signal.SIG_DFL)       # (as Popen has set it)
+        return name
+
+    def begin(self, pid):
+        """The command runs: now also with its start time. It is our child, so pid can't be anybody else yet."""
+        if self.its is None:
             return
-        from . import job_memory, run_endings
+        from . import job_memory
         its = job_memory.here().info(pid)
-        self._tell(json.dumps({
-            "pid": pid, "born": its[3] if its else None, "always": self.ci, "job": jid, "session": session, "url": url,
-            "folder": run_endings.place() if url else None, "reason": run_endings.KILLED}).encode() + b"\n")
-        self.begun = True
+        self._tell(json.dumps(dict(self.its, pid=pid, born=its[3] if its else None)).encode() + b"\n")
 
     def end(self):
         """The command has ended, or was never started."""
         if self.proc is not None:
-            if self.begun:
+            if self.its:
                 self._tell(b"over\n")
             try:
                 self.proc.stdin.close()
@@ -148,9 +166,9 @@ def main(its):
     if pgid <= 1 or its["url"] and not its["always"] and _reports_itself(its):
         return
     # A group keeps its number as long as anybody is in it, so only a leader with another start time is somebody else, or one
-    # where there was none any more when the command had just been started.
+    # where there was none any more when the command had just been started. (No start time: `loadcap run` was killed at that moment.)
     now = system.info(pgid)
-    if now and now[3] != its["born"]:
+    if now and now[3] != its.get("born", now[3]):
         return
     if not _group(pgid, signal.SIGTERM):
         return                  # (it had ended by itself, and nobody knows how)

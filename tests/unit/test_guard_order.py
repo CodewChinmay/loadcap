@@ -633,7 +633,7 @@ def printed(monkeypatch, capsys, tmp_path, answer, *flags):
     monkeypatch.setattr(run_cmd, "ensure_up", lambda: True)
     monkeypatch.setattr(run_cmd.threading, "Event", Event)
     monkeypatch.setattr(run_cmd, "_keep_awake_while", lambda pid: None)
-    monkeypatch.setattr(cli.run_memory.Limit, "popen", lambda self, cmd, env=None, own_group=True: Proc())
+    monkeypatch.setattr(cli.run_memory.Limit, "popen", lambda self, cmd, env=None, own_group=True, first=None: Proc())
     monkeypatch.setattr(cli.system, "in_own_group", lambda p: False)
     monkeypatch.setattr(cli.signal, "signal", lambda *_a: None)
     with pytest.raises(SystemExit) as end:

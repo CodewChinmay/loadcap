@@ -74,6 +74,33 @@ def test_nobody_has_stopped_it(coordinator, start, orphans):     # noqa: F811
             assert e.value.code == 409
 
 
+AT_ONCE = [sys.executable, "-c", """import os, signal, sys
+sys.path.insert(0, %r)
+from loadcap import cli, run_memory
+popen = run_memory.Limit.popen
+run_memory.Limit.popen = lambda *a, **k: (popen(*a, **k), os.kill(os.getpid(), signal.SIGKILL))
+cli.main()""" % ROOT, "run"]
+
+
+@pytest.mark.parametrize("limit", [(), ("--max-ram", "1")])
+def test_killed_before_it_could_say_which_process_the_command_is(coordinator, start, orphans, limit):         # noqa: F811
+    """On a busy CI runner the clean-up at the end of a job came just then, and the build went on without anybody. The job beside it
+    isn't touched."""
+    beside = start(*SMALL + ("--cpu", "1", "-q", "--", sys.executable, "-c", WORK))
+    other = int(beside.stdout.readline())
+    orphans.append(other)
+    p = start(*SMALL + limit + ("--cpu", "1", "-q", "--label", "at once", "--", "sh", "-c", "echo $$; exec sleep 300"), run=AT_ONCE)
+    pid = int(p.stdout.readline())
+    orphans.append(pid)
+    assert p.wait(45) == -signal.SIGKILL
+    until(lambda: gone(pid), "the command to end")
+    until(lambda: job(coordinator, "at once")["reason"] == run_endings.KILLED, "its job to end")
+    until(lambda: len(leases(coordinator, "granted")) == 1, "its lease to be free")
+    assert beside.poll() is None and not gone(other)
+    beside.terminate()
+    beside.wait(45)
+
+
 def test_after_nohup_it_goes_on(coordinator, start, orphans):      # noqa: F811
     usual = signal.signal(signal.SIGHUP, signal.SIG_IGN)
     try:
@@ -124,9 +151,10 @@ def test_the_files_may_go_while_the_command_waits():
     p = subprocess.run([sys.executable, "-c", """import os, subprocess, sys, loadcap.run_cmd
 guard = loadcap.run_cmd.run_guard.Guard()
 loadcap.__path__ = []
-guard.begin(os.getpid(), "j_1", "http://127.0.0.1:9")
+guard.naming("j_1", "http://127.0.0.1:9")
+guard.begin(os.getpid())
 guard.end()
-print(guard.begun)"""], capture_output=True, text=True, timeout=60, env=dict(os.environ, PYTHONPATH=ROOT))
+print(guard.its["job"] == "j_1")"""], capture_output=True, text=True, timeout=60, env=dict(os.environ, PYTHONPATH=ROOT))
     assert p.stdout == "True\n", p.stderr
 
 
@@ -134,7 +162,16 @@ def test_without_a_command_it_just_ends():
     guard = run_guard.Guard()
     waits = guard.proc
     guard.end()
-    assert waits.returncode not in (None, 0, 126, 127) and guard.proc is None      # (the first `read` got nothing)
+    assert waits.returncode not in (None, 0, 126, 127) and guard.proc is None      # (it was told nothing)
+
+
+@pytest.mark.parametrize("told, does", [(b"", ""), (b"one\n", "one"), (b"one\ntwo\n", "two"), (b"one\ntw", "one"), (b"one\nover\n", ""),
+                                        (b"one\ntwo\nover\n", "")])
+def test_what_the_shell_makes_of_the_words(told, does):
+    p = subprocess.run(["/bin/sh", "-c", run_guard.WAIT, "loadcap-guard", "/bin/echo"], input=told, stdout=subprocess.PIPE, timeout=30,
+                       env={"what": "from outside"})
+    assert p.stdout.decode().strip() == does
+
 
 
 @pytest.fixture
@@ -199,14 +236,24 @@ def test_a_training_that_reports_by_itself_goes_on(signals, monkeypatch, answer,
     assert bool(signals) == ends == ("POST" in [a[0] for a in asked])
 
 
+def test_a_command_starts_also_when_its_guard_was_ended():
+    guard = run_guard.Guard()
+    guard.proc.kill()
+    guard.proc.wait()
+    p = subprocess.run(["sh", "-c", "echo runs; kill -PIPE $$; exit 3"], preexec_fn=guard.naming("j_1"), stdout=subprocess.PIPE, timeout=60)
+    assert (p.stdout, p.returncode) == (b"runs\n", -signal.SIGPIPE)         # (the signal does in the command what it does elsewhere)
+    guard.end()
+
+
 def test_it_finds_the_real_start_time():
     p = subprocess.Popen([sys.executable, "-c", WORK], stdout=subprocess.PIPE, start_new_session=True)
     told = []
     try:
         p.stdout.readline()
         guard = run_guard.Guard()
+        guard.naming("j_1")
         real, guard._tell = guard._tell, lambda line: (told.append(line), real(line))
-        guard.begin(p.pid, "j_1")
+        guard.begin(p.pid)
         what = json.loads(told[0].decode())
         assert what["pid"] == p.pid and what["born"] == job_memory.here().info(p.pid)[3] and what["url"] is what["folder"] is None
         guard.end()
