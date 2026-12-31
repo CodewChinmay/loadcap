@@ -741,6 +741,13 @@ def _parse_memory_gb(text):
     return value
 
 
+def _parse_minutes(text):
+    """For awake, a plain number is minutes, just as with an explicit m."""
+    if text.endswith("h"):
+        return float(text[:-1]) * 60
+    return float(text.removesuffix("m"))
+
+
 def _number(expected, parse=float, zero=True):
     """An argparse type: a finite number from 0 on, or above 0. expected: what is said about anything else."""
     def of(text):
@@ -949,7 +956,8 @@ def build_parser():
     lo.set_defaults(fn=cmd_leftovers)
 
     aw = sub.add_parser("awake", help="keep the computer from going to sleep by itself")
-    aw.add_argument("--minutes", "-m", type=_number("expected a number of minutes above 0", zero=False), default=60.0, help="how long (default 60)")
+    aw.add_argument("--minutes", "-m", type=_number("expected a positive time such as 90, 90m or 1.5h", _parse_minutes, zero=False),
+                    default=60.0, help="how long in minutes or hours, e.g. 90, 90m or 1.5h (default 60 minutes)")
     aw.add_argument("--off", action="store_true", help="release the hold now")
     aw.add_argument("--status", action="store_true", help="show minutes left")
     aw.add_argument("cmd", nargs=argparse.REMAINDER, help="optional: -- <command> keeps awake while it runs")
