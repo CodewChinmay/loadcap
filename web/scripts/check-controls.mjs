@@ -10,8 +10,8 @@ console.error = (...a) => { if (!String(a[0]).includes('useLayoutEffect does not
 const vite = await createServer({ root: new URL('..', import.meta.url).pathname, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error', optimizeDeps: { noDiscovery: true } });
 let bad = 0;
 try {
-  const { Ctx } = await vite.ssrLoadModule('/src/ui.jsx');
-  const { AttentionList, buildBoard, DetailPanel, History, JobFlags, jobMetrics, PausedList, plainQueueReason, QueueBoard, RunningNow } = await vite.ssrLoadModule('/src/Board.jsx');
+  const { Ctx, Words } = await vite.ssrLoadModule('/src/ui.jsx');
+  const { AttentionList, buildBoard, DetailPanel, History, JobFlags, jobMetrics, PausedList, plainQueueReason, QueueBoard, RunningNow, sessionHue } = await vite.ssrLoadModule('/src/Board.jsx');
   const { default: Overview, JobsTable, sessionStatus } = await vite.ssrLoadModule('/src/Overview.jsx');
   const { Header } = await vite.ssrLoadModule('/src/App.jsx');
   const controls = await vite.ssrLoadModule('/src/controls.jsx');
@@ -137,6 +137,9 @@ try {
   const light = [...css.matchAll(/:root(?:\[data-theme="light"\]|:not\(\[data-theme\]\)) \{[^}]*\}/g)].join('\n');
   const faint = ['dim', 'watch'].flatMap((name) => [...light.matchAll(new RegExp(`--${name}: (#[0-9a-f]{6});`, 'g'))].map((m) => rgb(m[1]))
     .filter((c) => (lum(rgb('#f1f3f6').map((v, i) => (name === 'watch' ? 0.92 * v + 0.08 * c[i] : v))) + 0.05) / (lum(c) + 0.05) < 4.5).map((c) => `${name} ${c}`));
+  const eight = Array.from({ length: 8 }, (_, i) => ({ id: `s_${i}`, name: i < 7 ? 'codex in shop' : 'gemini', status: 'active', created_at: i, last_heartbeat: 1000000, task: i ? 'x' : 'go vet ./...', holding: i ? 'the GPU box' : 'go vet ./...' }));
+  const sessionsLong = markup(Overview, { view: 'sessions' }, { sessions: [{ ...eight[7], task: 'run api::webhooks::retries/after_a_mismatch', holding: '' }] });
+  const hues = eight.map((s) => sessionHue(s.id, eight)), sessionsView = text(Overview, { view: 'sessions' }, { sessions: eight, queue: [{ session_id: 's_0', job_id: 'j_1' }] });
   for (const [what, got, want] of [
     ['a paused job that another one waits for', [blocked[0].includes('Needs you'), blocked[0].includes('Paused by hand 12 min ago, keeps 10 cores and 2 GB. 1 job waits for it.'),
       blocked[0].includes('Nothing needs you'), blocked[1].includes('build')], [true, true, false, false]],
@@ -189,6 +192,11 @@ try {
       const state = { server, mac: { swap_used_mb: 220 }, guard: { mode: 'growth', status: 'ok', reason: '' } };
       const html = renderToStaticMarkup(h(Ctx.Provider, { value: { state, jobsById: {} } }, h(ControlsRoot, { mock: true }, h(Header, { state, conn: 'connected', now: 1000000 }))));
       return ['mode: growth', 'when it grows too far', 'goes by free memory, not by swap'].map((w) => html.includes(w)); }), [[true, true, false], [false, false, true]]],
+    ['the command of a session is said once', sessionsView.split('go vet ./...').length - 1, 1],
+    ['...and something else that it holds is still named', sessionsView.includes('the GPU box'), true],
+    ['sessions of one name have one colour, and another name another', [new Set(hues.slice(0, 7)).size, hues[7] !== hues[0]], [1, true]],
+    ['what a session does breaks there too', sessionsLong.split('<wbr/>').length - 1, 5],
+    ['a long name breaks after its separators', markup(Words, { children: 'run api::webhooks::retries/after_a_mismatch (ViT-B)' }, {}).split('<wbr/>').length - 1, 5],
     ['a tab in the background keeps no connection', await streams(), [1, 0, 0, 1]],
     ['the question of Pause all', pauseAll([job]), 'Pause all 1 running job? Training jobs save a checkpoint first. Commands stop where they are and keep their memory.'],
     ['its marks in a table', says(JobFlags, { job: build }, runs, 'Uses 11.3 GB of memory', 'CPU limit not held', 'Memory limit not held'), [true, true, true]],

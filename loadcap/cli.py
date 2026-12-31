@@ -830,7 +830,7 @@ def build_parser():
                       help="wait until this much disk space is free on the volume of this folder, next to what running jobs asked "
                            "for. A check before the command starts, not a limit on what it writes. Can't be checked: exit code %d"
                            % run_max_wait.EX_NO_QUEUE)
-    rare.add_argument("--est", type=_amount("--est"), default=10.0, metavar="MINUTES", help="expected minutes (default 10)")
+    rare.add_argument("--est", type=_amount("--est"), metavar="MINUTES", help="how long it will take, for whoever looks at the queue")
 
     r.add_argument("--priority", type=int, default=2, choices=(1, 2, 3),
                    help="1 = someone is waiting, 2 = normal, 3 = background")

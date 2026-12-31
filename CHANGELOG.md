@@ -14,6 +14,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `loadcap status --line` said "loadcap needs a restart" when another program has loadcap's port. It says "loadcap off".
 - `cargo nextest run -j 4 --build-jobs 4` asks for 4 cores, not for half of the machine's.
 - `loadcap sizes on` says that learning is on.
+- Dashboard, with many jobs and long names:
+  - On a phone, long commands in Sessions were cut off at the edge.
+  - The names of tests and paths break after `::`, `/` or `_` instead of in the middle of a word.
+  - A session's command is written once, not twice, and sessions of one name have one colour everywhere.
+  - On a phone a waiting job takes less room: its menu stands beside the name.
+- The dashboard said "est. 10 min run" for every command although nobody had estimated anything. It now shows only what `--est` says.
 
 ## [0.6.1] - 2026-12-31
 

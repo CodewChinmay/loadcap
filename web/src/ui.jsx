@@ -1,5 +1,5 @@
 // Shared presentational pieces. No network code lives here.
-import { Children, Component, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Children, Component, createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { progressPct, SOURCE_LABEL, srcOf } from './format.js';
 import { THEME_CHOICES, useTheme } from './theme.js';
 import { createPortal } from 'react-dom';
@@ -144,7 +144,7 @@ export function Meter({ label, value, frac, tone = 'neutral', note, limit = null
 
 // tone: '' (cyan, live work) | 'bad' (muted red: a failed job) | 'neutral' (grey: cancelled)
 export function Progress({ value, tone = '' }) {
-  if (value == null || !isFinite(value)) return <span className="muted">–</span>;
+  if (value == null || !isFinite(value)) return <span className="muted progress-none">–</span>;
   const f = Math.max(0, Math.min(1, value));
   const p = progressPct(f);
   return (
@@ -157,7 +157,8 @@ export function Progress({ value, tone = '' }) {
 
 // one shared rule for display text: hyphenated and range tokens ("CIFAR-100", "1–5", "re-run") never break
 // at the hyphen/dash on a phone. Only those tokens are wrapped in a nowrap span; other words wrap normally.
-const JOINED = /(\S+[-\u2013]\S+)/;
+// (A word longer than LONG is one too: it breaks after its separators.)
+const JOINED = /(\S+[-\u2013]\S+|\S{25,})/;
 // shorten text for a 2-line slot: cut at a word boundary (never inside a number or range), drop trailing
 // punctuation, then "…". Text that fits comes back unchanged.
 export function cutWords(t, max) {
@@ -194,15 +195,23 @@ export function Keep({ children }) {
   if (typeof children !== 'string') return children ?? null;
   const parts = children.split(JOINED);
   if (parts.length === 1) return children;
-  return <>{parts.map((x, i) => (i % 2 ? <span key={i} className="nw">{x}</span> : x))}</>;
+  return <>{parts.map((x, i) => (i % 2 ? (x.length > LONG ? <LongWord key={i}>{x}</LongWord> : <span key={i} className="nw">{x}</span>) : x))}</>;
 }
 
-// Text whose words never break inside (no "(ViT-" / "B)" splits at a hyphen): lines wrap only at spaces.
+// A path, a test's name or another long word: it may break after its separators ("payments::", "checkout/"), and elsewhere only where not even
+// the piece between two of them fits. A break leaves nothing in the text, so it can still be copied.
+const LONG = 24;
+const pieces = (word) => word.match(/[^/\\_.,:=@-]*[/\\_.,:=@-]+|[^/\\_.,:=@-]+/g);
+function LongWord({ children }) {
+  return <span className="long-word">{pieces(children).map((x, i) => <Fragment key={i}>{i > 0 && <wbr />}{x}</Fragment>)}</span>;
+}
+
+// Text whose words never break inside (no "(ViT-" / "B)" splits at a hyphen): lines wrap only at spaces, and inside long words (LongWord).
 export function Words({ children }) {
   const t = typeof children === 'string' ? children : typeof children === 'number' ? String(children) : null;
   if (t == null) return children ?? null;
   const w = t.split(/(\s+)/);
-  return <>{w.map((x, i) => (/^\s+$/.test(x) ? x : x ? <span key={i} className="nw">{x}</span> : null))}</>;
+  return <>{w.map((x, i) => (/^\s+$/.test(x) ? x : x.length > LONG ? <LongWord key={i}>{x}</LongWord> : x ? <span key={i} className="nw">{x}</span> : null))}</>;
 }
 
 // "a · b · c", without a dot at the start or end of a wrapped line: each item has its separator in front, and the box is pulled left by that width and clipped
