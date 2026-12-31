@@ -77,6 +77,17 @@ DONE = {"pause": "pause requested", "resume": "resume requested", "stop": "stop 
         "cancel": "cancelled", "stop-after-save": "will stop after its next save"}
 
 
+def full_job_id(api, jid):
+    """Expand a CLI prefix against unfinished jobs. Leave unknown ids to the coordinator."""
+    if len(jid) >= 14:
+        return jid
+    matches = [j["id"] for j in api("GET", "/state")["jobs"]
+               if j["state"] != "finished" and j["id"].startswith(jid)]
+    if len(matches) > 1:
+        raise ValueError("%s matches several jobs: %s" % (jid, ", ".join(matches)))
+    return matches[0] if matches else jid
+
+
 def look(api, jid):
     """-> (the job, its lease in the queue or None), or (None, None) when that can't be known now. It only words the answer."""
     try:

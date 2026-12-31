@@ -258,3 +258,47 @@ def test_cancel_of_a_command_that_was_not_found_does_not_say_that_it_was_cancell
     core.report_state(jid, {"state": "finished", "exited": True, "end_reason": "not_started"})
     assert job_words.never_started(core.job(jid))
     assert say(capsys, "cancel", jid) == "%s: had ended already, so there was nothing to cancel\n" % jid
+
+
+def test_job_id_prefix(monkeypatch, capsys):
+    first, second = "j_1283f29f514f", "j_128344444444"
+    jobs = [{"id": first, "state": "running"}, {"id": second, "state": "finished"}]
+    calls = []
+
+    def api(method, path, body=None, timeout=10):
+        calls.append((method, path))
+        if path == "/state":
+            return {"jobs": jobs}
+        if path == "/leases":
+            return []
+        if path == "/jobs/" + first:
+            return dict(jobs[0], max_ram=None)
+        if path == "/jobs/%s/pause" % first:
+            return {"job_id": first, "state": "paused"}
+        raise RuntimeError("unknown job " + path.split("/")[2])
+
+    def run(code, *words):
+        calls.clear()
+        with pytest.raises(SystemExit) as exc:
+            cli.main(list(words))
+        assert exc.value.code == code
+        out, err = capsys.readouterr()
+        return out + err
+
+    monkeypatch.setattr(cli, "api", api)
+    assert first in run(0, "pause", "j_1283")
+    assert ("POST", "/jobs/%s/pause" % first) in calls
+    assert first in run(0, "pause", first, "--json")
+    assert calls == [("POST", "/jobs/%s/pause" % first)]
+    assert "unknown job j_fff" in run(1, "pause", "j_fff")
+
+    jobs[1]["state"] = "queued"
+    message = run(1, "cancel", "j_1283")
+    assert first in message and second in message
+    assert calls == [("GET", "/state")]
+    for words in [("priority", "j_1283", "2"), ("limits", "--job", "j_1283")]:
+        assert second in run(1, *words)
+        assert calls == [("GET", "/state")]
+    for bad in ("j_", "7641", "my build"):
+        run(2, "cancel", bad)
+        assert not calls
