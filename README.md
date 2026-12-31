@@ -344,6 +344,7 @@ run `loadcap start`. [Check jobs that finished during the outage](docs/faq.md#wh
 
 ### Guides, also for people who don’t use loadcap
 
+- [How many coding agents can my computer run at once?](https://ibrahem-al.github.io/loadcap/how-many-coding-agents-at-once/)
 - [My Mac gets slow when several coding agents work](https://ibrahem-al.github.io/loadcap/mac-slow-parallel-coding-agents/) ·
   [What happens when four agents build at once, measured](https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/)
 - [Claude Code subagents and memory](https://ibrahem-al.github.io/loadcap/claude-code-subagents-memory/) ·
