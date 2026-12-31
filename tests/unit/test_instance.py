@@ -12,6 +12,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
 from instance import Instance, PortTaken  # noqa: E402
 
 
+def test_cleanup_removes_the_temporary_home():
+    inst = Instance()
+    with inst:
+        assert os.path.isfile(os.path.join(inst.home, "coordinator.log"))
+    assert not os.path.exists(inst.home)
+
+
 @pytest.fixture
 def other():
     """Another program that listens on a port."""
