@@ -90,7 +90,7 @@ def test_heavy_commands_get_a_prefix_and_nothing_else_changes(env, command, labe
     'pytest -m "slow and not gpu"', 'pytest -m "not slow or gpu"', 'pytest -m "not slow" tests/test_a.py', 'pytest -m "not slow" -k login',
     "pytest --unknown tests/x", "pytest --fixtures", "pytest $FILES",
     "vitest run src/a.test.ts", "vitest run -t login", "vitest watch", "vitest --watch", "vitest --ui", "vitest related src/a.ts", "vitest bench",
-    "vitest list", "vitest run --changed", "vitest run --project unit",
+    "vitest list", "vitest run --changed", "vitest run --project unit -t adds",
     "jest src/a.test.ts", "jest -t login", "jest --watch", "jest --watchAll", "jest --listTests", "jest --findRelatedTests a.ts", "jest -o",
     "jest --testNamePattern=login", "tsc --watch", "tsc -w", "tsc --init", "tsc a.ts", "tsc --version", "tsc -v", "tsc -b --clean", "tsc --showConfig",
     "make -j1", "make -n -j8", "docker ps", "docker run x", "docker compose up",

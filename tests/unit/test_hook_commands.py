@@ -121,7 +121,12 @@ npx vitest --testTimeout 8000 run src/a.test.ts -> None
 npx vitest --testTimeout 8000 watch -> None
 npx vitest run --test-name-pattern=adds -> None
 npx vitest run --tags-filter=unit -> None
-npx vitest run -p=unit -> None
+npx vitest run -p=unit -> vitest
+npx vitest --project unit* --project scripts-unit --no-watch -> vitest
+npx vitest run --coverage --project=unit -> vitest
+npx vitest run --project unit src/a.test.ts -> None
+npx vitest --project unit -t adds -> None
+npx vitest bench --project=unit -> None
 npx vitest --listTags -> None
 npx vitest --clearCache -> None
 npx vitest --inspectBrk --no-file-parallelism -> None

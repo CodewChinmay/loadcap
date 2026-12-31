@@ -415,10 +415,11 @@ PYTEST_FEW = Pattern(r"-[xqvsl]*k|-[xqvsl]*f$|-V+$|--(lf|last-failed|sw|stepwise
                      r"setup-plan|cache-show|looponfail)\b|[^-].*(\.py$|::)")
 # `-m "not slow"` leaves some tests out and runs the rest: nearly everything
 PYTEST_BUT = Pattern(r"not \w+( and not \w+)*$")
-VITEST_SOME = Pattern(r"-t|-v$|-p\b|--(testNamePattern|changed|related|project|dir|mergeReports|standalone|inspect|lastFailed|sinceLastRun|"
+VITEST_SOME = Pattern(r"-t|-v$|--(testNamePattern|changed|related|dir|mergeReports|standalone|inspect|lastFailed|sinceLastRun|"
                       r"tagsFilter|listTags|clearCache)")
 VITEST_VALUED = {"-c", "--config", "-r", "--root", "--reporter", "--outputFile", "--environment", "--pool", "--maxWorkers", "--mode",
                  "--testTimeout", "--hookTimeout", "--retry", "--bail", "--shard", "--exclude", "--coverage.reporter", "--coverage.provider",
+                 "-p", "--project",         # (as in "vitest --project unit*", often all there is but the browser tests. A quick one starts at once)
                  "--coverage.reportsDirectory", "--maxConcurrency", "--sequence.seed"}
 JEST_SOME = Pattern(r"-[tof]|--(testNamePattern|testPathPatterns?|onlyChanged|onlyFailures|findRelatedTests|runTestsByPath|"
                     r"changedSince|lastCommit|selectProjects|listTests|collectTests|showConfig|init|clearCache)\b")
