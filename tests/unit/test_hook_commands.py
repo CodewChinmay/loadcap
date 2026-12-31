@@ -773,7 +773,7 @@ def test_a_script_called_build_or_test_is_trusted_to_end(tmp_path, name, trusted
 
 @pytest.mark.parametrize("script, queued", [
     ("run-s db:migrate build:next", True), ("run-s migrate:* build:next", True), ("npm-run-all db:migrate -p build:next", True),
-    ("run-p --race db:migrate build:next", True), ("concurrently npm:db:migrate npm:build:next", True), ("run-s db:migrate", False),
+    ("run-p --race db:migrate build:next", True), ("concurrently npm:db:migrate npm:build:next", True),
     ("run-s build:next start", False), ("run-p preview build:next", False), ("run-s gone build:next", False)])
 def test_run_s_in_a_build_script_trusts_its_steps_as_double_ampersands_do(tmp_path, script, queued):
     """`"build": "run-s db:migrate build:next"` (ixartz/Next-js-Boilerplate): nobody here knows drizzle-kit, but a build ends."""
@@ -781,6 +781,30 @@ def test_run_s_in_a_build_script_trusts_its_steps_as_double_ampersands_do(tmp_pa
              "preview": "vite preview"}
     assert label("npm run build", scripts(tmp_path, build=script, **steps)) == ("npm run build" if queued else None)
     assert label("npm run it", scripts(tmp_path, it=script, **steps)) is None
+
+
+@pytest.mark.parametrize("script, queued", [
+    ("node scripts/build.js", True), ("./scripts/test", True), ("sh -e build.sh", True), ("bun run build.ts", True), ("tsx tools/build.mts --all", True), ("wasm-pack build", True),
+    ("mocha --reporter spec test/", True), ("node --test", True), ("npm run clean && npm run work", True), ("run-s clean work", True),
+    ("eslint . && mocha", True), ("NODE_ENV=production node build.js", True),
+    ("npm run clean && cp -r a b", False), ("echo \"Error: no test specified\" && exit 1", False), ("node -e \"process.exit(1)\"", False),
+    ("tsup", False), ("eslint .", False), ("react-scripts test", False), ("ng test", False), ("make", False), ("karma start", False),
+    ("node server.js", False), ("node --watch a.js", False), ("npm run gone", False), ("jest --watch", False), ("vitest src/a.test.ts", False)])
+def test_a_build_or_test_script_that_starts_something_unknown(tmp_path, script, queued):
+    """vuejs/core, react, prettier and many more have `"build": "node scripts/build.js"`: nobody sees in there, but the name says enough."""
+    for name in ("build", "test"):
+        cwd = scripts(tmp_path, clean="rimraf dist", work="node work.js", **{name: script})
+        hit = hook.heavy(["npm", "run", name], cwd)
+        assert hit == (("npm run " + name, 4, 4, "short") if queued else None)
+        assert label("npm run it", scripts(tmp_path, clean="rimraf dist", work="node work.js", it=script)) is None
+
+
+def test_only_the_whole_unknown_build_and_only_by_these_names(tmp_path):
+    cwd = scripts(tmp_path, build="node build.js", test="mocha", start="npm run build && ./server", dev="npm run build && vite",
+                  check="npm run lint && npm run build && npm test", lint="eslint .", **{"build:css": "node css.js"})
+    assert label("pnpm build", cwd) == "pnpm build" and label("npm test", cwd) == "npm test" and label("npm run check", cwd) == "npm run check"
+    for c in ("pnpm build vue -f cjs", "npm test -- test/a.js", "npm test -- --watch", "npm run build:css", "npm start", "npm run dev", "node build.js"):
+        assert label(c, cwd) is None, c
 
 
 @pytest.mark.parametrize("step", [
@@ -823,7 +847,7 @@ def test_a_watcher_may_come_from_the_command_line(tmp_path, build):
 def test_what_is_heavy_in_the_script_before_counts(tmp_path):
     cwd = scripts(tmp_path, pretest="npm run build", build="next build", test="node --test")
     assert hook.heavy(["npm", "test"], cwd)[:3] == ("npm test", 4, 6)
-    assert label("npm test", scripts(tmp_path, pretest="eslint .", test="node --test")) is None
+    assert label("npm test", scripts(tmp_path, pretest="eslint .", test="node -e 1")) is None
 
 @pytest.mark.parametrize("after, queued", [("node server.js", False), ("node \"$(cat x)\" <<E", True), ("node a.js", True), ("next start", False), ("next-sitemap", True)])
 def test_a_script_that_npm_runs_afterwards_has_to_end_too(tmp_path, after, queued):

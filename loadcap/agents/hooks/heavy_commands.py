@@ -5,7 +5,7 @@ import os
 import re
 
 from heavy_programs import (ALL, COMPOSE_VALUED, ENDLESS, FILES_BEHIND, HEAVY, MAY_BE_SHORT, TURBO_VALUED, TYPE_CHECKERS, _after, _bun_test, _endless,
-                            _half, _program, _spelled, _sub, _vitest_watches, _watches, _words, never)
+                            _half, _program, _spelled, _sub, _vitest_watches, _watches, _words, never, usual)
 from shell_line import UNREADABLE, Pattern, Unsure, parse, without_variables
 
 
@@ -276,6 +276,29 @@ def _ends(words, cwd, depth):
     return bool(script) and (_trusted(args[0]) or all(_ends(w, d, depth + 1) for w in _script_commands(script)))
 
 
+# In a script called `build` or `test` these take a moment. (ENDS has more of them, and `node -e "..."` is one too)
+MOMENT = {"exit", "test", "[", "export", "set", "unset", "sleep", "printf", "git", "find", "sed", "ln", "node-gyp-build", "husky", "publint"}
+
+
+def _unknown_work(words, cwd, depth):
+    """Does this command of a package script start something that nobody here knows: `node scripts/build.js`, `./build.sh`, `mocha`?"""
+    argv = unwrap(words)
+    if not argv or depth > 3:
+        return False
+    prog, args = _program(argv[0]), argv[1:]
+    if prog in RUN_ALL or prog in PM_EXEC:
+        name = (_behind_run(args) or [""])[0]
+        if prog == "bun" and re.search(r"\w\.[cm]?[jt]sx?$", name):
+            return True                     # (`bun run build.ts`)
+        started = _started_by(prog, args, cwd) if prog in RUN_ALL else _script_commands(_package_scripts(cwd)[1].get(name) or "")
+        return any(_unknown_work(w, cwd, depth + 1) for w in started or ())
+    if prog in SHELLS:
+        return bool(args) and not any(re.match(r"-[a-z]*c$", a) for a in args)
+    if prog in INTERPRETERS or prog.startswith("python"):
+        return "--test" in args or bool(_words(args)) and not {"-e", "--eval", "-p", "--print", "-c"} & set(args)
+    return prog not in ENDS and argv[0] not in MOMENT and prog not in BUNDLERS and prog not in HEAVY and prog not in ENDS_WITH and prog != "composer"
+
+
 def _up(folder):
     """The folder and all above it."""
     yield folder
@@ -470,7 +493,11 @@ def _package_script(argv, cwd, depth):
                 before, after = _around(scripts, name, d, depth)
                 if not (after and ends) and not _trusted(name):
                     return None
-                hits.append(_largest(name, more + before))
+                hit = _largest(name, more + before)
+                if not hit and name in ("build", "test") and not extra and any(
+                        _unknown_work(w, d, depth) for w in _script_commands(scripts[name])):
+                    hit = (name,) + usual("npm run build") + MAY_BE_SHORT       # (a guess by its name: a quick one starts at once)
+                hits.append(hit)
     except RunsOn:
         if depth:
             raise                           # (the script that runs this one must not be queued either)
