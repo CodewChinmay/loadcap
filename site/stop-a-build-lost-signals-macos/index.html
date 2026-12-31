@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kill a build, and one process runs on: lost signals on macOS</title>
+<meta name="description" content="One kill to a process group misses processes that start at that moment. Measured on macOS, with SIGSTOP, jobserver tokens and exit codes of make, Cargo and Ninja.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/stop-a-build-lost-signals-macos/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/stop-a-build-lost-signals-macos/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="Kill a build, and one process runs on: lost signals on macOS">
+<meta property="og:description" content="One kill to a process group misses processes that start at that moment. Measured on macOS, with SIGSTOP, jobserver tokens and exit codes of make, Cargo and Ninja.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "You stop a build, and one process runs on",
+  "description": "One kill to a process group misses processes that start at that moment. Measured on macOS, with SIGSTOP, jobserver tokens and exit codes of make, Cargo and Ninja.",
+  "url": "https://ibrahem-al.github.io/loadcap/stop-a-build-lost-signals-macos/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>You stop a build, and one process runs on</h1>
+<div class="answer">
+<p>If you write a build tool, a test runner or anything with a Stop button, you probably end a build with one <code>kill</code> to its process group. <strong>On macOS that is not enough.</strong> A process that starts at that moment can miss the signal and run to its end. In our trial, one SIGKILL to <code>make</code>, sent while it was starting 400 quick jobs, left something running in 184 of 200 rounds. Signal until nobody is left:</p>
+<div class="code"><pre tabindex="0"><code>def end_group(p):   # p = subprocess.Popen(..., start_new_session=True)
+    for _ in range(50):
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:            # nobody left to signal
+            break
+        time.sleep(0.001)
+    p.wait()                       # only now, so that the number stays ours</code></pre></div>
+<p>Never more than 4 signals were needed in 800 rounds, and nothing survived.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#one-kill">One kill is not enough</a></li>
+<li><a href="#leader">The leader has gone, the group has not</a></li>
+<li><a href="#pause">Pausing loses signals too</a></li>
+<li><a href="#tokens">The job slots that nobody gives back</a></li>
+<li><a href="#exit-code">Say that you were stopped</a></li>
+<li><a href="#checklist">In short, for a tool that stops builds</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="one-kill">One kill is not enough</h2>
+<p>A small program starts a new <code>sleep</code> about every millisecond. After a random moment we send one signal to the whole group, wait a second, and look for members that still run:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Who starts processes</th><th scope="col">Signal</th><th scope="col">Rounds with a survivor</th></tr></thead>
+<tbody>
+<tr><th scope="row">Our program, <code>fork</code> and <code>exec</code></th><td data-l="Signal">SIGTERM</td><td data-l="Rounds with a survivor">101 of 300</td></tr>
+<tr><th scope="row">Our program, <code>posix_spawn</code></th><td data-l="Signal">SIGTERM</td><td data-l="Rounds with a survivor">79 of 300</td></tr>
+<tr><th scope="row">Our program, <code>fork</code> and <code>exec</code></th><td data-l="Signal">SIGKILL</td><td data-l="Rounds with a survivor">77 of 300</td></tr>
+<tr><th scope="row">Our program, <code>posix_spawn</code></th><td data-l="Signal">SIGKILL</td><td data-l="Rounds with a survivor">80 of 300</td></tr>
+<tr><th scope="row"><code>make -j400</code> 3.81, from Xcode</th><td data-l="Signal">SIGTERM</td><td data-l="Rounds with a survivor">0 of 200</td></tr>
+<tr><th scope="row"><code>make -j400</code> 3.81, from Xcode</th><td data-l="Signal">SIGKILL</td><td data-l="Rounds with a survivor"><strong>184 of 200</strong></td></tr>
+<tr><th scope="row"><code>make -j400</code> 4.4.1</th><td data-l="Signal">SIGKILL</td><td data-l="Rounds with a survivor"><strong>183 of 200</strong></td></tr>
+<tr><th scope="row">Both programs and make 3.81, signalled until nobody is left</th><td data-l="Signal">SIGKILL</td><td data-l="Rounds with a survivor">0 of 800</td></tr>
+</tbody></table></div>
+<p>This is a worst case on purpose: 400 jobs start within a fraction of a second, and we stop them right then. A build that compiles eight files for ten seconds each is rarely caught. But a tool that stops builds all day will meet it, and then somebody finds a compiler that belongs to nothing.</p>
+<p>With SIGTERM, make came out clean. It does not only rely on the group: it catches the signal and ends each of its children by number. With SIGKILL it has no chance to.</p>
+
+<h3>Why it happens</h3>
+<p>Apple publishes the kernel. To signal a group, <a href="https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_proc.c"><code>pgrp_iterate</code></a> writes down the numbers of all members, lets go of the lock, and then signals one after the other. Whoever joins in between is not on the list. That is our reading of the source, and it fits what we saw.</p>
+<p>Linux closes this gap. Its <a href="https://github.com/torvalds/linux/blob/v6.18/kernel/fork.c"><code>fork</code></a> collects signals sent to the group while a new process is being made, and hands them on to it. We have read that, not measured it.</p>
+
+<h2 id="leader">The leader has gone, the group has not</h2>
+<p>Many tools wait for the process that they started, and take its end for the end of the build. The survivor above is exactly the one they do not see. Ask the group instead: <code>os.killpg(pgid, 0)</code> sends nothing and fails when nobody is left.</p>
+<p>Two details matter:</p>
+<ul>
+<li><strong>Collect the leader last.</strong> As long as you have not called <code>wait</code> for it, its number cannot go to a stranger. That is why <code>p.wait()</code> stands at the end.</li>
+<li><strong>A leader that has ended but is not collected still counts.</strong> On macOS, <code>kill</code> then answers “not permitted” once all others are gone, which the function above takes as the end. On Linux it should go on succeeding until you collect the leader, so the loop has an upper limit.</li>
+</ul>
+<p>Ctrl+C has a gap of its own, on every system. A shell script starts its <code>&amp;</code> jobs with SIGINT ignored, as POSIX demands. We ran this and sent SIGINT to the group:</p>
+<pre tabindex="0"><code>sh -c 'for i in 1 2 3 4; do sleep 20 &amp; done; wait'</code></pre>
+<p>The shell ended and the four <code>sleep</code> ran on, in all 50 rounds. A second SIGINT changed nothing. SIGTERM ended all of them every time. So pass Ctrl+C on as SIGINT if you like, but follow it with SIGTERM.</p>
+
+<h2 id="pause">Pausing loses signals too</h2>
+<p>SIGSTOP cannot be caught or ignored, so it looks safe. We started a process with <code>fork</code> and <code>exec</code> and sent it SIGSTOP within the first 1.5 milliseconds. <strong>In 203 of 1000 cases it simply ran on.</strong> With <code>posix_spawn</code> it was 0 of 1000. A second SIGSTOP, 30 milliseconds later, always worked.</p>
+<p>It seems that the stop is dropped while the process replaces itself with the new program. We have not found the place in the source. If you pause builds, look again after a few milliseconds, and stop what still runs.</p>
+
+<h2 id="tokens">The job slots that nobody gives back</h2>
+<p>Several builds can share one limit through <a href="https://www.gnu.org/software/make/manual/html_node/Job-Slots.html">make’s jobserver</a>: a pipe with one token for each job. Whoever takes a token has to put it back. The manual asks for that “even under error conditions”, and names Ctrl+C.</p>
+<p>We made a pool of 7 tokens, let one build take all of them, stopped its whole group, and counted what was in the pipe afterwards. Three times each:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Build</th><th scope="col">After SIGINT</th><th scope="col">After SIGTERM</th><th scope="col">After SIGKILL</th></tr></thead>
+<tbody>
+<tr><th scope="row">Ninja 1.13.2</th><td data-l="After SIGINT">7 of 7 back, each time</td><td data-l="After SIGTERM">7 of 7 back, each time</td><td data-l="After SIGKILL">none</td></tr>
+<tr><th scope="row">make 3.81</th><td data-l="After SIGINT">7, 1 and 4 back</td><td data-l="After SIGTERM">1, 4 and 4 back</td><td data-l="After SIGKILL">none</td></tr>
+<tr><th scope="row">make 4.4.1</th><td data-l="After SIGINT"><strong>none</strong></td><td data-l="After SIGTERM"><strong>none</strong></td><td data-l="After SIGKILL">none</td></tr>
+<tr><th scope="row">Cargo 1.99.1</th><td data-l="After SIGINT"><strong>none</strong></td><td data-l="After SIGTERM"><strong>none</strong></td><td data-l="After SIGKILL">none</td></tr>
+</tbody></table></div>
+<p>GNU make 4.4.1 <a href="https://github.com/mirror/make/blob/4.4.1/src/commands.c">closes its jobserver first</a> when a signal arrives, and only then collects its children. That is no fault in the way make is meant to be used: one make at the top owns the pool, and Ctrl+C ends everything below it. It matters when you build <strong>one pool for several independent builds</strong>, for example for all terminals or all coding agents on a computer. Then a stopped build can make the pool smaller for all the others, until each of them runs a single job.</p>
+<p>What works instead:</p>
+<ul>
+<li><strong>Give each build a pipe of its own</strong> and feed it from the shared limit. When the build has ended, throw the pipe away. What it held is free again without any counting.</li>
+<li><strong>Hold the shared slots as file locks,</strong> not as bytes in a pipe. The kernel lets go of a lock when its owner dies, whatever killed it.</li>
+</ul>
+<p>We tried that design with make and Cargo in a prototype. It is not in our released tool.</p>
+
+<h2 id="exit-code">Say that you were stopped</h2>
+<p>The last thing a stopped tool can do is to tell the truth in its exit code. We sent SIGTERM to the group of each tool while a test or a build step was running:</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">What the shell sees</th><th scope="col">Tools</th></tr></thead>
+<tbody>
+<tr><th scope="row">Ended by the signal (143)</th><td data-l="Tools">Cargo, Go, Swift, Jest, Vitest, Mocha, Bun, Playwright, pytest, npm, pnpm, make 3.81 (but 2 when it shares a jobserver)</td></tr>
+<tr><th scope="row">130</th><td data-l="Tools">Ninja</td></tr>
+<tr><th scope="row">1</th><td data-l="Tools"><code>node --test</code></td></tr>
+<tr><th scope="row"><strong>0</strong></th><td data-l="Tools"><strong>Turborepo</strong></td></tr>
+</tbody></table></div>
+<p>With 143 a script, a CI job or a coding agent can tell “stopped” from “failed”. With 1 it goes looking for a broken test. With 0, <code>turbo run build &amp;&amp; echo DEPLOYED</code> printed DEPLOYED although nothing had been built. If you handle SIGTERM to clean up, finish by resetting the handler and sending the signal to yourself, or exit with 128 plus its number. <a href="/loadcap/tests-pass-but-none-ran/">More exit codes that mislead</a>.</p>
+
+<h2 id="checklist">In short, for a tool that stops builds</h2>
+<ol>
+<li>Start each build in a session or group of its own.</li>
+<li>Send SIGTERM to the group. Give it a few seconds.</li>
+<li>Ask whether the <em>group</em> is empty, not whether the leader has ended.</li>
+<li>If not, SIGKILL in a loop until it is, and only then <code>wait</code> for the leader.</li>
+<li>After a pause, look again and stop what still runs.</li>
+<li>Never count on a killed build to give something back: slots, lock files, temporary folders.</li>
+<li>Exit with 128 plus the signal number.</li>
+</ol>
+<p>A process that moves to a group of its own, as daemons do, escapes all of this. <a href="/loadcap/coding-agent-left-processes-running/">How to find what is left</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>We found this in our own tool. <a href="/loadcap/">loadcap</a> is a queue for builds of several terminals and coding agents, and its Pause and Stop sent one signal to the group. Now and then something ran on. Version 0.5.1 looks again after a pause and after a stop. If you do not stop builds from a program of your own, you need neither loadcap nor this page: press Ctrl+C, and look once if something is still busy.</p>
+</section>
+<p class="meta">Measured on 30 December 2026 on one Mac (M5 Pro, 18 cores, macOS 27.2.1) that was busy with other work, at a load of 5 to 38. On an idle computer the numbers will differ, because this is about timing. Nothing was run on Linux. Programs: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/lost_signals.c">signals</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/lost_tokens.py">tokens</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/exit_codes.py">exit codes</a>. Raw results: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/lost-signals-20261230.txt">signals</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/lost-tokens-20261230.json">tokens</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/exit-codes-20261230.json">exit codes</a>. AI helped write the programs and this page.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

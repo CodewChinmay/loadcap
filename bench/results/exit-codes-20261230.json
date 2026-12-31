@@ -1,0 +1,682 @@
+{
+ "system": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+ "date": "2026-12-31",
+ "tools": {
+  "cargo test": {
+   "version": "cargo 1.99.1 (5f94df478 2026-08-27)",
+   "passes": {
+    "command": "cargo test",
+    "exit": 0,
+    "output": "   Compiling demo v0.1.0 (FOLDER/rs)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.53s\n     Running unittests src/lib.rs (target/debug/deps/demo-59057b3862d00620)\n\nrunning 2 tests\ntest tests::adds ... ok\ntest tests::slow ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n   Doc-tests demo\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n"
+   },
+   "fails": {
+    "command": "cargo test",
+    "exit": 101,
+    "output": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s\n     Running unittests src/lib.rs (target/debug/deps/demo-59057b3862d00620)\n\nrunning 2 tests\ntest tests::slow ... ok\ntest tests::adds ... FAILED\n\nfailures:\n\n---- tests::adds stdout ----\n\nthread 'tests::adds' (34212592) panicked at src/lib.rs:4:17:\nassertion `left == right` failed\n  left: 2\n right: 3\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    tests::adds\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--lib`\n"
+   },
+   "no such": {
+    "command": "cargo test nosuchtest",
+    "exit": 0,
+    "output": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s\n     Running unittests src/lib.rs (target/debug/deps/demo-59057b3862d00620)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n"
+   },
+   "no file": {
+    "command": "cargo test --test nosuchfile",
+    "exit": 101,
+    "output": "error: no test target named `nosuchfile` in default-run packages\n"
+   },
+   "killed": {
+    "command": "cargo test",
+    "exit": 101,
+    "output": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s\n     Running unittests src/lib.rs (target/debug/deps/demo-59057b3862d00620)\n\nrunning 2 tests\ntest tests::adds ... ok\nerror: test failed, to rerun pass `--lib`\n\nCaused by:\n  process didn't exit successfully: `FOLDER/rs/target/debug/deps/demo-59057b3862d00620` (signal: 9, SIGKILL: kill)\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   },
+   "stopped": {
+    "command": "cargo test",
+    "exit": -15,
+    "output": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s\n     Running unittests src/lib.rs (target/debug/deps/demo-59057b3862d00620)\n\nrunning 2 tests\ntest tests::adds ... ok\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "go test": {
+   "version": "go version go1.27.5 darwin/arm64",
+   "passes": {
+    "command": "go test ./...",
+    "exit": 0,
+    "output": "ok  \tdemo\t0.090s\n"
+   },
+   "fails": {
+    "command": "go test ./...",
+    "exit": 1,
+    "output": "--- FAIL: TestAdds (0.00s)\n    demo_test.go:12: on purpose\nFAIL\nFAIL\tdemo\t0.072s\nFAIL\n"
+   },
+   "no such": {
+    "command": "go test -run NoSuchTest ./...",
+    "exit": 0,
+    "output": "ok  \tdemo\t0.050s [no tests to run]\n"
+   },
+   "no file": {
+    "command": "go test ./nosuchfolder",
+    "exit": 1,
+    "output": "# ./nosuchfolder\nstat FOLDER/go/nosuchfolder: directory not found\nFAIL\t./nosuchfolder [setup failed]\nFAIL\n"
+   },
+   "killed": {
+    "command": "go test ./...",
+    "exit": 1,
+    "output": "signal: killed\nFAIL\tdemo\t1.097s\nFAIL\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   },
+   "stopped": {
+    "command": "go test ./...",
+    "exit": -15,
+    "output": "",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "swift test": {
+   "version": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+   "passes": {
+    "command": "swift test --disable-sandbox",
+    "exit": 0,
+    "output": "Building for debugging...\n[Planning deferred tasks]\n[16\u2009/\u200939]\n[17\u2009/\u200940] Demo\n[21\u2009/\u200944] Demo\n[34\u2009/\u200945] DemoTests-product\n[43\u2009/\u2009114]\n[53\u2009/\u2009114]\n[56\u2009/\u2009114]\n[64\u2009/\u2009114]\n[68\u2009/\u2009114]\n[73\u2009/\u2009114]\n[78\u2009/\u2009114]\n[79\u2009/\u2009114]\n[91\u2009/\u2009114]\n[94\u2009/\u2009114]\n[96\u2009/\u2009114]\n[99\u2009/\u2009114]\n[100\u2009/\u2009114]\n[103\u2009/\u2009114] DemoTests-product\n[108\u2009/\u2009114] DemoTests-product\n[110\u2009/\u2009114] DemoTests-product\nBuild complete! (5.29 sec)\nTest Suite 'All tests' started at 2026-12-30 20:07:24.216.\nTest Suite 'DemoTests.xctest' started at 2026-12-30 20:07:24.216.\nTest Suite 'DemoTests' started at 2026-12-30 20:07:24.216.\nTest Case '-[DemoTests.DemoTests testAdds]' started.\nTest Case '-[DemoTests.DemoTests testAdds]' passed (0.000 seconds).\nTest Case '-[DemoTests.DemoTests testSlow]' started.\nTest Case '-[DemoTests.DemoTests testSlow]' passed (0.000 seconds).\nTest Suite 'DemoTests' passed at 2026-12-30 20:07:24.217.\n\t Executed 2 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds\nTest Suite 'DemoTests.xctest' passed at 2026-12-30 20:07:24.217.\n\t Executed 2 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds\nTest Suite 'All tests' passed at 2026-12-30 20:07:24.217.\n\t Executed 2 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds\n\u25c7 Test run started.\n\u21b3 Testing Library Version: 2503\n\u21b3 Target Platform: arm64e-apple-macos14.0\n\u25c7 Test newStyle() started.\n\u2714 Test newStyle() passed after 0.001 seconds.\n\u2714 Test run with 1 test in 0 suites passed after 0.001 seconds.\n"
+   },
+   "fails": {
+    "command": "swift test --disable-sandbox",
+    "exit": 1,
+    "output": "Building for debugging...\nBuild complete! (0.15 sec)\nTest Suite 'All tests' started at 2026-12-30 20:07:25.351.\nTest Suite 'DemoTests.xctest' started at 2026-12-30 20:07:25.351.\nTest Suite 'DemoTests' started at 2026-12-30 20:07:25.351.\nTest Case '-[DemoTests.DemoTests testAdds]' started.\nFOLDER/swift/Tests/DemoTests/DemoTests.swift:6: error: -[DemoTests.DemoTests testAdds] : XCTAssertNil failed: \"1\"\nTest Case '-[DemoTests.DemoTests testAdds]' failed (0.079 seconds).\nTest Case '-[DemoTests.DemoTests testSlow]' started.\nTest Case '-[DemoTests.DemoTests testSlow]' passed (0.000 seconds).\nTest Suite 'DemoTests' failed at 2026-12-30 20:07:25.431.\n\t Executed 2 tests, with 1 failure (0 unexpected) in 0.079 (0.079) seconds\nTest Suite 'DemoTests.xctest' failed at 2026-12-30 20:07:25.431.\n\t Executed 2 tests, with 1 failure (0 unexpected) in 0.079 (0.079) seconds\nTest Suite 'All tests' failed at 2026-12-30 20:07:25.431.\n\t Executed 2 tests, with 1 failure (0 unexpected) in 0.079 (0.080) seconds\n\u25c7 Test run started.\n\u21b3 Testing Library Version: 2503\n\u21b3 Target Platform: arm64e-apple-macos14.0\n\u25c7 Test newStyle() started.\n\u2714 Test newStyle() passed after 0.001 seconds.\n\u2714 Test run with 1 test in 0 suites passed after 0.001 seconds.\nNote: Some test targets reported failures:\n  - DemoTests (XCTest)\n"
+   },
+   "no such": {
+    "command": "swift test --disable-sandbox --filter nosuchtest",
+    "exit": 0,
+    "output": "Building for debugging...\nBuild complete! (0.15 sec)\nwarning: No matching test cases were run\n"
+   },
+   "killed": {
+    "command": "swift test --disable-sandbox",
+    "exit": 1,
+    "output": "Building for debugging...\nBuild complete! (0.15 sec)\nTest Suite 'All tests' started at 2026-12-30 20:07:27.480.\nTest Suite 'DemoTests.xctest' started at 2026-12-30 20:07:27.481.\nTest Suite 'DemoTests' started at 2026-12-30 20:07:27.481.\nTest Case '-[DemoTests.DemoTests testAdds]' started.\nTest Case '-[DemoTests.DemoTests testAdds]' passed (0.000 seconds).\nTest Case '-[DemoTests.DemoTests testSlow]' started.\n\u25c7 Test run started.\n\u21b3 Testing Library Version: 2503\n\u21b3 Target Platform: arm64e-apple-macos14.0\n\u25c7 Test newStyle() started.\n\u2714 Test newStyle() passed after 0.001 seconds.\n\u2714 Test run with 1 test in 0 suites passed after 0.001 seconds.\nNote: Some test targets reported failures:\n  - DemoTests (XCTest)\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   },
+   "stopped": {
+    "command": "swift test --disable-sandbox",
+    "exit": -15,
+    "output": "Building for debugging...\nBuild complete! (0.15 sec)\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "pytest": {
+   "version": "pytest 9.2.0",
+   "passes": {
+    "command": "python -m pytest -q -p no:cacheprovider",
+    "exit": 0,
+    "output": "..                                                                       [100%]\n2 passed in 0.00s\n"
+   },
+   "fails": {
+    "command": "python -m pytest -q -p no:cacheprovider",
+    "exit": 1,
+    "output": "F.                                                                       [100%]\n=================================== FAILURES ===================================\n________________________________ Demo.test_adds ________________________________\n\nself = <test_demo.Demo testMethod=test_adds>\n\n    def test_adds(self):\n>       self.assertFalse(os.environ.get(\"FAIL\"))\nE       AssertionError: '1' is not false\n\ntest_demo.py:8: AssertionError\n=========================== short test summary info ============================\nFAILED test_demo.py::Demo::test_adds - AssertionError: '1' is not false\n1 failed, 1 passed in 0.01s\n"
+   },
+   "no such": {
+    "command": "python -m pytest -q -p no:cacheprovider -k nosuchtest",
+    "exit": 5,
+    "output": "\n2 deselected in 0.00s\n"
+   },
+   "no file": {
+    "command": "python -m pytest -q -p no:cacheprovider nosuchfile.py",
+    "exit": 4,
+    "output": "ERROR: file or directory not found: nosuchfile.py\n\n\nno tests ran in 0.00s\n"
+   },
+   "killed": {
+    "command": "python -m pytest -q -p no:cacheprovider",
+    "exit": -9,
+    "output": ".",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2,
+    "was the tool itself": true
+   },
+   "stopped": {
+    "command": "python -m pytest -q -p no:cacheprovider",
+    "exit": -15,
+    "output": ".",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "pytest -n 2": {
+   "version": "xdist 3.9.0",
+   "passes": {
+    "command": "python -m pytest -q -p no:cacheprovider -n 2",
+    "exit": 0,
+    "output": "bringing up nodes...\nbringing up nodes...\n\n..                                                                       [100%]\n2 passed in 0.12s\n"
+   },
+   "fails": {
+    "command": "python -m pytest -q -p no:cacheprovider -n 2",
+    "exit": 1,
+    "output": "bringing up nodes...\nbringing up nodes...\n\n.F                                                                       [100%]\n=================================== FAILURES ===================================\n________________________________ Demo.test_adds ________________________________\n[gw0] darwin -- Python 3.13.18 WORK/venv/bin/python\n\nself = <test_demo.Demo testMethod=test_adds>\n\n    def test_adds(self):\n>       self.assertFalse(os.environ.get(\"FAIL\"))\nE       AssertionError: '1' is not false\n\ntest_demo.py:8: AssertionError\n=========================== short test summary info ============================\nFAILED test_demo.py::Demo::test_adds - AssertionError: '1' is not false\n1 failed, 1 passed in 0.12s\n"
+   },
+   "no such": {
+    "command": "python -m pytest -q -p no:cacheprovider -n 2 -k nosuchtest",
+    "exit": 5,
+    "output": "bringing up nodes...\nbringing up nodes...\n\n\nno tests ran in 0.12s\n"
+   },
+   "no file": {
+    "command": "python -m pytest -q -p no:cacheprovider -n 2 nosuchfile.py",
+    "exit": 4,
+    "output": "ERROR: file or directory not found: nosuchfile.py\n\nbringing up nodes...\n\nno tests ran in 0.13s\n"
+   },
+   "killed": {
+    "command": "python -m pytest -q -p no:cacheprovider -n 2",
+    "exit": 1,
+    "output": "bringing up nodes...\nbringing up nodes...\n\n.[gw1] node down: Not properly terminated\nF                                                                        [100%]\n=================================== FAILURES ===================================\n_________________________________ test_demo.py _________________________________\n[gw1] darwin -- Python 3.13.18 WORK/venv/bin/python\nworker 'gw1' crashed while running 'test_demo.py::Demo::test_slow'\n=========================== short test summary info ============================\nFAILED test_demo.py::Demo::test_slow - worker 'gw1' crashed while running 'test_demo.py::Demo::test_slow'\n1 failed, 1 passed in 1.25s\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   },
+   "stopped": {
+    "command": "python -m pytest -q -p no:cacheprovider -n 2",
+    "exit": -15,
+    "output": "bringing up nodes...\nbringing up nodes...\n\n.",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "unittest": {
+   "version": "Python 3.13.18",
+   "passes": {
+    "command": "python -m unittest",
+    "exit": 0,
+    "output": "..\n----------------------------------------------------------------------\nRan 2 tests in 0.000s\n\nOK\n"
+   },
+   "fails": {
+    "command": "python -m unittest",
+    "exit": 1,
+    "output": "F.\n======================================================================\nFAIL: test_adds (test_demo.Demo.test_adds)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"FOLDER/py/test_demo.py\", line 8, in test_adds\n    self.assertFalse(os.environ.get(\"FAIL\"))\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: '1' is not false\n\n----------------------------------------------------------------------\nRan 2 tests in 0.000s\n\nFAILED (failures=1)\n"
+   },
+   "no such": {
+    "command": "python -m unittest -k nosuchtest",
+    "exit": 5,
+    "output": "\n----------------------------------------------------------------------\nRan 0 tests in 0.000s\n\nNO TESTS RAN\n"
+   },
+   "no file": {
+    "command": "python -m unittest nosuchfile",
+    "exit": 1,
+    "output": "E\n======================================================================\nERROR: nosuchfile (unittest.loader._FailedTest.nosuchfile)\n----------------------------------------------------------------------\nImportError: Failed to import test module: nosuchfile\nTraceback (most recent call last):\n  File \"HOME/.local/share/uv/python/cpython-3.13.18-macos-aarch64-none/lib/python3.13/unittest/loader.py\", line 141, in loadTestsFromName\n    module = __import__(module_name)\nModuleNotFoundError: No module named 'nosuchfile'\n\n\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nFAILED (errors=1)\n"
+   },
+   "killed": {
+    "command": "python -m unittest",
+    "exit": -9,
+    "output": ".",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2,
+    "was the tool itself": true
+   },
+   "stopped": {
+    "command": "python -m unittest",
+    "exit": -15,
+    "output": ".",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "jest": {
+   "version": "30.5.2",
+   "passes": {
+    "command": "jest",
+    "exit": 0,
+    "output": "PASS ./demo.test.js\nPASS ./other.test.js\n\nTest Suites: 2 passed, 2 total\nTests:       3 passed, 3 total\nSnapshots:   0 total\nTime:        0.132 s, estimated 1 s\nRan all test suites.\n"
+   },
+   "fails": {
+    "command": "jest",
+    "exit": 1,
+    "output": "FAIL ./demo.test.js\n  \u25cf adds\n\n    expect(received).toBeUndefined()\n\n    Received: \"1\"\n\n      3 |   if (process.env.MARK) { require('fs').writeFileSync(process.env.MARK, String(process.pid)); await new Promise(r => setTimeout(r, 30000)); }\n      4 | };\n    > 5 | test('adds', () => { expect(process.env.FAIL).toBeUndefined(); });\n        |                                               ^\n      6 | test('slow', wait, 60000);\n      7 |\n\n      at Object.toBeUndefined (demo.test.js:5:47)\n\nPASS ./other.test.js\n\nTest Suites: 1 failed, 1 passed, 2 total\nTests:       1 failed, 2 passed, 3 total\nSnapshots:   0 total\nTime:        0.086 s, estimated 1 s\nRan all test suites.\n"
+   },
+   "no such": {
+    "command": "jest -t nosuchtest",
+    "exit": 0,
+    "output": "\nTest Suites: 2 skipped, 0 of 2 total\nTests:       3 skipped, 3 total\nSnapshots:   0 total\nTime:        0.074 s, estimated 1 s\nRan all test suites with tests matching \"nosuchtest\".\n"
+   },
+   "no file": {
+    "command": "jest nosuchfile",
+    "exit": 1,
+    "output": "No tests found, exiting with code 1\nRun with `--passWithNoTests` to exit with code 0\nIn FOLDER/js/jest\n  3 files checked.\n  testMatch: **/__tests__/**/*.?([mc])[jt]s?(x), **/?(*.)+(spec|test).?([mc])[jt]s?(x) - 2 matches\n  testPathIgnorePatterns: /node_modules/ - 3 matches\n  testRegex:  - 0 matches\nPattern: nosuchfile - 0 matches\n"
+   },
+   "killed": {
+    "command": "jest",
+    "exit": -9,
+    "output": "",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2,
+    "was the tool itself": true
+   },
+   "stopped": {
+    "command": "jest",
+    "exit": -15,
+    "output": "",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "vitest run": {
+   "version": "vitest/5.1.2 darwin-arm64 node-v24.22.2",
+   "passes": {
+    "command": "vitest run",
+    "exit": 0,
+    "output": "\n RUN  v5.1.2 FOLDER/js/vitest\n\n \u2713 demo.test.mjs (2 tests) 1ms\n\n Test Files  1 passed (1)\n      Tests  2 passed (2)\n   Start at  20:07:46\n   Duration  65ms (import 48%, transform 22%, worker 19%, tests 11%)\n\n"
+   },
+   "fails": {
+    "command": "vitest run",
+    "exit": 1,
+    "output": "\n RUN  v5.1.2 FOLDER/js/vitest\n\n \u276f demo.test.mjs (2 tests | 1 failed) 2ms\n   \u00d7 adds 2ms\n   \u2713 slow 0ms\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af Failed Tests 1 \u23af\u23af\u23af\u23af\u23af\u23af\u23af\n\n FAIL  demo.test.mjs > adds\nAssertionError: expected '1' to be undefined\n\n- Expected:\nundefined\n\n+ Received:\n\"1\"\n\n \u276f demo.test.mjs:8:47\n      6|   if (process.env.MARK) { require('fs').writeFileSync(process.env.MARK\u2026\n      7| };\n      8| test('adds', () => { expect(process.env.FAIL).toBeUndefined(); });\n       |                                               ^\n      9| test('slow', wait, 60000);\n     10|\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af[1/1]\u23af\n\n\n Test Files  1 failed (1)\n      Tests  1 failed | 1 passed (2)\n   Start at  20:07:46\n   Duration  59ms (import 39%, tests 27%, transform 19%, worker 14%, environment 1%)\n\n"
+   },
+   "no such": {
+    "command": "vitest run -t nosuchtest",
+    "exit": 0,
+    "output": "\n RUN  v5.1.2 FOLDER/js/vitest\n\n \u2193 demo.test.mjs (2 tests | 2 skipped)\n\n Test Files  1 skipped (1)\n      Tests  2 skipped (2)\n   Start at  20:07:47\n   Duration  54ms (import 54%, transform 25%, worker 20%, environment 1%)\n\n"
+   },
+   "no file": {
+    "command": "vitest run nosuchfile",
+    "exit": 1,
+    "output": "\n RUN  v5.1.2 FOLDER/js/vitest\n\nNo test files found, exiting with code 1\n\nfilter: nosuchfile\ninclude: **/*.{test,spec}.?(c|m)[jt]s?(x)\nexclude:  **/node_modules/**, **/.git/**\n\n"
+   },
+   "killed": {
+    "command": "vitest run",
+    "exit": 1,
+    "output": "\n RUN  v5.1.2 FOLDER/js/vitest\n\n\u23af\u23af\u23af\u23af\u23af\u23af Unhandled Errors \u23af\u23af\u23af\u23af\u23af\u23af\n\nVitest caught 1 unhandled error during the test run.\nThis might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.\n\n\u23af\u23af\u23af\u23af\u23af\u23af Unhandled Error \u23af\u23af\u23af\u23af\u23af\u23af\u23af\nError: [vitest-pool]: Worker forks emitted error.\n \u276f EventEmitter.onTaskError ../node_modules/vitest/dist/chunks/index.6pLw0FLK.js:6033:21\n \u276f EventEmitter.emit node:events:514:28\n \u276f ChildProcess.emitUnexpectedExit ../node_modules/vitest/dist/chunks/index.6pLw0FLK.js:5449:22\n \u276f ChildProcess.emit node:events:526:24\n \u276f ChildProcess._handle.onexit node:internal/child_process:324:12\n\nCaused by: Error: Worker exited unexpectedly with signal SIGKILL during started state while running test file FOLDER/js/vitest/demo.test.mjs\n \u276f ChildProcess.emitUnexpectedExit ../node_modules/vitest/dist/chunks/index.6pLw0FLK.js:5447:33\n \u276f ChildProcess.emit node:events:526:24\n \u276f ChildProcess._handle.onexit node:internal/child_process:324:12\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\n\n\n Test Files   (1)\n      Tests  1 passed (2)\n     Errors  1 error\n   Start at  20:07:47\n   Duration  1.12s (import 54%, transform 25%, worker 20%, environment 1%)\n\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   },
+   "stopped": {
+    "command": "vitest run",
+    "exit": 143,
+    "output": "\n RUN  v5.1.2 FOLDER/js/vitest\n\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "mocha": {
+   "version": "12.0.3",
+   "passes": {
+    "command": "mocha test.js",
+    "exit": 0,
+    "output": "\n\n  \u2714 adds\n  \u2714 slow\n\n  2 passing (1ms)\n\n"
+   },
+   "fails": {
+    "command": "mocha test.js",
+    "exit": 1,
+    "output": "\n\n  1) adds\n  \u2714 slow\n\n  1 passing (2ms)\n  1 failing\n\n  1) adds:\n\n      AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:\n\n  assert(!process.env.FAIL)\n\n      + expected - actual\n\n      -false\n      +true\n      \n      at Context.<anonymous> (test.js:6:20)\n      at process.processImmediate (node:internal/timers:574:21)\n\n\n\n"
+   },
+   "no such": {
+    "command": "mocha test.js -g nosuchtest",
+    "exit": 0,
+    "output": "\n\n  0 passing (0ms)\n\n"
+   },
+   "no file": {
+    "command": "mocha nosuchfile.js",
+    "exit": 1,
+    "output": "Error: No test files found: \"nosuchfile.js\"\n"
+   },
+   "killed": {
+    "command": "mocha test.js",
+    "exit": -9,
+    "output": "\n\n  \u2714 adds\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2,
+    "was the tool itself": true
+   },
+   "stopped": {
+    "command": "mocha test.js",
+    "exit": -15,
+    "output": "\n\n  \u2714 adds\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "mocha --fail-zero": {
+   "version": "12.0.3",
+   "passes": {
+    "command": "mocha --fail-zero test.js",
+    "exit": 0,
+    "output": "\n\n  \u2714 adds\n  \u2714 slow\n\n  2 passing (0ms)\n\n"
+   },
+   "fails": {
+    "command": "mocha --fail-zero test.js",
+    "exit": 1,
+    "output": "\n\n  1) adds\n  \u2714 slow\n\n  1 passing (2ms)\n  1 failing\n\n  1) adds:\n\n      AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:\n\n  assert(!process.env.FAIL)\n\n      + expected - actual\n\n      -false\n      +true\n      \n      at Context.<anonymous> (test.js:6:20)\n      at process.processImmediate (node:internal/timers:574:21)\n\n\n\n"
+   },
+   "no such": {
+    "command": "mocha --fail-zero test.js -g nosuchtest",
+    "exit": 1,
+    "output": "\n\n  0 passing (0ms)\n\n"
+   },
+   "no file": {
+    "command": "mocha --fail-zero nosuchfile.js",
+    "exit": 1,
+    "output": "Error: No test files found: \"nosuchfile.js\"\n"
+   },
+   "killed": {
+    "command": "mocha --fail-zero test.js",
+    "exit": -9,
+    "output": "\n\n  \u2714 adds\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2,
+    "was the tool itself": true
+   },
+   "stopped": {
+    "command": "mocha --fail-zero test.js",
+    "exit": -15,
+    "output": "\n\n  \u2714 adds\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "node --test": {
+   "version": "v24.22.2",
+   "passes": {
+    "command": "node --test",
+    "exit": 0,
+    "output": "\u2714 adds (0.262334ms)\n\u2714 slow (0.049334ms)\n\u2139 tests 2\n\u2139 suites 0\n\u2139 pass 2\n\u2139 fail 0\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 33.114625\n"
+   },
+   "fails": {
+    "command": "node --test",
+    "exit": 1,
+    "output": "\u2716 adds (2.031625ms)\n\u2714 slow (0.0705ms)\n\u2139 tests 2\n\u2139 suites 0\n\u2139 pass 1\n\u2139 fail 1\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 34.754917\n\n\u2716 failing tests:\n\ntest at demo.test.js:7:1\n\u2716 adds (2.031625ms)\n  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:\n  \n    assert(!process.env.FAIL)\n  \n      at TestContext.<anonymous> (FOLDER/js/node/demo.test.js:7:22)\n      at Test.runInAsyncScope (node:async_hooks:227:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.start (node:internal/test_runner/test:1262:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: false,\n    expected: true,\n    operator: '==',\n    diff: 'simple'\n  }\n"
+   },
+   "no such": {
+    "command": "node --test --test-name-pattern nosuchtest",
+    "exit": 0,
+    "output": "\u2714 demo.test.js (27.570834ms)\n\u2139 tests 1\n\u2139 suites 0\n\u2139 pass 1\n\u2139 fail 0\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 31.803541\n"
+   },
+   "no file": {
+    "command": "node --test nosuchfile.js",
+    "exit": 1,
+    "output": "Could not find 'nosuchfile.js'\n"
+   },
+   "killed": {
+    "command": "node --test",
+    "exit": 1,
+    "output": "\u2714 adds (0.250584ms)\n\u2716 demo.test.js (1093.300375ms)\n\u2139 tests 2\n\u2139 suites 0\n\u2139 pass 1\n\u2139 fail 1\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 1098.193333\n\n\u2716 failing tests:\n\ntest at demo.test.js:1:1\n\u2716 demo.test.js (1093.300375ms)\n  'test failed'\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   },
+   "stopped": {
+    "command": "node --test",
+    "exit": 1,
+    "output": "\u2714 adds (0.276084ms)\n\nInterrupted while running:\n\n\u26a0 demo.test.js (demo.test.js:1:1)\n\u2716 demo.test.js (1076.697125ms)\n\u2139 tests 2\n\u2139 suites 0\n\u2139 pass 1\n\u2139 fail 0\n\u2139 cancelled 1\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 1080.682125\n\n\u2716 failing tests:\n\ntest at demo.test.js:1:1\n\u2716 demo.test.js (1076.697125ms)\n  'Promise resolution is still pending but the event loop has already resolved'\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "bun test": {
+   "version": "1.5.0",
+   "passes": {
+    "command": "bun test",
+    "exit": 0,
+    "output": "bun test v1.5.0 (9749a871a)\n\ndemo.test.js:\n(pass) adds [0.40ms]\n(pass) slow [1.20ms]\n\n 2 pass\n 0 fail\n 1 expect() calls\nRan 2 tests across 1 file. [30.00ms]\n"
+   },
+   "fails": {
+    "command": "bun test",
+    "exit": 1,
+    "output": "bun test v1.5.0 (9749a871a)\n\ndemo.test.js:\n1 | import { test, expect } from 'bun:test';\n2 | \n3 | const wait = async () => {\n4 |   if (process.env.MARK) { require('fs').writeFileSync(process.env.MARK, String(process.pid)); await new Promise(r => setTimeout(r, 30000)); }\n5 | };\n6 | test('adds', () => { expect(process.env.FAIL).toBeUndefined(); });\n                                                  ^\nerror: expect(received).toBeUndefined()\n\nReceived: \"1\"\n\n      at <anonymous> (FOLDER/js/bun/demo.test.js:6:47)\n(fail) adds [3.85ms]\n(pass) slow [0.09ms]\n\n 1 pass\n 1 fail\n 1 expect() calls\nRan 2 tests across 1 file. [8.00ms]\n"
+   },
+   "no such": {
+    "command": "bun test -t nosuchtest",
+    "exit": 1,
+    "output": "bun test v1.5.0 (9749a871a)\n\ndemo.test.js:\n\nerror: regex \"nosuchtest\" matched 0 tests. Searched 1 file (skipping 2 tests) [7.00ms]\n"
+   },
+   "no file": {
+    "command": "bun test nosuchfile",
+    "exit": 1,
+    "output": "bun test v1.5.0 (9749a871a)\nThe following filters did not match any test files:\n nosuchfile\n1 files were searched [3.00ms]\n\nnote: Tests need \".test\", \"_test_\", \".spec\" or \"_spec_\" in the filename (ex: \"MyApp.test.ts\")\n\nLearn more about bun test: https://bun.com/docs/cli/test\n"
+   },
+   "killed": {
+    "command": "bun test",
+    "exit": -9,
+    "output": "bun test v1.5.0 (9749a871a)\n\ndemo.test.js:\n(pass) adds [0.06ms]\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2,
+    "was the tool itself": true
+   },
+   "stopped": {
+    "command": "bun test",
+    "exit": -15,
+    "output": "bun test v1.5.0 (9749a871a)\n\ndemo.test.js:\n(pass) adds [0.07ms]\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "playwright test": {
+   "version": "Version 1.66.1",
+   "passes": {
+    "command": "playwright test",
+    "exit": 0,
+    "output": "\nRunning 2 tests using 1 worker\n(node:86574) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.\n(Use `node --trace-warnings ...` to show where the warning was created)\n\u00b7\u00b7\n  2 passed (167ms)\n"
+   },
+   "fails": {
+    "command": "playwright test",
+    "exit": 1,
+    "output": "\nRunning 2 tests using 1 worker\n(node:86576) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.\n(Use `node --trace-warnings ...` to show where the warning was created)\nF(node:86577) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.\n(Use `node --trace-warnings ...` to show where the warning was created)\n\u00b7\n\n  1) demo.spec.js:6:1 \u203a adds \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\n    Error: expect(received).toBeUndefined()\n\n    Received: \"1\"\n\n      4 |   if (process.env.MARK) { require('fs').writeFileSync(process.env.MARK, String(process.pid)); await new Promise(r => setTimeout(r, 30000)); }\n      5 | };\n    > 6 | test('adds', () => { expect(process.env.FAIL).toBeUndefined(); });\n        |                                               ^\n      7 | test('slow', async () => { test.setTimeout(60000); await wait(); });\n      8 |\n        at FOLDER/js/playwright/demo.spec.js:6:47\n\n    Error Context: test-results/demo-adds/error-context.md\n\n  1 failed\n    demo.spec.js:6:1 \u203a adds \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n  1 passed (314ms)\n"
+   },
+   "no such": {
+    "command": "playwright test -g nosuchtest",
+    "exit": 1,
+    "output": "\nError: No tests found\n\n\n"
+   },
+   "no file": {
+    "command": "playwright test nosuchfile",
+    "exit": 1,
+    "output": "\nError: No tests found.\nMake sure that arguments are regular expressions matching test files.\nYou may need to escape symbols like \"$\" or \"*\" and quote the arguments.\n\n\n"
+   },
+   "killed": {
+    "command": "playwright test",
+    "exit": 1,
+    "output": "\nRunning 2 tests using 1 worker\n(node:86581) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.\n(Use `node --trace-warnings ...` to show where the warning was created)\n\u00b7F\n\n  1) demo.spec.js:7:1 \u203a slow \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\n    Error: worker process exited unexpectedly (code=null, signal=SIGKILL)\n\n  1 failed\n    demo.spec.js:7:1 \u203a slow \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n  1 passed (1.2s)\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   },
+   "stopped": {
+    "command": "playwright test",
+    "exit": -15,
+    "output": "\nRunning 2 tests using 1 worker\n(node:86583) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.\n(Use `node --trace-warnings ...` to show where the warning was created)\n\u00b7",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "npm run": {
+   "version": "11.19.1",
+   "passes": {
+    "command": "npm run build",
+    "exit": 0,
+    "output": "\n> build\n> node ../build.js\n\nbuilt\n"
+   },
+   "fails": {
+    "command": "npm run build",
+    "exit": 3,
+    "output": "\n> build\n> node ../build.js\n\n"
+   },
+   "killed": {
+    "command": "npm run build",
+    "exit": -9,
+    "output": "\n> build\n> node ../build.js\n\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   },
+   "stopped": {
+    "command": "npm run build",
+    "exit": -15,
+    "output": "\n> build\n> node ../build.js\n\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "turbo run": {
+   "version": "2.11.18",
+   "passes": {
+    "command": "turbo run build",
+    "exit": 0,
+    "output": " WARNING  No locally installed `turbo` found in your repository. Using globally installed version (2.11.18). Using a specified version in your repository will result in more predictable behavior.\n\n   \u2022 Packages in scope: a\n   \u2022 Running build in 1 package\n   \u2022 Remote caching disabled\n\na:build: cache bypass, force executing 4f5fa814541b3ddb\na:build: \na:build: > a@1.0.0 build\na:build: > node ../../../build.js\na:build: \na:build: built\n\n Tasks:    1 successful, 1 total\nCached:    0 cached, 1 total\n  Time:    130ms \n\n"
+   },
+   "fails": {
+    "command": "turbo run build",
+    "exit": 3,
+    "output": " WARNING  No locally installed `turbo` found in your repository. Using globally installed version (2.11.18). Using a specified version in your repository will result in more predictable behavior.\n\n   \u2022 Packages in scope: a\n   \u2022 Running build in 1 package\n   \u2022 Remote caching disabled\n\na:build: cache bypass, force executing 4f5fa814541b3ddb\na:build: \na:build: > a@1.0.0 build\na:build: > node ../../../build.js\na:build: \na:build: npm error Lifecycle script `build` failed with error:\na:build: npm error code 3\na:build: npm error path FOLDER/js/turbo/packages/a\na:build: npm error workspace a@1.0.0\na:build: npm error location FOLDER/js/turbo/packages/a\na:build: npm error command failed\na:build: npm error command sh -c node ../../../build.js\na#build:  ERROR  command (FOLDER/js/turbo/packages/a) HOME/.local/bin/npm run build exited (3)\n\n Tasks:    0 successful, 1 total\nCached:    0 cached, 1 total\n  Time:    113ms \nFailed:    a#build\n\n ERROR  run failed: command  exited (3)\n"
+   },
+   "killed": {
+    "command": "turbo run build",
+    "exit": 137,
+    "output": " WARNING  No locally installed `turbo` found in your repository. Using globally installed version (2.11.18). Using a specified version in your repository will result in more predictable behavior.\n\n   \u2022 Packages in scope: a\n   \u2022 Running build in 1 package\n   \u2022 Remote caching disabled\n\na:build: cache bypass, force executing 4f5fa814541b3ddb\na:build: \na:build: > a@1.0.0 build\na:build: > node ../../../build.js\na:build: \na#build:  ERROR  command (FOLDER/js/turbo/packages/a) HOME/.local/bin/npm run build exited (137)\n\n Tasks:    0 successful, 1 total\nCached:    0 cached, 1 total\n  Time:    1.147s \nFailed:    a#build\n\n ERROR  run failed: command  exited (137)\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   },
+   "stopped": {
+    "command": "turbo run build",
+    "exit": 0,
+    "output": " WARNING  No locally installed `turbo` found in your repository. Using globally installed version (2.11.18). Using a specified version in your repository will result in more predictable behavior.\n\n   \u2022 Packages in scope: a\n   \u2022 Running build in 1 package\n   \u2022 Remote caching disabled\n\na:build: cache bypass, force executing 4f5fa814541b3ddb\na:build: \na:build: > a@1.0.0 build\na:build: > node ../../../build.js\na:build: \nShutting down Turborepo tasks...\n\n Tasks:    0 successful, 1 total\nCached:    0 cached, 1 total\n  Time:    1.128s \n\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "pnpm -r run": {
+   "version": "11.29.2",
+   "passes": {
+    "command": "pnpm -r run build",
+    "exit": 0,
+    "output": "$ node ../../../build.js\nbuilt\n"
+   },
+   "fails": {
+    "command": "pnpm -r run build",
+    "exit": 3,
+    "output": "$ node ../../../build.js\n[WARN]  Local package.json exists, but node_modules missing, did you mean to install?\nFOLDER/js/pnpm/packages/a:\n[ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL] a@1.0.0 build: `node ../../../build.js`\nExit status 3\n"
+   },
+   "killed": {
+    "command": "pnpm -r run build",
+    "exit": 137,
+    "output": "$ node ../../../build.js\nsh: line 1: 86863 Killed: 9               node ../../../build.js\n[WARN]  Local package.json exists, but node_modules missing, did you mean to install?\nFOLDER/js/pnpm/packages/a:\n[ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL] a@1.0.0 build: `node ../../../build.js`\nExit status 137\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   },
+   "stopped": {
+    "command": "pnpm -r run build",
+    "exit": -15,
+    "output": "$ node ../../../build.js\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  },
+  "make": {
+   "version": "GNU Make 3.81",
+   "passes": {
+    "command": "make",
+    "exit": 0,
+    "output": "node ../js/build.js\nbuilt\n"
+   },
+   "fails": {
+    "command": "make",
+    "exit": 2,
+    "output": "node ../js/build.js\nmake: *** [all] Error 3\n"
+   },
+   "killed": {
+    "command": "make",
+    "exit": 2,
+    "output": "node ../js/build.js\nmake: *** [all] Killed: 9\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   },
+   "stopped": {
+    "command": "make",
+    "exit": -15,
+    "output": "node ../js/build.js\nmake: *** [all] Terminated: 15\n",
+    "reached the slow test": true,
+    "seconds until it ended": 0.2
+   }
+  }
+ },
+ "shell": {
+  "bash": [
+   {
+    "command": "sh tests.sh",
+    "exit": 1,
+    "output": "2 tests failed\n"
+   },
+   {
+    "command": "sh tests.sh | tail -5",
+    "exit": 0,
+    "output": "2 tests failed\n"
+   },
+   {
+    "command": "set -o pipefail; sh tests.sh | tail -5",
+    "exit": 1,
+    "output": "2 tests failed\n"
+   },
+   {
+    "command": "sh tests.sh | tee log",
+    "exit": 0,
+    "output": "2 tests failed\n"
+   },
+   {
+    "command": "sh tests.sh > log; tail -5 log",
+    "exit": 0,
+    "output": "2 tests failed\n"
+   },
+   {
+    "command": "sh tests.sh; echo finished",
+    "exit": 0,
+    "output": "2 tests failed\nfinished\n"
+   },
+   {
+    "command": "sh tests.sh | tail -5; echo \"code ${PIPESTATUS[0]}\"",
+    "exit": 0,
+    "output": "2 tests failed\ncode 1\n"
+   },
+   {
+    "command": "set -o pipefail; yes | head -1",
+    "exit": 141,
+    "output": "y\n"
+   }
+  ],
+  "zsh": [
+   {
+    "command": "sh tests.sh",
+    "exit": 1,
+    "output": "2 tests failed\n"
+   },
+   {
+    "command": "sh tests.sh | tail -5",
+    "exit": 0,
+    "output": "2 tests failed\n"
+   },
+   {
+    "command": "set -o pipefail; sh tests.sh | tail -5",
+    "exit": 1,
+    "output": "2 tests failed\n"
+   },
+   {
+    "command": "sh tests.sh | tee log",
+    "exit": 0,
+    "output": "2 tests failed\n"
+   },
+   {
+    "command": "sh tests.sh > log; tail -5 log",
+    "exit": 0,
+    "output": "2 tests failed\n"
+   },
+   {
+    "command": "sh tests.sh; echo finished",
+    "exit": 0,
+    "output": "2 tests failed\nfinished\n"
+   },
+   {
+    "command": "sh tests.sh | tail -5; echo \"code ${PIPESTATUS[0]}\"",
+    "exit": 0,
+    "output": "2 tests failed\ncode \n"
+   },
+   {
+    "command": "set -o pipefail; yes | head -1",
+    "exit": 141,
+    "output": "y\n"
+   }
+  ]
+ }
+}
