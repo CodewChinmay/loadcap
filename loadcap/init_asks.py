@@ -3,6 +3,7 @@
 Only a person at a terminal is asked. Agent files are the user's: No is the default, the files are named first, and an agent
 that already has something of loadcap is not brought up again."""
 import os
+import re
 import select
 import sys
 
@@ -53,6 +54,26 @@ def files(name):
     return out
 
 
+def _short(path):
+    home = os.path.expanduser("~")
+    return "~" + path[len(home):] if path.startswith(home + os.sep) else path
+
+
+# What agents.install and agent_hooks.install say about the files that the question has just named
+SAID = re.compile(r"\w+: (?:added|updated|installed) the loadcap (?:rules block|skill|hook) |Agents read these files when |To undo it: ")
+
+
+def after_yes(line):
+    """Their `say` after a yes: only what the person doesn't know yet, such as the names of the backups."""
+    if not SAID.match(line):
+        print(line)
+
+
+def called(names):
+    names = [NAMES[n] for n in names]
+    return " and ".join([", ".join(names[:-1])] * (len(names) > 1) + names[-1:])
+
+
 def _typed():
     """Has something been typed that nobody has read yet? Also a line without its Enter, which a terminal keeps to itself:
     after a "y" typed too early, Enter alone would be a yes. Nothing is read: it may be a pasted command, for the shell."""
@@ -98,21 +119,19 @@ def ask(say=print):
             names.remove(n)
     if not names:
         return []
-    called = [NAMES[n] for n in names]
-    called = " and ".join([", ".join(called[:-1])] * (len(called) > 1) + called[-1:])
     hooks = [n for n in names if n in agent_hooks.AGENTS]
     say("loadcap can also set up %s, so that heavy commands go through the queue: a short block of rules%s."
-        % (called, ", and a hook that queues the commands an agent forgets" if hooks else ""))
+        % (called(names), ", and a hook that queues the commands an agent forgets" if hooks else ""))
     say("This changes or creates (a file that is there is backed up first):")
     for n in names:
         for path, what in files(n):
-            say("  %-6s %s" % (what, path))
+            say("  %-6s %s" % (what, _short(path)))
     say("To undo it: loadcap agents uninstall %s" % " ".join("--" + n for n in names))
     sys.stdout.flush()
     if _typed():            # (while the list was printed: not an answer to it)
         return []
     try:
-        answer = input("Set up %s too? [y/N] " % called)
+        answer = input("Set up %s too? [y/N] " % called(names))
     except EOFError:        # (Ctrl-D)
         say("")
         answer = ""

@@ -98,7 +98,11 @@ def test_yes_sets_up_the_agents_that_are_here(home, answer):
     assert agent_hooks.installed("codex") and agent_hooks.installed("claude") and not (home / ".gemini").exists()
     # the files it named before the question are the ones it wrote (and the backup)
     named = set(re.findall(r"^  (?:rules|skill|hook) +(\S+)$", out.split("Set up Codex")[0], re.M))
-    assert named == {str(home / f) for f in tree(home) if ".loadcap-backup-" not in f}
+    assert named == {"~/" + f for f in tree(home) if ".loadcap-backup-" not in f}
+    # (and what the question has said isn't said again)
+    after = out.split("[y/N]")[1]
+    assert "Codex and Claude Code: set up\n" in after and ".codex/AGENTS.md.loadcap-backup-" in after
+    assert "added the loadcap" not in after and "undo" not in after and "/hooks" not in after and "new session" not in after
     # set up now: the next `init`, after an upgrade, has nothing to ask
     out, rc = init()
     assert QUESTION not in out and rc == 0

@@ -617,8 +617,9 @@ def cmd_agents(args):
     return _agent_hooks(names, "uninstall", quiet=not args.hooks)
 
 
-def _agent_hooks(names, action, quiet=False):
-    from . import agent_hooks
+def _agent_hooks(names, action, quiet=False, asked=False):
+    """asked: after the question of `loadcap init`, which has named the files, and whose check at the end says what is left to do."""
+    from . import agent_hooks, init_asks
     rc, done = 0, []
     for n in names:
         if n not in agent_hooks.AGENTS:
@@ -629,14 +630,16 @@ def _agent_hooks(names, action, quiet=False):
             continue
         try:
             if action == "install":
-                agent_hooks.install(n)
+                agent_hooks.install(n, say=init_asks.after_yes if asked else print)
                 done.append(n)
             else:
                 agent_hooks.uninstall(n, quiet=quiet)
         except agent_hooks.HookFileError as e:
             print("%s: hook not changed: %s" % (n, e), file=sys.stderr)
             rc = 1
-    if "codex" in done:
+    if asked and service.has_service():
+        return rc
+    if "codex" in done and not asked:
         from . import check
         trust = check.codex_trust_now()
         if trust == "off":
@@ -644,9 +647,10 @@ def _agent_hooks(names, action, quiet=False):
         elif trust != "trusted":        # (a hook that has not changed is still trusted)
             print("codex: the next time you start Codex it asks to review the hook: trust it (also under /hooks,\n"
                   "  or in the desktop app: Settings > Hooks). Until then Codex skips it.")
+    if "codex" in done:
         print("codex: in Codex's default sandbox, commands queue only while the coordinator runs: loadcap start (after an upgrade, first\n"
               "  loadcap shutdown)")
-    if "claude" in done:
+    if "claude" in done and not asked:
         print("claude: the hook works in new sessions; /hooks lists it")
     return rc
 
@@ -693,10 +697,13 @@ def cmd_init(args):
         names = init_asks.ask()
         hooks, t0 = bool(names), t0 + time.time() - asked       # (the time to think is not ours)
     if names:
-        agents.install(names)
-        if hooks and _agent_hooks(names, "install"):
+        said_yes = not args.agents
+        agents.install(names, say=init_asks.after_yes if said_yes else print)
+        if hooks and _agent_hooks(names, "install", asked=said_yes):
             print("\nThe agents' hook is not set up: see above. loadcap itself is.", file=sys.stderr)
             return 1
+        if said_yes:
+            print("%s: set up" % init_asks.called(names))
     elif ok and (found or not agents.detected()):       # (else all that are here have it)
         print("Agents use loadcap when their instructions say so. To add a short block of rules (`loadcap agents show`")
         print("prints it; a backup of each file is written first):")
