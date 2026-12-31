@@ -28,6 +28,7 @@ fan monitor and never asks a peer throttler. The runner also clears the job vari
 | `unit/` | CLI, agent rules installer, service files, start/stop safety, the sandbox queue and attacks on it, and `test_liveness.py`: the queue, the guard, pauses and stops on a simulated machine |
 | `order_sim.py` | by hand: the order of the queue, by age against agents that take turns, on many made-up mixes of jobs (`unit/test_order.py` runs a few) |
 | `claude_code.py` | by hand, and on Windows in `windows-agent.yml`: the hook in the real Claude Code, with a stand-in for the model (needs `claude` and `npm`; no login) |
+| `chaos.py` | by hand: real processes and real trouble, see below |
 | `codex_sandbox.py` | by hand only: `loadcap run` in the real sandbox of Codex CLI (needs `codex`; no login, no model) |
 
 ## On Windows
@@ -60,3 +61,18 @@ python tests/unit/liveness_sim.py --queue --seeds 0:200 --ticks 150      # who i
 Every suite runs on macOS and Linux. Checks of macOS-only mechanisms (background priority through
 `taskpolicy`, the private memory footprint) record the same decisions on Linux with the platform probe
 faked, and nothing is run for real.
+
+## Real trouble
+
+`chaos.py` does it with real processes: a coordinator of its own and real `loadcap run` commands whose jobs sleep. The coordinator is
+killed, frozen, restarted, upgraded, or dies between two writes to its database. The disk is full and the clock is set (both are stand-ins, in
+`chaos_site/`). `loadcap run` is killed, and jobs are paused, stopped and cancelled. In the end every command must have run once, with its own exit
+code, no more at once than allowed, and with the right entry in the history. It needs about a tenth of a core.
+
+```bash
+python tests/chaos.py --minutes 20
+python tests/chaos.py --seed 17                       # that trial again: the same choices, but real processes are never quite the same
+python tests/chaos.py --points                        # each signal at each step of `loadcap run` (40 seconds)
+git archive --prefix=old/ v0.6.0 loadcap | tar x      # and with an upgrade in the middle
+python tests/chaos.py --minutes 20 --before old
+```
