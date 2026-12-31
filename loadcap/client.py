@@ -52,7 +52,7 @@ control said paused or a hold was pending, or if it is missing, more than 10 min
 pause seen (until a control is read); else it trains with a warning event. A brand-new job may start without any
 control (a warning). A Mac job the coordinator lost (a reset) is registered again, and paused at once if it was held.
 The run id in the job file is adopted only by the same job (the same job id, or for cloud jobs the same job token,
-recorded as a fingerprint, never the token). The owner file records the writing process (pid, start time, host):
+recorded as a fingerprint, never the token), or by the next `loadcap run` when the run before ended without finish(). The owner file records the writing process (pid, start time, host):
 a second live process for the same run is refused unless allow_foreign.
 Pause: when the coordinator (or relay) asks, step() saves, reports `paused`, then blocks until resume
 (or, if asked to free memory / the Colab keep-warm window ends, saves and exits cleanly so the job
@@ -126,18 +126,19 @@ LONG_STEP_S = 180.0          # a step (time between two hooks) longer than this 
 RECENT_STEPS = 20            # the longest of the last RECENT_STEPS steps is the "longest recent step"
 KAGGLE_WORKING = "/kaggle/working"   # Kaggle's output dir: the next version sees it under KAGGLE_INPUT
 KAGGLE_INPUT = "/kaggle/input"
-OWNER_FILE = ".loadcap_owner.json"     # which run owns checkpoint_dir (item 83)
+OWNER_FILE = ".loadcap_owner.json"     # which run owns checkpoint_dir
 SPOOL_FILE = ".loadcap_spool.jsonl"    # the shared metrics spool of an older client.py (taken over only if all of it is this run's)
-SPOOL_FMT = ".loadcap_spool-%s.jsonl"  # cloud: metrics the relay could not take yet (J6), one spool per run (item 145)
+SPOOL_FMT = ".loadcap_spool-%s.jsonl"  # cloud: metrics the relay could not take yet, one spool per run
 SPOOL_MAX = 200 * 1024 * 1024
 SPOOL_BATCH = 4 * 1024 * 1024      # spooled bytes sent per round-trip (a few relay requests)
 CONTROL_RETRY_S = 120.0            # how long a failing first control read is retried before training (an existing job)
-CONTROL_STALE_S = 600.0            # a kept control older than this is not trained on without a new read (item 141)
-AUTH_HOLD = "waiting for its control"   # the hold of an existing job whose kept control can't be trusted (item 141)
-OLDER_HOLD = "older checkpoint"    # the hold of a restore below the control's min_restore_step (item 143)
+CONTROL_STALE_S = 600.0            # a kept control older than this is not trained on without a new read
+WITHOUT = ". Start it with `loadcap start`, or train without it: LOADCAP_OFFLINE=1"
+AUTH_HOLD = "waiting for its control"   # the hold of an existing job whose kept control can't be trusted
+OLDER_HOLD = "older checkpoint"    # the hold of a restore below the control's min_restore_step
 EVENTS_FILE = ".loadcap_events.jsonl"  # the shared events file of an older client.py (taken over only if all of it is this run's)
 EVENTS_FMT = ".loadcap_events-%s.jsonl"   # cloud: events the relay refused (its events list is full), sent later; per run
-COLAB_DRIVE = "/content/drive"     # where Colab mounts Google Drive: a released runtime keeps only what is there (item 144)
+COLAB_DRIVE = "/content/drive"     # where Colab mounts Google Drive: a released runtime keeps only what is there
 EVENTS_MAX = 1000                  # events kept waiting at most (the oldest go first, counted)
 MEM_METRICS = 5000                 # metrics held in memory between sends (cloud: more go to the disk spool)
 FLUSH_S = 120.0                    # finish(): how long undelivered metrics are retried before 'finished' is sent
@@ -148,6 +149,10 @@ _ctl = None
 
 def _now():
     return time.time()
+
+
+def _is_number(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
 def _finite(x):
@@ -181,17 +186,17 @@ def _item_size(m):
                           separators=(",", ":"), default=str))
 
 
-def _chunks(metrics, limit=RELAY_CHUNK):
-    """Split metrics into lists whose JSON stays below `limit` bytes. A metric too big for any relay item
+def _chunks(metrics):
+    """Split metrics into lists whose JSON stays below RELAY_CHUNK bytes. A metric too big for any relay item
     (over its 64 KB limit on its own) is dropped with a warning: the relay would drop it silently."""
     out, cur, size = [], [], 0
     for m in metrics:
         n = len(json.dumps(m, default=str)) + 2
-        if n > limit and _item_size(m) > RELAY_ITEM_MAX:
+        if n > RELAY_CHUNK and _item_size(m) > RELAY_ITEM_MAX:
             sys.stderr.write("[loadcap] dropped metric %r at step %s: %d bytes, over the relay's 64 KB limit "
                              "(a very long run or metric name?)\n" % (str(m.get("name"))[:60], m.get("step"), n))
             continue
-        if cur and size + n > limit:
+        if cur and size + n > RELAY_CHUNK:
             out.append(cur)
             cur, size = [], 0
         cur.append(m)
@@ -295,7 +300,7 @@ def _ismount(path):
 
 def _in_notebook():
     """An interactive IPython kernel (Jupyter, Colab) runs this code: a SystemExit ends the cell, not the process,
-    which keeps its memory (item 147). IPython is never imported here: only looked at if already loaded."""
+    which keeps its memory. IPython is never imported here: only looked at if already loaded."""
     m = sys.modules.get("IPython")
     try:
         ip = m.get_ipython() if m is not None else None
@@ -310,25 +315,29 @@ def _file_id(run_id):
     return s if re.match(r"^[A-Za-z0-9_-]{1,64}$", s) else hashlib.sha256(s.encode()).hexdigest()[:16]
 
 
-def _copy_atomic(src, final, prefix):
-    """src -> final through a temp file in final's folder (fsynced, then renamed: never a partial file)."""
+def _copy_atomic(src, final, prefix, sha256=None):
+    """src -> final through a temp file in final's folder (fsynced, then renamed: never a partial file). With a sha256,
+    only if the copy has it. -> False if it does not"""
     fd, tmp = tempfile.mkstemp(prefix=prefix, suffix=".tmp", dir=os.path.dirname(final))
     os.close(fd)
     try:
         shutil.copyfile(src, tmp)
+        if sha256 is not None and _sha256_file(tmp) != sha256:
+            return False
         tfd = os.open(tmp, os.O_RDONLY)
         try:
             os.fsync(tfd)
         finally:
             os.close(tfd)
         os.replace(tmp, final)
+        return True
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
 
 
 def _cwd():
-    """The launch directory (J5): the coordinator runs resume_cmd from it. None if it was deleted."""
+    """The launch directory: the coordinator runs resume_cmd from it. None if it was deleted."""
     try:
         return os.getcwd()
     except OSError:
@@ -343,23 +352,17 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
+def _write_atomic(path, text):
+    tmp = os.path.join(os.path.dirname(path), ".%s.%d.tmp" % (os.path.basename(path), os.getpid()))
+    with open(tmp, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
 def _write_json_atomic(path, obj):
-    tmp = os.path.join(os.path.dirname(path), ".%s.%d.tmp" % (os.path.basename(path), os.getpid()))
-    with open(tmp, "w") as f:
-        json.dump(obj, f)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
-
-
-def _write_json_lines(path, rows):
-    tmp = os.path.join(os.path.dirname(path), ".%s.%d.tmp" % (os.path.basename(path), os.getpid()))
-    with open(tmp, "w") as f:
-        for r in rows:
-            f.write(json.dumps(r, default=str) + "\n")
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    _write_atomic(path, json.dumps(obj))
 
 
 def _read_json(path):
@@ -402,7 +405,20 @@ def _token_id(token):
     return hashlib.sha256(("loadcap-job-id:" + str(token)).encode()).hexdigest()[:16]
 
 
-def _proc_start(pid):
+def _myself():
+    """This process, for the coordinator. With its birth on Linux (as in loadcap/process_id.py): in a container that shares the
+    host's network the pid is another program's outside, and the coordinator tells it by that."""
+    me = {"pid": os.getpid(), "self_pid": True}
+    try:
+        if sys.platform.startswith("linux"):
+            with open("/proc/self/stat", "rb") as f:
+                me["birth"] = float(f.read().rsplit(b")", 1)[1].split()[19])
+    except (OSError, IndexError, ValueError):
+        pass
+    return me
+
+
+def _proc_start(pid, fixed=True):
     """The start time of process `pid` on this machine as a string (an identity: a reused pid has another one),
     "" if it is alive but its start time can't be read, None if there is no such process or it has exited and
     not been reaped yet (a zombie: a job killed with SIGKILL whose parent hasn't collected it). Stdlib only."""
@@ -421,9 +437,12 @@ def _proc_start(pid):
         return "t" + fields[19]         # Linux: field 22, start time in clock ticks
     except (OSError, IndexError, ValueError, TypeError):
         pass
+    if os.name == "nt":         # (it has no ps, and would start a ps.exe from the current folder)
+        return ""
     try:
+        # (in one language and time zone: another process compares it with what it is told itself. 0.5.0 took its own: fixed=False)
         out = subprocess.run(["ps", "-o", "stat=", "-o", "lstart=", "-p", str(int(pid))], capture_output=True, text=True,
-                             timeout=5)
+                             timeout=5, env=dict(os.environ, LC_ALL="C", TZ="UTC") if fixed else None)
         if out.returncode == 0 and out.stdout.strip():
             stat, _, start = out.stdout.strip().partition(" ")
             return None if stat.startswith("Z") else start.strip()
@@ -637,9 +656,9 @@ class Controller(object):
         self.allow_foreign = bool(allow_foreign)
         self.kaggle_slug = kaggle_slug or os.environ.get("LOADCAP_KAGGLE_SLUG") or None
         self._no_ckpt = False        # restore() found nothing: hold if the coordinator expected a checkpoint
-        # J6: metrics the relay could not take (buffer full / request failed), on disk, sent oldest first
+        # metrics the relay could not take (buffer full / request failed), on disk, sent oldest first
         self._spool = None           # this run's spool (made once the run id is known, below)
-        self._old_spools = []        # spools left by earlier runs of this same job, delivered too (item 145)
+        self._old_spools = []        # spools left by earlier runs of this same job, delivered too
         self._spool_next = 0.0       # after a 429, the spool waits until then (time.time())
         self._spool_turn = threading.Lock()   # held by the thread sending from the spool
         self._relay_full = False
@@ -650,36 +669,39 @@ class Controller(object):
         self._resumed_from = None
         self._resume_sent = False
         self._events = []            # cloud: events waiting for the next relay request
-        # step times (item 58): time between the end of one hook and the start of the next
+        # step times: time between the end of one hook and the start of the next
         self._units = collections.deque(maxlen=RECENT_STEPS)
         self._last_hook = None       # None: the next interval is not a step (init, restore, resume)
         self._save_s = 0.0           # how long the last save took
         self._warned_long = False
-        # run identity (item 59)
+        # run identity
         self._foreign_seen = False   # restore() refused another run's checkpoint in this folder
         self._own = set()            # checkpoints this run wrote or restored
         self._owner_at = 0.0         # when the owner file was last refreshed (monotonic)
+        self._my_start = _proc_start(os.getpid()) or ""    # (kept in the owner file)
         self.private_arg = bool(private)
         self.private_eff = True if private else None   # effective privacy of the job; None = unknown
         self.job_id = job_id or os.environ.get("LOADCAP_JOB_ID")
         self.token_id = _token_id(self.token) if self.cloud else None
         self._jf_lock = threading.Lock()   # the job file is written from the training thread and the poller
-        # control (item 113): the last one received, kept in the job file; whether one has been read from the
+        # control: the last one received, kept in the job file; whether one has been read from the
         # coordinator / relay in this process; a hold taken from the kept control while it can't be reached
         self._authoritative = False
+        self._poll_err = None         # cloud: why the last read of the control failed
         self._offline_hold = False
         self._no_ckpt_open = False    # restore() found nothing before any control was read: decided by the first one
-        self._slowed = False          # item 121: a control with throttle > 0 was seen since the last hook
+        self._slowed = False          # a control with throttle > 0 was seen since the last hook
         self._ctl_saved, self._hold_saved = None, None
-        self._paused_seen = None      # item 141: when this job was last seen paused (kept in the job file)
+        self._paused_seen = None      # when this job was last seen paused (kept in the job file)
         self._authority_hold = False  # held only because the kept control can't be trusted (not a known hold)
         self._carry_hold = None       # Mac: a known hold still to be put on a replacement registration
-        self._floor_open = False      # item 143: restore() is checking its step against min_restore_step
-        self._last_saved = None       # item 144: (path, size, sha256) of the last checkpoint this process wrote
-        self._send_lock = threading.RLock()   # item 146: one round-trip at a time (finish() waits for one in flight)
+        self._floor_open = False      # restore() is checking its step against min_restore_step
+        self._finished = False        # finish() is through (kept in the job file)
+        self._last_saved = None       # the last checkpoint this process wrote
+        self._send_lock = threading.RLock()   # one round-trip at a time (finish() waits for one in flight)
         self._finishing = False       # finish() has begun: the poller sends nothing more
         self._no_stop_hook = False    # inside the save of a pause / finish: "Stop after next save" is not acted on
-        jf = self._read_jobfile()
+        jf = _read_json(os.path.join(self.dir, JOB_FILE)) or {}
         same = jf.get("label") == label
         if not self.job_id and jf.get("job_id") and same and \
                 (not self.session_id or not jf.get("session_id") or jf.get("session_id") == self.session_id):
@@ -687,22 +709,27 @@ class Controller(object):
             self.session_id = self.session_id or jf.get("session_id")
         if same and jf.get("job_id") and jf.get("job_id") == self.job_id and not private:
             self.private_eff = jf.get("private")   # an older job file has none: unknown
-        # The run identity (item 112). The job file's run id only for the same label and session (two sessions using
+        # The run identity. The job file's run id only for the same label and session (two sessions using
         # one label share the folder and its job file, not the run) AND the same job: the job file's job is this
         # job (Mac: the same job id, or none on both sides; cloud: the same job token fingerprint; a cloud job file
         # from before the fingerprint, which holds no job id, counts as this job's). An explicitly different job
         # starts a new run identity, and the owner check applies to it. A cloud job without a usable job file (a
         # new Kaggle version: /kaggle/working starts empty) derives its run id from its job token, so every version
-        # of the job has the same run id and can trust its own previous output (item 82); never the token itself.
+        # of the job has the same run id and can trust its own previous output; never the token itself.
         sess_ok = not self.session_id or not jf.get("session_id") or jf.get("session_id") == self.session_id
         if self.cloud:
             ident_ok = jf.get("token_id") == self.token_id if jf.get("token_id") else not jf.get("job_id")
         else:
             ident_ok = (jf.get("job_id") or None) == (self.job_id or None)
+        # The same command entered again after a crash or a stop: each `loadcap run` makes a new job (and a session, unless
+        # one was chosen), which says nothing about the run.
+        own_sess = os.environ.get("LOADCAP_RUN", "").partition(":")[2]
+        again = same and not ident_ok and self._in_loadcap_run() and (sess_ok or own_sess == self.session_id) and \
+            self._unfinished(jf.get("run_id"))
         mine = same and sess_ok and ident_ok
         self._jf_conflict = bool(same and jf.get("run_id") and not ident_ok)   # the folder's job file is another job's
         self._run_src = "new"
-        if mine and jf.get("run_id"):
+        if (mine or again) and jf.get("run_id"):
             self.run_id, self._run_src = str(jf["run_id"]), "jobfile"
         elif self.cloud:
             self.run_id = hashlib.sha256(("loadcap-run-id:" + str(self.token)).encode()).hexdigest()[:12]
@@ -715,20 +742,23 @@ class Controller(object):
         if mine and isinstance(jf.get("control"), dict):
             self._ctl_saved = dict(jf["control"])
             self._hold_saved = jf.get("hold") if isinstance(jf.get("hold"), str) else None
-        if mine and isinstance(jf.get("paused_seen"), (int, float)) and not isinstance(jf.get("paused_seen"), bool):
+        if mine and _is_number(jf.get("paused_seen")):
             self._paused_seen = float(jf["paused_seen"])
-        # an existing job (item 113). Mac: its job id is known (LOADCAP_JOB_ID, job_id=, or its job file): the coordinator
+        # an existing job. Mac: its job id is known (LOADCAP_JOB_ID, job_id=, or its job file): the coordinator
         # may hold a pause for it. Cloud: a job file of this job (history). Anything else is brand-new.
-        self._existing = bool(self.job_id) if not self.cloud else bool(mine and jf)
+        # So is a Mac job whose last training finished: no pause of it is left to be missed.
+        self._existing = bool(self.job_id) and not (mine and jf.get("finished")) if not self.cloud else bool(mine and jf)
         self._claim_owner()             # raises before anything is registered or written if another run owns it
         if self.cloud:
             self._open_spools()
-        self._reg = (resume_cmd, needs_mac)
+        self.resume_cmd, self.needs_mac = resume_cmd, needs_mac
         self._sweep_tmp()
         self._thread = threading.Thread(target=self._poller, name="loadcap-poller", daemon=True)
         self._load_events()
         if not self.cloud and not self.offline:
-            self._attach(resume_cmd, needs_mac)
+            self._attach()
+            if again and self.job_id:
+                self._drop_stopped(jf.get("job_id"))
             if self._existing and not self._authoritative:
                 self._startup_control()     # the coordinator can't be reached: retry, then the kept control
         elif self.cloud:
@@ -749,18 +779,17 @@ class Controller(object):
     def _first_control(self):
         """Cloud, before training: read the control doc (retrying, see _startup_control). The relay's own
         "unknown job" answer (a JSON 404) means no control doc: for a brand-new job, no pause either. For an existing
-        job it says nothing about a pause the relay lost (item 141): its kept control decides, as when unreachable."""
+        job it says nothing about a pause the relay lost: its kept control decides, as when unreachable."""
         c = self._poll_control()
         if c is None and not self._unknown_is_final():
             self._startup_control()
-        return c
 
     def _unknown_is_final(self):
         """The relay answered "unknown job" for a brand-new job: nothing to wait for."""
         return self.cloud and not self._existing and self._relay_unknown()
 
     def _kept_untrusted(self):
-        """Why the kept control of an existing job can't be trained on without a new read (item 141), or None: there
+        """Why the kept control of an existing job can't be trained on without a new read, or None: there
         is none; it is older than CONTROL_STALE_S (it is refreshed at least once a minute while the job runs); or the
         job was seen paused after it was kept."""
         p = self._ctl_saved
@@ -778,7 +807,7 @@ class Controller(object):
         return None
 
     def _startup_control(self):
-        """Before training, the control could not be read (item 113, 141). Retry for up to CONTROL_RETRY_S, with
+        """Before training, the control could not be read. Retry for up to CONTROL_RETRY_S, with
         backoff. Still nothing: use the control kept in the job file. If it said paused, or a hold was in progress when
         the job last ran, hold (the hold retries until a newer control arrives: _wait_paused). An existing job whose
         kept control is missing, older than 10 minutes or older than the last time the job was seen paused holds
@@ -793,11 +822,11 @@ class Controller(object):
             if self.cloud:
                 self._poll_control()
             else:
-                self._attach(self._reg[0], self._reg[1], quiet=True)
+                self._attach(quiet=True)
         if self._authoritative or self._unknown_is_final():
             return
         where = "the relay" if self.cloud else "the coordinator"
-        what = "answers" if not (self.cloud and self._relay_unknown()) else "has its control again"
+        what = "answers" + WITHOUT if not self.cloud else "has its control again" if self._relay_unknown() else "answers"
         p = self._ctl_saved
         if p:
             with self.lock:
@@ -819,14 +848,20 @@ class Controller(object):
                                                                   "with its last known control" if p else "without it"),
                         level="warn")
 
-    def _kaggle_prev_jobfile(self):
-        """A new Kaggle version starts with an empty /kaggle/working: the previous version's job file of this job
-        (same label and job token fingerprint), from this notebook's own previous output, or {}."""
+    def _below_working(self):
+        """checkpoint_dir's path below KAGGLE_WORKING: the previous version's output has it at the same one. None: it
+        is not in there."""
         try:
             rel = os.path.relpath(os.path.realpath(self.dir), os.path.realpath(KAGGLE_WORKING))
         except ValueError:
-            return {}
-        if rel == os.pardir or rel.startswith(os.pardir + os.sep) or os.path.isabs(rel):
+            return None
+        return None if rel == os.pardir or rel.startswith(os.pardir + os.sep) or os.path.isabs(rel) else rel
+
+    def _kaggle_prev_jobfile(self):
+        """A new Kaggle version starts with an empty /kaggle/working: the previous version's job file of this job
+        (same label and job token fingerprint), from this notebook's own previous output, or {}."""
+        rel = self._below_working()
+        if rel is None:
             return {}
         for mnt in self._kaggle_mounts():
             d = _read_json(os.path.join(mnt, rel, JOB_FILE)) or {}
@@ -834,7 +869,7 @@ class Controller(object):
                 return d
         return {}
 
-    # -- control (item 113, 121) ------------------------------------------------
+    # -- control ------------------------------------------------
     def _set_control(self, c):
         """A control just read from the coordinator or the relay (authoritative): used at once, kept in the job
         file when what matters in it changed."""
@@ -848,7 +883,7 @@ class Controller(object):
         if c.get("desired") == "paused":
             self._paused_seen = _now()
         th = c.get("throttle")
-        if isinstance(th, (int, float)) and not isinstance(th, bool) and th > 0:
+        if _is_number(th) and th > 0:
             self._slowed = True
         if first and self._no_ckpt_open:
             # restore() found nothing before any control was read: decided now. Only an expected_step beyond this
@@ -866,7 +901,7 @@ class Controller(object):
             at = 0.0
         # expected_step and min_restore_step follow the job's own progress: a change of them alone is written at most
         # once a minute. `at` is when the kept control was last confirmed: refreshed at least once a minute while
-        # controls arrive, so a relaunch can tell a recent kept control from an old one (item 141).
+        # controls arrive, so a relaunch can tell a recent kept control from an old one.
         only_step = bool(old) and all(keep.get(k) == old.get(k) for k in keep if k not in ("expected_step", "min_restore_step"))
         if (keep != old and not only_step) or _now() - at >= 60:
             self._ctl_saved = dict(keep, at=round(_now(), 1))
@@ -874,7 +909,7 @@ class Controller(object):
 
     def _set_hold(self, reason):
         """A hold in progress (or none): kept in the job file, so a relaunch that can't reach the coordinator or
-        the relay holds too. The time a hold starts is kept too (the job was seen paused then, item 141)."""
+        the relay holds too. The time a hold starts is kept too (the job was seen paused then)."""
         if reason:
             self._paused_seen = _now()
         if reason != self._hold_saved or reason:
@@ -882,7 +917,7 @@ class Controller(object):
             self._write_jobfile()
 
     def _known_hold(self):
-        """A hold this job is known to be under (item 141): the pause in progress, a hold kept in the job file, or a
+        """A hold this job is known to be under: the pause in progress, a hold kept in the job file, or a
         kept control that says paused. A hold only waiting for a control to be read is not one. -> reason or None."""
         if self._pause_why and not self._authority_hold:
             return self._pause_why
@@ -894,10 +929,16 @@ class Controller(object):
         return None
 
     def _relay_unknown(self):
-        e = getattr(self, "_poll_err", None)
+        e = self._poll_err
         return e is not None and _status(e) == 404 and isinstance(_err_json(e), dict)
 
-    # -- folder ownership (item 83) -------------------------------------------------
+    def _in_loadcap_run(self):
+        """Is this job the one of a `loadcap run` that is still there?"""
+        wrapper = os.environ.get("LOADCAP_RUN", "").partition(":")[0]
+        return bool(not self.cloud and self.job_id and self.job_id == os.environ.get("LOADCAP_JOB_ID") and
+                    wrapper.isdigit() and _proc_start(wrapper) is not None)
+
+    # -- folder ownership -------------------------------------------------
     def _owner_live(self, o):
         if o.get("released"):
             return False
@@ -911,7 +952,7 @@ class Controller(object):
         return _now() - at < 2 * self.interval
 
     def _other_writer(self, o):
-        """Is the owner file `o` (of this same run) held by another live process (item 112)? On this machine: its
+        """Is the owner file `o` (of this same run) held by another live process? On this machine: its
         pid is alive with the start time recorded (a reused pid is not it); this process itself never is. On
         another machine (a Drive folder shared by two runtimes): written within OTHER_HOST_LIVE_S. An owner file
         from an older client.py (no host) or a released one: no."""
@@ -924,11 +965,17 @@ class Controller(object):
             st = _proc_start(pid)
             if st is None:
                 return False
-            return not (st and o.get("started") and st != o.get("started"))
+            return not (st and o.get("started") and o.get("started") not in (st, _proc_start(pid, fixed=False)))
         try:
             return _now() - float(o.get("updated_at")) < OTHER_HOST_LIVE_S
         except (TypeError, ValueError):
             return False
+
+    def _unfinished(self, run_id):
+        """Did the run that wrote here last end before its finish()? (An older client.py doesn't say: no.) Not while its
+        process is alive: two that share the folder (allow_foreign) are two runs."""
+        o = _read_json(os.path.join(self.dir, OWNER_FILE)) or {}
+        return bool(run_id) and o.get("run_id") == run_id and o.get("finished") is False and not self._other_writer(o)
 
     def _ident(self):
         return ("t", self.token_id) if self.cloud else (("j", self.job_id) if self.job_id else None)
@@ -939,7 +986,7 @@ class Controller(object):
         job's own earlier run that lost its job file: its run id is taken over, unless it belongs to another job
         (its job id / token fingerprint, or the folder's job file, says so). Any other stale owner: the folder is
         taken over, and that run's files stay untouched (never restored, overwritten or pruned). The same run
-        held by another live process (two writers) -> RuntimeError unless allow_foreign (item 112)."""
+        held by another live process (two writers) -> RuntimeError unless allow_foreign."""
         o = _read_json(os.path.join(self.dir, OWNER_FILE))
         if o and o.get("run_id") and str(o["run_id"]) == self.run_id and self._other_writer(o) and not self.allow_foreign:
             raise RuntimeError(
@@ -987,13 +1034,11 @@ class Controller(object):
                     raise RuntimeError("loadcap: another process (pid %s) took over run %s in %s; not writing to it"
                                        % (o.get("pid"), self.run_id, self.dir))
                 return
-        if getattr(self, "_my_start", None) is None:
-            self._my_start = _proc_start(os.getpid()) or ""
         try:
             _write_json_atomic(path, {"run_id": self.run_id, "label": self.label, "session": self.session_id,
                                       "job_id": self.job_id, "token_id": self.token_id, "pid": os.getpid(),
                                       "started": self._my_start, "host": HOST, "updated_at": _now(),
-                                      "released": bool(released)})
+                                      "released": bool(released), "finished": self._finished})
             self._owner_at = time.monotonic()
         except OSError as e:
             sys.stderr.write("[loadcap] could not write the owner file (%s)\n" % e)
@@ -1051,27 +1096,20 @@ class Controller(object):
         job whose process is gone, "needs relaunch": Resume relaunches it, nothing starts it again by
         itself (a 'paused, exited' report for a job that should be running would relaunch it at once)."""
         self._deliver(lambda: self._report("needs_relaunch"))
-        self._exit(0, "SIGTERM: saved and stopped")
+        self._exit("SIGTERM: saved and stopped")
 
     # -- registration ---------------------------------------------------------
-    def _read_jobfile(self):
-        try:
-            with open(os.path.join(self.dir, JOB_FILE)) as f:
-                d = json.load(f)
-                return d if isinstance(d, dict) else {}
-        except Exception:
-            return {}
-
     def _write_jobfile(self):
         """The job file: which job this folder's run is attached to (cloud: a fingerprint of its job token, never
         the token), in which session, and the job's effective privacy (its own, its tab's or its session's;
         null = not established). After a coordinator reset the job is registered again from it, private unless
-        known to be public. It also keeps the last control received and a hold in progress (item 113), so a
+        known to be public. It also keeps the last control received and a hold in progress, so a
         relaunch that can't reach the coordinator or the relay does not train through a pause."""
         with self._jf_lock:
             d = {"job_id": self.job_id, "label": self.label, "session_id": self.session_id, "backend": self.backend,
                  "run_id": self.run_id, "private": self.private_eff, "token_id": self.token_id,
-                 "control": self._ctl_saved, "hold": self._hold_saved, "paused_seen": self._paused_seen}
+                 "control": self._ctl_saved, "hold": self._hold_saved, "paused_seen": self._paused_seen,
+                 "finished": self._finished}
             tmp = os.path.join(self.dir, ".%s.%d.tmp" % (JOB_FILE, os.getpid()))
             try:
                 with open(tmp, "w") as f:
@@ -1091,11 +1129,11 @@ class Controller(object):
                 except OSError:
                     pass
 
-    def _attach(self, resume_cmd, needs_mac, quiet=False):
+    def _attach(self, quiet=False):
         # one registration at a time: the poller thread and an attachment-loss recovery on the training
         # thread must not both register a replacement (the second one finds job_id set and reattaches)
         with self._attach_lock:
-            self._attach_locked(resume_cmd, needs_mac, quiet)
+            self._attach_locked(quiet)
 
     def _registration_private(self):
         """A new job is private if asked (private=True). A replacement for a job the coordinator lost is
@@ -1106,11 +1144,11 @@ class Controller(object):
             return self.private_eff is not False
         return False
 
-    def _attach_locked(self, resume_cmd, needs_mac, quiet):
+    def _attach_locked(self, quiet):
         try:
             if self.job_id:
                 try:
-                    about = {"state": "running", "pid": os.getpid(), "self_pid": True, "cwd": _cwd()}
+                    about = dict(_myself(), state="running", cwd=_cwd())
                     if self.private_arg:
                         about["private"] = True         # (`loadcap run` has registered it as a public one)
                     self._set_control(_http("POST", "%s/jobs/%s/state" % (self.url, self.job_id), about))
@@ -1127,26 +1165,46 @@ class Controller(object):
                     self._check_session()
                 priv = self._registration_private()
                 r = _http("POST", self.url + "/jobs", {
+                    **_myself(),
                     "session_id": self.session_id, "tab_id": self.tab_id, "backend": self.backend, "label": self.label,
-                    "resume_cmd": resume_cmd, "checkpoint_dir": self.dir, "pid": os.getpid(), "self_pid": True,
-                    "total_steps": self.total_steps, "needs_mac": needs_mac, "private": priv, "cwd": _cwd()})
+                    "resume_cmd": self.resume_cmd, "checkpoint_dir": self.dir,
+                    "total_steps": self.total_steps, "needs_mac": self.needs_mac, "private": priv, "cwd": _cwd()})
                 self.job_id = r["job_id"]
                 self._reported_state = "running"
                 replaced, self._replacing = self._replacing, False
                 if priv:
                     self.private_eff = True
                 if replaced and self._known_hold():
-                    # item 141: a registration says running; the job this one replaces was held (paused, or a hold in
+                    # a registration says running; the job this one replaces was held (paused, or a hold in
                     # progress): the replacement is held at once, and this process holds until that is done
                     self._carry_hold = self._known_hold()
                     self._put_carried_hold()
+                elif replaced and not self._authoritative:
+                    # read the replacement's control now: _startup_control would sleep 5 s before it asks. Not with
+                    # _poll_control(): after a 404 that registers again, and this thread holds _attach_lock already.
+                    try:
+                        self._set_control(_http("GET", "%s/jobs/%s/control" % (self.url, self.job_id), timeout=2))
+                    except Exception:
+                        pass
             self._learn_privacy()
         except Exception as e:
             if not quiet:
-                sys.stderr.write("[loadcap] coordinator unreachable (%s); training continues, checkpoints still saved\n" % e)
+                sys.stderr.write("[loadcap] coordinator unreachable (%s); %s\n" % (e, (
+                    "trying for %d min before training starts, since this job may be paused%s" % (CONTROL_RETRY_S // 60, WITHOUT))
+                    if self._existing and not self._authoritative else "training continues, checkpoints still saved"))
+
+    def _drop_stopped(self, old):
+        """This job goes on with the run of `old`, another `loadcap run` that was stopped. The entry kept for its Resume has nothing left
+        to resume: once this training is finished, Resume would begin it again from step 0. Only an entry whose process has ended goes."""
+        try:
+            j = _http("GET", "%s/jobs/%s" % (self.url, old), timeout=5)
+            if j.get("state") == "needs_relaunch" or (j.get("state") == "paused" and j.get("exited")):
+                _http("POST", "%s/jobs/%s/cancel" % (self.url, old), {}, timeout=5)
+        except Exception:
+            pass
 
     def _put_carried_hold(self):
-        """Mac (item 141): put the known hold on a replacement registration (POST /jobs/{id}/pause; the coordinator
+        """Mac: put the known hold on a replacement registration (POST /jobs/{id}/pause; the coordinator
         registers every job running). Until that succeeds the process holds by itself (_should_pause) and tries
         again at each control read."""
         if not self._carry_hold or not self.job_id or self.cloud or self.offline:
@@ -1208,7 +1266,7 @@ class Controller(object):
             self._replacing = True
             self._reported_state = None          # if this registration fails, the poller keeps trying
         sys.stderr.write("[loadcap] the coordinator doesn't know job %s any more; registering it again\n" % old)
-        self._attach(self._reg[0], self._reg[1])
+        self._attach()
         if not self.job_id:
             return False
         self._after_register(keep_pause)
@@ -1231,7 +1289,7 @@ class Controller(object):
         self._reg_polls += 1
         if self._reg_polls % 5 != 1:
             return
-        self._attach(self._reg[0], self._reg[1], quiet=True)
+        self._attach(quiet=True)
         if self.job_id:
             sys.stderr.write("[loadcap] registered again as job %s (held paused)\n" % self.job_id)
             self._after_register(self._pause_why or "user")
@@ -1286,7 +1344,7 @@ class Controller(object):
     def _send(self, state=None, extra=None, poller=False):
         """One round-trip; returns the control dict (or None if unreachable). The control is read before
         metrics are delivered (they never hold it up), and is updated even when delivering them fails. One
-        round-trip at a time (item 146): the poller's and the training thread's never overlap, so finish() can't
+        round-trip at a time: the poller's and the training thread's never overlap, so finish() can't
         miss a batch in flight; once finish() has begun, the poller sends nothing more."""
         with self._send_lock:
             if poller and self._finishing:
@@ -1303,7 +1361,6 @@ class Controller(object):
         if self.cloud and "resumed_from_step" in p and not p.get("state"):
             p["state"] = "running"     # the first report of this runtime (a relaunch): the dashboard shows it running
         events = []
-        head_refused = False
         box = {"control": False}       # the control was read in this round-trip
         spooled = None                 # cloud: [(metric, spool offset after it)] sent from a spool
         src = None                     # the spool they come from: this run's, or one an earlier run of this job left
@@ -1315,38 +1372,33 @@ class Controller(object):
                 src = self._spool if self._spool.pending() else next((o for o in self._old_spools if o.pending()), None)
                 if src is not None:
                     # older metrics wait in a spool: newer ones queue behind them (order kept). One thread at a time
-                    # sends from it. This run's spool goes first; then what earlier runs of the same job left (item 145)
-                    self._spool.append(metrics, self.run_id)
+                    # sends from it. This run's spool goes first; then what earlier runs of the same job left
+                    self._spool.append(metrics)
                     spooled, gen = [], None
                     if time.time() >= self._spool_next and self._spool_turn.acquire(False):
                         draining = True
-                        spooled, gen = src.read(SPOOL_BATCH, src.run_id)
+                        spooled, gen = src.read(SPOOL_BATCH)
                     metrics = [m for m, _ in spooled]
                 sent = metrics
                 ctl, metrics, ev_back, head_refused = self._send_relay(p, metrics, events, box)
                 events = []                # delivered, or put back just below
-                if ev_back:
-                    with self.lock:
-                        self._events = (ev_back + self._events)[-EVENTS_MAX:]
+                self._put_back([], ev_back)
                 self._save_events(force=bool(ev_back))
                 if spooled:
                     src.advance(_delivered_end(spooled, metrics), gen)
                 elif metrics and spooled is None and not self._gone:
-                    self._spool.append(metrics, self.run_id)
+                    self._spool.append(metrics)
                 if not metrics and sent and self._relay_full:
                     self._relay_full = False
                 metrics = []           # what was not delivered is in the spool now (or was already)
+                if head_refused:
+                    return None         # the progress item (a state report) was refused: not delivered, retried
             elif self.job_id and not self.offline:
                 ctl, metrics = self._send_local(p, metrics, box)
+                self._put_back(metrics)
             else:
-                with self.lock:
-                    self.metrics_buf = metrics + self.metrics_buf
+                self._put_back(metrics)
                 return None
-            if metrics and not self._gone:
-                with self.lock:
-                    self.metrics_buf = metrics + self.metrics_buf
-            if self.cloud and head_refused:
-                return None             # the progress item (a state report) was refused: not delivered, retried
             if state:
                 self._reported_state = state
             if "resumed_from_step" in p:
@@ -1358,20 +1410,17 @@ class Controller(object):
                 metrics = e.metrics            # what is still undelivered (the rest was delivered before it failed)
                 if e.events is not None:
                     events = e.events
-            if events:
-                with self.lock:
-                    self._events = (events + self._events)[-EVENTS_MAX:]
-            if self.cloud and isinstance(e, _Kept):
+            self._put_back([], events)
+            if isinstance(e, _Kept):
                 self._save_events()
             if metrics or spooled:   # keep metrics: on cloud in the spool (sent with a later request), else in memory
                 if self.cloud:
                     if spooled is None:
-                        self._spool.append(metrics, self.run_id)
+                        self._spool.append(metrics)
                     elif spooled and isinstance(e, _Kept):
                         src.advance(_delivered_end(spooled, metrics), gen)   # the pages delivered before it failed
                 else:
-                    with self.lock:
-                        self.metrics_buf = metrics + self.metrics_buf
+                    self._put_back(metrics)
             if self.cloud and not box["control"] and _status(e) is not None:
                 # the relay answered but refused this report (e.g. too large): still read the control doc,
                 # so a pause or cancel is not missed while reports fail
@@ -1381,17 +1430,23 @@ class Controller(object):
             if draining:
                 self._spool_turn.release()
 
+    def _put_back(self, metrics, events=()):
+        """What was not delivered goes in front of what has come since."""
+        with self.lock:
+            self.metrics_buf = metrics + self.metrics_buf
+            self._events = (list(events) + self._events)[-EVENTS_MAX:]
+
     def _send_relay(self, p, metrics, events, box):
-        """-> (control, metrics to keep for the next send, events the relay refused, whether the progress item
-        itself was refused). At most 20 items per request (the relay's limit; it ignores the rest): the progress
-        item first, then the events waiting, then metrics in items below 60 KB each, in as many requests as needed
-        (item 146). Every item is tracked by its index in its request: when a request fails, its items and all
-        later ones are undelivered (raised as _Kept, with exactly those metrics and events; pages delivered before
-        are not sent again). Backpressure (429): the relay (item 117) names the refused items by their index
-        (`refused`): their metrics go back for the next send (not this one: an item the relay refuses every time
-        must not loop here), their events are kept for later, and a refused progress item (it carries a state) is
-        not delivered; the items not sent yet are kept too. An older relay only answers how many items it stored
-        (`buffered`), keeping the first ones of a request: a shortfall is the last items sent."""
+        """-> (control, metrics to keep for the next send, events the relay refused, whether the progress item itself
+        was refused). At most 20 items per request (the relay's limit; it ignores the rest): the progress item first,
+        then the events waiting, then metrics in items below 60 KB each, in as many requests as needed. Every item is
+        tracked by its index in its request: when a request fails, its items and all later ones are undelivered
+        (raised as _Kept, with exactly those metrics and events; pages delivered before are not sent again).
+        Backpressure (429): the relay names the refused items by their index (`refused`): their metrics go back for
+        the next send (not this one: an item the relay refuses every time must not loop here), their events are kept
+        for later, and a refused progress item (it carries a state) is not delivered; the items not sent yet are kept
+        too. An older relay only answers how many items it stored (`buffered`), keeping the first ones of a request: a
+        shortfall is the last items sent."""
         evq, chunks = list(events), _chunks(metrics)
         retry, ev_back, head_refused, ctl, first = [], [], False, {}, True
         while True:
@@ -1417,7 +1472,7 @@ class Controller(object):
                 if st == 410:
                     r = self._finished_on_relay(e)
                 elif st == 429 and isinstance(_err_json(e), dict):
-                    # J6 / item 117: the job's metrics or events list at the relay is full (the Mac hasn't collected
+                    # the job's metrics or events list at the relay is full (the Mac hasn't collected
                     # it). The rest of the request was stored; what was refused waits (metrics in the spool,
                     # events in memory and in the events file) and is retried after a poll interval.
                     r, full = _err_json(e), True
@@ -1486,18 +1541,14 @@ class Controller(object):
             return False
 
     def _open_spools(self):
-        """Cloud (item 145): this run's metrics spool (.loadcap_spool-<run_id>.jsonl), and the spools that earlier runs of
+        """Cloud: this run's metrics spool (.loadcap_spool-<run_id>.jsonl), and the spools that earlier runs of
         this same job (the same job token fingerprint, recorded with each spool) left undelivered: they are delivered
         too, after this run's own. Another job's spool is never read, advanced or removed. The shared spool of an
         older client.py is taken over only when everything in it is this run's; otherwise it is left as it is."""
         self._spool = _Spool(self.dir, self._event, self.run_id, self.token_id, self.label)
         legacy = os.path.join(self.dir, SPOOL_FILE)
         if os.path.exists(legacy) and not os.path.exists(self._spool.path):
-            try:
-                with open(legacy + ".off") as f:
-                    off = int(f.read().strip() or 0)
-            except (OSError, ValueError):
-                off = 0
+            off = _read_offset(legacy + ".off")
             if self._only_this_run(legacy, off):
                 try:
                     os.replace(legacy, self._spool.path)
@@ -1522,7 +1573,6 @@ class Controller(object):
     def _load_events(self):
         """Cloud: events the relay refused earlier (its events list was full), kept on disk; this run's only, in its
         own file (an older client.py's shared file is taken over only if everything in it is this run's)."""
-        self._events_on_disk = False
         if not self.cloud:
             return
         path = self._events_path()
@@ -1552,7 +1602,7 @@ class Controller(object):
             evs = list(self._events)
         try:
             if evs and (force or self._events_on_disk):
-                _write_json_lines(path, [{"r": self.run_id, "e": ev} for ev in evs])
+                _write_atomic(path, "".join(json.dumps({"r": self.run_id, "e": ev}, default=str) + "\n" for ev in evs))
                 self._events_on_disk = True
             elif not evs and self._events_on_disk:
                 if os.path.exists(path):
@@ -1564,7 +1614,7 @@ class Controller(object):
     def _send_local(self, p, metrics, box):
         """-> (control, metrics to keep). The progress report (which returns the control) goes first, then
         the metrics: a batch the coordinator rejects can't hold up Pause or Cancel."""
-        p["pid"], p["self_pid"] = os.getpid(), True
+        p.update(_myself())
         err, ctl = None, None
         try:
             ctl = _http("POST", "%s/jobs/%s/progress" % (self.url, self.job_id), p, timeout=5)
@@ -1656,7 +1706,7 @@ class Controller(object):
                 if self._reported_state is None and not self.cloud and not self.offline:
                     # the coordinator was unreachable when the job started (e.g. it was restarting): keep
                     # trying, or the job stays unregistered (or shown as stopped) and can't be paused
-                    self._attach(self._reg[0], self._reg[1], quiet=True)
+                    self._attach(quiet=True)
                     if self.job_id:
                         self._write_jobfile()
                 self._send(poller=True)
@@ -1669,17 +1719,15 @@ class Controller(object):
 
     def _awaiting_fresh(self):
         """restore() found no checkpoint although the coordinator knows the job got further (expected_step >
-        0): hold until the user confirms a fresh start (fresh_start in the control doc, item 79)."""
+        0): hold until the user confirms a fresh start (fresh_start in the control doc)."""
         if not self._no_ckpt:
             return False
         c = self.control or {}
         exp = c.get("expected_step")
-        if c.get("fresh_start") or isinstance(exp, bool) or not isinstance(exp, (int, float)) or not exp > 0:
-            return False
-        return True
+        return not c.get("fresh_start") and _is_number(exp) and exp > 0
 
     def _below_floor(self):
-        """N1 / item 143: restore() loaded a step below the control's min_restore_step (the lowest step this job may
+        """restore() loaded a step below the control's min_restore_step (the lowest step this job may
         resume from without the user's OK): hold before the first training step, like the coordinator's own
         older-checkpoint hold, until the control allows it (accept_older or fresh_start, or a floor at or below the
         step: null when unknown). Only between restore() and the first step: the floor rises as the job trains."""
@@ -1687,27 +1735,22 @@ class Controller(object):
             return False
         c = self.control or {}
         f = c.get("min_restore_step")
-        if c.get("accept_older") or c.get("fresh_start") or isinstance(f, bool) or not isinstance(f, (int, float)):
-            return False
-        return self._resumed_from < f
+        return not c.get("accept_older") and not c.get("fresh_start") and _is_number(f) and self._resumed_from < f
 
     def _should_pause(self):
         c = self.control or {}
         if self._term or c.get("desired") == "paused" or c.get("exit_after_save") or c.get("cancel"):
             return True
-        if self._offline_hold:          # unreachable, and the kept control says held or can't be trusted (113, 141)
+        if self._offline_hold:          # unreachable, and the kept control says held or can't be trusted
             return True
-        if self._carry_hold:            # a known hold not yet put on a replacement registration (item 141)
+        if self._carry_hold:            # a known hold not yet put on a replacement registration
             return True
         if self._awaiting_fresh() or self._below_floor():
             return True
         if self.cloud:
             mac_seen = c.get("mac_last_seen")
             mac_gone = mac_seen is not None and _now() - float(mac_seen) > 180
-            if c.get("needs_mac") and (c.get("mac_asleep") or mac_gone):
-                return True
-            if c.get("pause_on_sleep") and (c.get("mac_asleep") or mac_gone):
-                return True
+            return bool((c.get("needs_mac") or c.get("pause_on_sleep")) and (c.get("mac_asleep") or mac_gone))
         return False
 
     def _pause_reason(self):
@@ -1746,7 +1789,7 @@ class Controller(object):
         self._floor_open = False                # training has started: min_restore_step is no longer checked
         now = time.monotonic()
         if self._last_hook is not None:
-            # item 142: a step slowed (or stopped) by the coordinator's fan limit (item 121) still counts, at its raw
+            # a step slowed (or stopped) by the coordinator's fan limit still counts, at its raw
             # duration, for the 15-minute save bound (conservative: the next step may be slowed as much); it is only
             # left out of the long-step warning, which is about the work itself
             d = now - self._last_hook
@@ -1762,7 +1805,7 @@ class Controller(object):
     def _hook_done(self):
         self._last_hook = time.monotonic()
         th = (self.control or {}).get("throttle")
-        self._slowed = isinstance(th, (int, float)) and not isinstance(th, bool) and th > 0
+        self._slowed = _is_number(th) and th > 0
 
     def _ckpt_due(self):
         """Save now if the interval has passed, or if waiting for the next hook (the longest recent step)
@@ -1838,7 +1881,7 @@ class Controller(object):
             sys.stderr.write("[loadcap] checkpoint took %.1fs (>5%% of interval); dropping extras %s\n" % (took, self.extras))
         self.last_ckpt_at = _now()
         self.since_ckpt = 0.0
-        if not getattr(self, "_no_stop_hook", False):
+        if not self._no_stop_hook:
             self._stop_after_save()     # "Stop after next save": exits here (SystemExit) once this checkpoint is on disk
         return final
 
@@ -1868,7 +1911,7 @@ class Controller(object):
             if not self.cloud:
                 self._send()        # the new checkpoint and the last metrics reach the coordinator before the pause
             self._deliver(lambda: self._report("paused", reason="user", **self._exit_fields()))
-        self._exit(0, "stopped after save (paused; Resume relaunches it from this checkpoint)")
+        self._exit("stopped after save (paused; Resume relaunches it from this checkpoint)")
 
     def _fsync_dir(self):
         try:
@@ -1899,11 +1942,8 @@ class Controller(object):
         """Checkpoints in this notebook's own previous output (see _kaggle_mounts) at this run's path below
         KAGGLE_WORKING, newest first, each with a sidecar naming this job's label and run id (the files are not
         opened here; their sha256 is checked when copied). Empty if checkpoint_dir is not below KAGGLE_WORKING."""
-        try:
-            rel = os.path.relpath(os.path.realpath(self.dir), os.path.realpath(KAGGLE_WORKING))
-        except ValueError:
-            return []
-        if rel == os.pardir or rel.startswith(os.pardir + os.sep) or os.path.isabs(rel):
+        rel = self._below_working()
+        if rel is None:
             return []
         mounts = self._kaggle_mounts()
         if not mounts:
@@ -1938,24 +1978,11 @@ class Controller(object):
     def _import_verified(self, src, sc, final):
         """Copy src to final (atomically) only if the copy's sha256 is the one in its sidecar; the sidecar
         goes with it. -> True if imported. The file is never opened as a checkpoint before."""
-        fd, tmp = tempfile.mkstemp(prefix=".ckpt-", suffix=".tmp", dir=os.path.dirname(final))
-        os.close(fd)
-        try:
-            shutil.copyfile(src, tmp)
-            if _sha256_file(tmp) != sc["sha256"]:
-                sys.stderr.write("[loadcap] not using %s: its content does not match its sidecar's sha256\n" % src)
-                return False
-            tfd = os.open(tmp, os.O_RDONLY)
-            try:
-                os.fsync(tfd)
-            finally:
-                os.close(tfd)
-            os.replace(tmp, final)
-            _write_json_atomic(final + ".json", sc)
-            return True
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+        if not _copy_atomic(src, final, ".ckpt-", sc["sha256"]):
+            sys.stderr.write("[loadcap] not using %s: its content does not match its sidecar's sha256\n" % src)
+            return False
+        _write_json_atomic(final + ".json", sc)
+        return True
 
     def _import_checkpoint(self, src, sc):
         """Copy a checkpoint from the own previous Kaggle output into checkpoint_dir (verified), with its
@@ -1997,12 +2024,12 @@ class Controller(object):
         self._send()
         # decided once, here, from the control known now: later on, expected_step is just the job's progress.
         # No control read yet (coordinator / relay unreachable): decided by the kept control if it holds one,
-        # and by the first control that arrives otherwise (item 113).
+        # and by the first control that arrives otherwise.
         if not self._authoritative and self._no_ckpt and not (self._ctl_saved or {}).get("expected_step"):
             self._no_ckpt_open = True
         elif not self._awaiting_fresh():
             self._no_ckpt = False
-        # N1 (item 143): the step restored against the control's min_restore_step (the kept control's when none could
+        # the step restored against the control's min_restore_step (the kept control's when none could
         # be read), decided here once: below it, the job holds before its first step until the control allows it
         self._floor_open = True
         self._floor_open = self._below_floor()
@@ -2077,28 +2104,20 @@ class Controller(object):
                 self.metrics_buf.append({"run": self.run, "step": s, "name": k, "value": v, "source": "agent"})
             if len(self.metrics_buf) > MEM_METRICS:
                 if self._spool is not None:
-                    # cloud (item 114): never dropped in memory; the buffer goes to the disk spool, which is sent
+                    # cloud: never dropped in memory; the buffer goes to the disk spool, which is sent
                     # first (oldest first). Written outside the lock: the spool's warnings take it.
                     spill, self.metrics_buf = self.metrics_buf, []
                 else:
                     self.metrics_buf = self.metrics_buf[-MEM_METRICS:]
         if spill:
-            self._spool.append(spill, self.run_id)
+            self._spool.append(spill)
 
     def step(self, state):
         self.step_n += 1
         state["step"] = self.step_n
         state["batch"] = int(state.get("batch", 0)) + 1
         self.epoch = state.get("epoch", self.epoch)
-        self._tick()
-        self._unit()
-        if self._ckpt_due():
-            self.save(state)
-            self._send()
-            self._stop_after_save()     # re-check with the fresh control doc returned by _send()
-        if self._should_pause():
-            self._pause(state)
-        self._hook_done()
+        self.checkpoint_if_due(state)
 
     def checkpoint_if_due(self, state):
         """For long phases between steps (a validation pass, building a dataset, a long eval): call it every
@@ -2138,17 +2157,13 @@ class Controller(object):
         self._hook_done()
 
     def _flush_metrics(self):
-        """Cloud, before 'finished' (item 115): once the coordinator has the job as finished the relay takes
+        """Cloud, before 'finished', with _send_lock held: once the coordinator has the job as finished the relay takes
         nothing more from it (410), so the metrics still in memory and in the spool are delivered first,
         retrying for up to FLUSH_S (the relay may be full until the Mac collects it). What can't be delivered is
         reported as an event ("N metrics not delivered") and stays in the spool file in the output."""
         if not self.cloud:
             return
-        with self._send_lock:           # item 146: no round-trip of the poller is in flight meanwhile (its batch is
-            self._flush_locked()        # back in memory or in the spool once it is over)
-
-    def _flush_locked(self):
-        deadline = time.monotonic() + FLUSH_S     # wall time, requests included (item 146)
+        deadline = time.monotonic() + FLUSH_S     # wall time, requests included
         while True:
             with self.lock:
                 mem = len(self.metrics_buf)
@@ -2167,8 +2182,8 @@ class Controller(object):
                 time.sleep(min(5.0, max(0.0, deadline - time.monotonic())))   # no progress (relay full or unreachable)
         with self.lock:
             left, self.metrics_buf = self.metrics_buf, []
-        self._spool.append(left, self.run_id)
-        n = self._spool.count(self.run_id)
+        self._spool.append(left)
+        n = self._spool.count()
         if n:
             self._event("'%s': %d metrics not delivered (the relay could not take them); they are kept in %s"
                         % (self.label, n, self._spool.path), level="warn")
@@ -2179,7 +2194,7 @@ class Controller(object):
         if state is not None:
             self._save_no_stop(state)
         with self._send_lock:
-            # item 146: serialized with the poller: from here on it sends nothing, and a round-trip of its that was in
+            # serialized with the poller: from here on it sends nothing, and a round-trip of its that was in
             # flight is over (its batch is accounted for) before the backlog is flushed and 'finished' is sent
             self._finishing = True
             self._flush_metrics()
@@ -2196,13 +2211,15 @@ class Controller(object):
                     return None
             self._deliver(post)
         self._stop.set()
+        self._finished = True
+        self._write_jobfile()
         self._restore_sigterm()
         try:
             self._touch_owner(every=0, released=True)    # finished: the folder is free for another run
         except Exception:
             pass
         if self._term:      # it arrived after the last step: everything is saved and reported, now obey it
-            self._exit(0, "SIGTERM: finished and saved")
+            self._exit("SIGTERM: finished and saved")
 
     # -- pause / resume ---------------------------------------------------------
     def _report(self, state, **kw):
@@ -2211,7 +2228,7 @@ class Controller(object):
         if not self.job_id or self.offline:
             return None
         try:
-            body = dict(kw, state=state, pid=os.getpid(), self_pid=True)
+            body = dict(kw, state=state, **_myself())
             c = _http("POST", "%s/jobs/%s/state" % (self.url, self.job_id), body)
             self._set_control(c)
             return c
@@ -2225,14 +2242,14 @@ class Controller(object):
         """Before training (init, restore): the control asks for a pause, a stop or a cancel (e.g. a relaunched
         process the user paused again), or restore() found no checkpoint the coordinator expected. Nothing to
         save yet; report it and wait like a pause, or exit. The missing-checkpoint hold is not reported as a
-        pause: the coordinator pauses the job itself on resumed_from_step 0 (item 79)."""
+        pause: the coordinator pauses the job itself on resumed_from_step 0."""
         c = self.control or {}
         reason = self._pause_reason()
         if c.get("cancel"):
             self._cancelled("the coordinator lists this job as finished" if self._gone else "cancelled before training started")
         if c.get("exit_after_save") or self._term:
             self._deliver(lambda: self._report("paused", reason=reason, **self._exit_fields()))
-            self._exit(0, "asked to stop before training started (%s)" % reason)
+            self._exit("asked to stop before training started (%s)" % reason)
         if self._awaiting_fresh() and c.get("desired") != "paused":
             self._event("'%s': no checkpoint found to resume from, although the job had reached step %s; holding "
                         "before training. Press Resume to start fresh from step 0." % (self.label, c.get("expected_step")),
@@ -2253,7 +2270,7 @@ class Controller(object):
 
     def _exit_fields(self, **kw):
         """The fields of a report that ends this process's training (a guard / stop exit, a keep-warm release):
-        exited, and in an interactive notebook process_alive too (item 147): the kernel, the process the
+        exited, and in an interactive notebook process_alive too: the kernel, the process the
         coordinator knows, stays alive with its memory after the cell ends."""
         kw["exited"] = True
         if _in_notebook():
@@ -2264,7 +2281,7 @@ class Controller(object):
         """Cancel: report finished (cancelled), give a Colab runtime back, exit."""
         self._deliver(lambda: self._report("finished", end_reason="cancelled"))
         self._release_runtime()
-        self._exit(0, why)
+        self._exit(why)
 
     def _pause(self, state):
         self._tick()
@@ -2277,7 +2294,7 @@ class Controller(object):
             self._terminated()
         if c.get("exit_after_save") or self._term:
             self._deliver(lambda: self._report("paused", reason=reason, **self._exit_fields()))
-            self._exit(0, ("SIGTERM: saved and stopped (%s)" if self._term else "saved and stopped to free memory (%s)") % reason)
+            self._exit(("SIGTERM: saved and stopped (%s)" if self._term else "saved and stopped to free memory (%s)") % reason)
         told = self._report("paused", reason=reason) is not None
         self._wait_paused(reason, told)
 
@@ -2285,7 +2302,7 @@ class Controller(object):
         return self.backend == "kaggle" or _on_kaggle()
 
     def _not_persistent(self):
-        """Item 144: before a voluntary release of a Colab runtime (keep-warm), the checkpoint must survive the VM:
+        """Before a voluntary release of a Colab runtime (keep-warm), the checkpoint must survive the VM:
         checkpoint_dir inside the mounted Google Drive (COLAB_DRIVE is a mount point and the folder is in it), and the
         last checkpoint saved there reads back as written (its size and sha256 are the sidecar's). -> None if so,
         else the reason (the runtime is then kept, paused)."""
@@ -2315,9 +2332,11 @@ class Controller(object):
         self.paused_since = time.monotonic()
         self._pause_why = reason
         self._set_hold(reason)
-        sys.stderr.write("[loadcap] paused (%s) at step %d; waiting for resume\n" % (reason, self.step_n))
+        # (step 0: before restore(), when the step of its checkpoint is not known yet)
+        sys.stderr.write("[loadcap] paused (%s) %s; waiting for resume\n" % (
+            reason, "at step %d" % self.step_n if self.step_n else "before training"))
         keep_warm = None
-        keep_runtime = False            # item 144: the checkpoint is not safe outside this runtime: never released
+        keep_runtime = False            # the checkpoint is not safe outside this runtime: never released
         while True:
             time.sleep(2.0 if not self.cloud else self.poll_s)
             if not told:    # the 'paused' report was lost: repeat it, or the dashboard stays on "Pausing…"
@@ -2332,13 +2351,13 @@ class Controller(object):
                 self._terminated()      # e.g. a cloud job waiting for the Mac: the coordinator wants it running
             if c.get("exit_after_save") or self._term:
                 self._deliver(lambda: self._report("paused", reason=c.get("reason") or reason, **self._exit_fields()))
-                self._exit(0, "%sstopped while paused (%s)" % ("SIGTERM: " if self._term else "", c.get("reason") or reason))
+                self._exit("%sstopped while paused (%s)" % ("SIGTERM: " if self._term else "", c.get("reason") or reason))
             if ctl is not None and not self._should_pause():
                 break                                  # a Resume that arrived wins over the keep-warm release
             if not self.cloud and not self.job_id and not self.offline:
                 self._register_paused()                # registration failed earlier: keep trying, held paused
             if self.cloud and not self._kaggle():
-                # D2 (item 119): a Kaggle job is never released for keep-warm (resuming a new Kaggle version from
+                # a Kaggle job is never released for keep-warm (resuming a new Kaggle version from
                 # its previous output is unproven): it keeps its runtime, paused, until Resume, cancel, a stop, or
                 # Kaggle's own session limit. Colab: released after keep_warm_minutes.
                 kw = c.get("keep_warm_minutes")       # 0 = release at once (was read as "unset" -> 20 min)
@@ -2351,7 +2370,7 @@ class Controller(object):
                     else:
                         self._deliver(lambda: self._report("paused", reason=reason, **self._exit_fields(released=True)))
                         self._release_runtime()
-                        self._exit(0, "paused longer than keep_warm_minutes; runtime released")
+                        self._exit("paused longer than keep_warm_minutes; runtime released")
         self.paused_since = None
         self._pause_why = None
         self._set_hold(None)
@@ -2360,7 +2379,7 @@ class Controller(object):
         self._t_mark = time.monotonic()
         self._last_hook = None          # the first step after a resume is not timed (warm-up)
         self._report("running")
-        sys.stderr.write("[loadcap] resumed at step %d\n" % self.step_n)
+        sys.stderr.write("[loadcap] resumed%s\n" % (" at step %d" % self.step_n if self.step_n else ""))
 
     def _poll_control(self):
         """Read the control doc alone (no progress report). Mac: a 404 while paused means the coordinator
@@ -2402,7 +2421,7 @@ class Controller(object):
                 pass
         # Kaggle: exiting the script ends the kernel session and stops quota use.
 
-    def _exit(self, code, why):
+    def _exit(self, why):
         sys.stderr.write("[loadcap] exiting: %s (step %d)\n" % (why, self.step_n))
         self._stop.set()
         try:
@@ -2411,7 +2430,7 @@ class Controller(object):
             pass
         sys.stdout.flush()
         sys.stderr.flush()
-        raise SystemExit(code)
+        raise SystemExit(0)
 
 
 def _delivered_end(spooled, left):
@@ -2427,9 +2446,18 @@ def _delivered_end(spooled, left):
     return None
 
 
+def _read_offset(path):
+    """Up to where a spool is delivered."""
+    try:
+        with open(path) as f:
+            return int(f.read().strip() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
 class _Spool(object):
-    """Cloud metrics the relay could not take yet (J6: its buffer for this job is full, or the request failed),
-    one spool per run (item 145): <checkpoint_dir>/.loadcap_spool-<run_id>.jsonl, oldest first, one {"r": run_id, "m":
+    """Cloud metrics the relay could not take yet (its buffer for this job is full, or the request failed),
+    one spool per run: <checkpoint_dir>/.loadcap_spool-<run_id>.jsonl, oldest first, one {"r": run_id, "m":
     metric} per line. Lines before the offset kept in .loadcap_spool-<run_id>.jsonl.off are delivered. Which job it
     belongs to (run id, job token fingerprint, label) is in .loadcap_spool-<run_id>.meta.json, so a later run of the same
     job can deliver what is left. At most SPOOL_MAX bytes: the oldest lines are dropped then, with a warning event.
@@ -2444,11 +2472,7 @@ class _Spool(object):
         self.warn = warn
         self.lock = threading.Lock()
         self.gen = 0                          # bumped whenever offsets change meaning (file rewritten/removed)
-        try:
-            with open(self.offp) as f:
-                self.off = int(f.read().strip() or 0)
-        except (OSError, ValueError):
-            self.off = 0
+        self.off = _read_offset(self.offp)
 
     def _size(self):
         try:
@@ -2515,7 +2539,7 @@ class _Spool(object):
         except OSError as e:
             sys.stderr.write("[loadcap] spool: %s\n" % e)
 
-    def count(self, run_id):
+    def count(self):
         """Undelivered metrics of this run in the spool."""
         n = 0
         with self.lock:
@@ -2527,15 +2551,15 @@ class _Spool(object):
                             d = json.loads(line)
                         except ValueError:
                             continue
-                        n += isinstance(d, dict) and d.get("r") == run_id and isinstance(d.get("m"), dict)
+                        n += isinstance(d, dict) and d.get("r") == self.run_id and isinstance(d.get("m"), dict)
             except OSError:
                 pass
         return n
 
-    def append(self, metrics, run_id):
+    def append(self, metrics):
         if not metrics:
             return
-        data = "".join(json.dumps({"r": run_id, "m": _finite(m)}, default=str) + "\n" for m in metrics).encode()
+        data = "".join(json.dumps({"r": self.run_id, "m": _finite(m)}, default=str) + "\n" for m in metrics).encode()
         with self.lock:
             try:
                 size = self._size()
@@ -2560,7 +2584,7 @@ class _Spool(object):
             except OSError as e:
                 self.warn("could not write the metrics spool (%s); %d metrics lost" % (e, len(metrics)), level="warn")
 
-    def read(self, budget, run_id):
+    def read(self, budget):
         """-> ([(metric, offset after its line)] from the oldest undelivered line, about `budget` bytes,
         the spool generation they belong to)."""
         out, skip_to = [], None
@@ -2578,7 +2602,7 @@ class _Spool(object):
                             d = json.loads(line)
                         except ValueError:
                             d = None
-                        if isinstance(d, dict) and d.get("r") == run_id and isinstance(d.get("m"), dict):
+                        if isinstance(d, dict) and d.get("r") == self.run_id and isinstance(d.get("m"), dict):
                             out.append((d["m"], f.tell()))
                         elif out:
                             out[-1] = (out[-1][0], f.tell())     # another run's line (or a bad one): passed over
@@ -2621,9 +2645,8 @@ def init(**kw):
     old, _ctl = _ctl, None
     if old is not None:
         old._stop.set()
-        t = getattr(old, "_thread", None)
-        if t is not None and t.is_alive() and t is not threading.current_thread():
-            t.join(timeout=30)
+        if old._thread.is_alive() and old._thread is not threading.current_thread():
+            old._thread.join(timeout=30)
     _ctl = Controller(**kw)
     return _ctl
 

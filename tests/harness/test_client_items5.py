@@ -602,7 +602,7 @@ def t_new_job_down_never_held(d):
     for _ in range(4):
         c.step(st)
     co.down = False
-    c._attach(None, False, quiet=True)
+    c._attach(quiet=True)
     c._send(); c.step(st); c._send()
     check("113: a brand-new Mac job started while the coordinator was down is not held later by its own progress "
           "(expected_step echoing its own step)", c.job_id and not c._should_pause() and c.step_n == 5, "job %s step %d" % (c.job_id, c.step_n))
@@ -759,7 +759,7 @@ def t_metrics_refused_exact(d):
     for i in range(3000):
         c.log(step=i, loss=1.0, acc=1.0, b=2.0)
     c._send()
-    sp = c._spool.count(c.run_id) + len(c.metrics_buf)       # undelivered (lines past the delivered offset)
+    sp = c._spool.count() + len(c.metrics_buf)       # undelivered (lines past the delivered offset)
     check("117: with `refused` indices, exactly the refused metrics are kept (no duplicates, none lost)",
           sp + len(r.stored_metrics()) == 9000 and [it["msg"] for it in r.stored if it.get("kind") == "event"] == ["e1"],
           "spool %d stored %d" % (sp, len(r.stored_metrics())))
