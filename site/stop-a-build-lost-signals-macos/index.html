@@ -55,15 +55,15 @@
 <div class="head"><div class="wrap">
 <h1>You stop a build, and one process runs on</h1>
 <div class="answer">
-<p>If you write a build tool, a test runner or anything with a Stop button, you probably end a build with one <code>kill</code> to its process group. <strong>On macOS that is not enough.</strong> A process that starts at that moment can miss the signal and run to its end. In our trial, one SIGKILL to <code>make</code>, sent while it was starting 400 quick jobs, left something running in 184 of 200 rounds. Signal until nobody is left:</p>
-<div class="code"><pre tabindex="0"><code>def end_group(p):   # p = subprocess.Popen(..., start_new_session=True)
+<p>If you write a build tool, a test runner or anything with a Stop button, you probably end a build with one <code>kill</code> to its process group. <strong>On macOS that is not enough.</strong> A process that starts at that moment can miss the signal and run to its end. In our trial, one SIGKILL to <code>make</code>, sent while it was starting 400 quick jobs, left something running in 184 of 200 rounds. Signal until nobody is left (<code>p</code> comes from <code>subprocess.Popen(…, start_new_session=True)</code>):</p>
+<div class="code"><pre tabindex="0"><code>def end_group(p):
     for _ in range(50):
         try:
             os.killpg(p.pid, signal.SIGKILL)
-        except OSError:            # nobody left to signal
+        except OSError:
             break
         time.sleep(0.001)
-    p.wait()                       # only now, so that the number stays ours</code></pre></div>
+    p.wait()</code></pre></div>
 <p>Never more than 4 signals were needed in 800 rounds, and nothing survived.</p>
 </div>
 </div></div>
@@ -100,21 +100,21 @@
 
 <h3>Why it happens</h3>
 <p>Apple publishes the kernel. To signal a group, <a href="https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_proc.c"><code>pgrp_iterate</code></a> writes down the numbers of all members, lets go of the lock, and then signals one after the other. Whoever joins in between is not on the list. That is our reading of the source, and it fits what we saw.</p>
-<p>Linux closes this gap. Its <a href="https://github.com/torvalds/linux/blob/v6.18/kernel/fork.c"><code>fork</code></a> collects signals sent to the group while a new process is being made, and hands them on to it. We have read that, not measured it.</p>
+<p>Linux closes this gap. Its <a href="https://github.com/torvalds/linux/blob/v6.18/kernel/fork.c"><code>fork</code></a> collects signals sent to the group while a new process is being made, and hands them on to it. We ran the same programs on Ubuntu 24.04, in a virtual machine with 2 cores: nothing ran on in 1,400 rounds, with SIGTERM or SIGKILL, for both our programs and <code>make -j400</code> 4.3.</p>
 
 <h2 id="leader">The leader has gone, the group has not</h2>
 <p>Many tools wait for the process that they started, and take its end for the end of the build. The survivor above is exactly the one they do not see. Ask the group instead: <code>os.killpg(pgid, 0)</code> sends nothing and fails when nobody is left.</p>
 <p>Two details matter:</p>
 <ul>
 <li><strong>Collect the leader last.</strong> As long as you have not called <code>wait</code> for it, its number cannot go to a stranger. That is why <code>p.wait()</code> stands at the end.</li>
-<li><strong>A leader that has ended but is not collected still counts.</strong> On macOS, <code>kill</code> then answers “not permitted” once all others are gone, which the function above takes as the end. On Linux it should go on succeeding until you collect the leader, so the loop has an upper limit.</li>
+<li><strong>A leader that has ended but is not collected still counts.</strong> On macOS, <code>kill</code> then answers “not permitted” once all others are gone, which the function above takes as the end. On Linux it went on succeeding until we collected the leader, so the loop has an upper limit.</li>
 </ul>
 <p>Ctrl+C has a gap of its own, on every system. A shell script starts its <code>&amp;</code> jobs with SIGINT ignored, as POSIX demands. We ran this and sent SIGINT to the group:</p>
 <pre tabindex="0"><code>sh -c 'for i in 1 2 3 4; do sleep 20 &amp; done; wait'</code></pre>
 <p>The shell ended and the four <code>sleep</code> ran on, in all 50 rounds. A second SIGINT changed nothing. SIGTERM ended all of them every time. So pass Ctrl+C on as SIGINT if you like, but follow it with SIGTERM.</p>
 
 <h2 id="pause">Pausing loses signals too</h2>
-<p>SIGSTOP cannot be caught or ignored, so it looks safe. We started a process with <code>fork</code> and <code>exec</code> and sent it SIGSTOP within the first 1.5 milliseconds. <strong>In 203 of 1000 cases it simply ran on.</strong> With <code>posix_spawn</code> it was 0 of 1000. A second SIGSTOP, 30 milliseconds later, always worked.</p>
+<p>SIGSTOP cannot be caught or ignored, so it looks safe. We started a process with <code>fork</code> and <code>exec</code> and sent it SIGSTOP within the first 1.5 milliseconds. <strong>In 203 of 1000 cases it simply ran on.</strong> With <code>posix_spawn</code> it was 0 of 1000. A second SIGSTOP, 30 milliseconds later, always worked. On Linux it was 0 of 1000 both ways.</p>
 <p>It seems that the stop is dropped while the process replaces itself with the new program. We have not found the place in the source. If you pause builds, look again after a few milliseconds, and stop what still runs.</p>
 
 <h2 id="tokens">The job slots that nobody gives back</h2>
@@ -164,7 +164,7 @@
 <h2 id="where-loadcap-fits">Where loadcap fits</h2>
 <p>We found this in our own tool. <a href="/loadcap/">loadcap</a> is a queue for builds of several terminals and coding agents, and its Pause and Stop sent one signal to the group. Now and then something ran on. Version 0.5.1 looks again after a pause and after a stop. If you do not stop builds from a program of your own, you need neither loadcap nor this page: press Ctrl+C, and look once if something is still busy.</p>
 </section>
-<p class="meta">Measured on 30 December 2026 on one Mac (M5 Pro, 18 cores, macOS 27.2.1) that was busy with other work, at a load of 5 to 38. On an idle computer the numbers will differ, because this is about timing. Nothing was run on Linux. Programs: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/lost_signals.c">signals</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/lost_tokens.py">tokens</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/exit_codes.py">exit codes</a>. Raw results: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/lost-signals-20261230.txt">signals</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/lost-tokens-20261230.json">tokens</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/exit-codes-20261230.json">exit codes</a>. AI helped write the programs and this page.</p>
+<p class="meta">Measured on 30 December 2026 on one Mac (M5 Pro, 18 cores, macOS 27.2.1) that was busy with other work, at a load of 5 to 38. On an idle computer the numbers will differ, because this is about timing. The Linux numbers are from a virtual machine on that Mac (Ubuntu 24.04, kernel 6.8), and only the signals were tried there, not the jobserver or the exit codes. Programs: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/lost_signals.c">signals</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/lost_tokens.py">tokens</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/exit_codes.py">exit codes</a>. Raw results: <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/lost-signals-20261230.txt">signals</a> (<a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/lost-signals-linux-20261230.txt">Linux</a>), <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/lost-tokens-20261230.json">tokens</a>, <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/exit-codes-20261230.json">exit codes</a>. AI helped write the programs and this page.</p>
 </div>
 </div>
 </article></main>
