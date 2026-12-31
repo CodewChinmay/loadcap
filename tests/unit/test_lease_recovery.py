@@ -1,6 +1,7 @@
 """What a job asked for survives a coordinator that is killed at the worst moment."""
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -78,5 +79,10 @@ def test_a_notebook_that_goes_quiet_keeps_its_place_as_long_as_its_kernel_holds_
     finally:
         kernel.kill()
         kernel.wait()
-    core._linger_tick()
-    assert core.db.one("SELECT status FROM leases WHERE id=?", (lid,))["status"] == "released"
+    for _ in range(100):            # (Windows can take a moment to forget a process that has ended)
+        core._linger_tick()
+        if core.db.one("SELECT status FROM leases WHERE id=?", (lid,))["status"] == "released":
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("the lease outlived the kernel")

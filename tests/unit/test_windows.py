@@ -21,6 +21,8 @@ if os.name != "nt":
 import psutil  # noqa: E402
 
 from loadcap import process_id, run_cmd, run_limits, run_memory, system, windows  # noqa: E402
+from loadcap.core import Core  # noqa: E402
+from loadcap.db import DB  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
@@ -460,6 +462,21 @@ def test_cpu_time_and_memory_of_a_whole_tree_are_read():
         system.ended(p)
     assert 0.9 < system.children_cpu() - before < 10
     assert system.group_members(p.pid) == [] and system.children_cpu() > 0
+
+
+def test_a_command_that_is_over_before_the_coordinator_hears_of_it_has_not_crashed(tmp_path):
+    """It stood there as "needs relaunch" for good, although its `loadcap run` said a moment later that all was well."""
+    core = Core(DB(str(tmp_path / "s.db")))
+    sid = core.register_session({"name": "s"})["session_id"]
+    jid = core.create_job({"session_id": sid, "backend": "mac", "label": "true", "waiter": process_id.myself()})["job_id"]
+    p = system.start([PY, "-c", ""])
+    p.wait(timeout=30)
+    system.ended(p)
+    until(lambda: not alive([p.pid]), "its end")
+    core.progress(jid, {"pid": p.pid, "self_pid": True, "self_pgid": True, "step": 0})
+    core.check_jobs()
+    core.report_state(jid, {"state": "finished", "exited": True, "wrapper": True, "end_reason": "done"})
+    assert [core.job(jid)[k] for k in ("state", "end_reason", "pid_self")] == ["finished", "done", 0]
 
 
 def test_a_group_with_many_processes_is_listed_completely():

@@ -880,20 +880,20 @@ def test_loadcap_limits_job(monkeypatch, capsys):
 
     def api(method, path, body=None):
         asked.append((method, path, body))
-        return dict({"job_id": "j_1", "label": "build", "max_cpu": None, "max_ram": None}, **(body or {}))
+        return dict({"job_id": "j_1283f29f514f", "label": "build", "max_cpu": None, "max_ram": None}, **(body or {}))
     monkeypatch.setattr(cli, "api", api)
 
     def limits(*words):
         args = cli.build_parser().parse_args(["limits"] + list(words))
         return args.fn(args), capsys.readouterr().out
-    assert limits("--job", "j_1", "--max-cpu", "2.5", "--max-ram", "512MB")[0] == 0
-    assert asked[-1] == ("PUT", "/jobs/j_1/limits", {"max_cpu": 2.5, "max_ram": 0.5})
-    limits("--job", "j_1", "--max-cpu", "off")
+    assert limits("--job", "j_1283f29f514f", "--max-cpu", "2.5", "--max-ram", "512MB")[0] == 0
+    assert asked[-1] == ("PUT", "/jobs/j_1283f29f514f/limits", {"max_cpu": 2.5, "max_ram": 0.5})
+    limits("--job", "j_1283f29f514f", "--max-cpu", "off")
     assert asked[-1][2] == {"max_cpu": None}            # (what isn't named stays)
-    assert limits("--job", "j_1") == (0, "'build': no limits of its own\n") and asked[-1][0] == "GET"
+    assert limits("--job", "j_1283f29f514f") == (0, "'build': no limits of its own\n") and asked[-1][0] == "GET"
     asked.clear()
-    for words in (["--max-cpu", "2"], ["--job", "j_1", "--cpu", "2"], ["--job", "../settings", "--max-cpu", "2"], ["--job", "j_1", "--json"],
-                  ["--job", "j_1", "--max-cpu", "0.2"], ["--job", "j_1", "--max-ram", "0"], ["reset", "--job", "j_1"]):
+    for words in (["--max-cpu", "2"], ["--job", "j_1283f29f514f", "--cpu", "2"], ["--job", "../settings", "--max-cpu", "2"], ["--job", "j_1283f29f514f", "--json"],
+                  ["--job", "j_1283f29f514f", "--max-cpu", "0.2"], ["--job", "j_1283f29f514f", "--max-ram", "0"], ["reset", "--job", "j_1283f29f514f"]):
         with pytest.raises(SystemExit) as e:
             limits(*words)
         assert e.value.code == 2 and "loadcap limits: error:" in capsys.readouterr().err and not asked, words
@@ -902,8 +902,8 @@ def test_loadcap_limits_job(monkeypatch, capsys):
 @pytest.mark.parametrize("change", [[], ["--max-cpu", "2"]])
 def test_loadcap_limits_job_with_an_older_coordinator(monkeypatch, capsys, change):
     # (it doesn't know either that the job was started with --max-ram: "no limits of its own" could be wrong)
-    monkeypatch.setattr(cli, "api", lambda method, path, body=None: {"id": "j_1", "label": "build"})
-    args = cli.build_parser().parse_args(["limits", "--job", "j_1"] + change)
+    monkeypatch.setattr(cli, "api", lambda method, path, body=None: {"id": "j_1283f29f514f", "label": "build"})
+    args = cli.build_parser().parse_args(["limits", "--job", "j_1283f29f514f"] + change)
     assert args.fn(args) == 1
     assert "older than this command. Restart it: loadcap shutdown, then loadcap start" in capsys.readouterr().err
 

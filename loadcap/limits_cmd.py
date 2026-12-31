@@ -688,7 +688,7 @@ def _one_job(args, api):
         args.wrong("--job: expected the id of a job, as `loadcap status` shows it")
     new = {k: None if v == "off" else v for k, v in (("max_cpu", args.max_cpu), ("max_ram", args.max_ram)) if v is not None}
     try:
-        print(run_limits.change(api, args.job, **new))
+        print(run_limits.change(api, job_words.full_job_id(api, args.job), **new))
     except run_limits.OlderCoordinator:
         print("loadcap limits: " + OLDER, file=sys.stderr)
         return 1

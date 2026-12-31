@@ -2,7 +2,7 @@
 
     python scripts/demo_instance.py [--port 7870] [--hold 900]
 
-Every job is a real `loadcap run` wrapping `sleep`, so leases, the queue and the dashboard behave exactly as
+Every job is a real `loadcap run` wrapping a Python sleep, so leases, the queue and the dashboard behave exactly as
 they do for real work, but nothing heavy runs. Labels start with "demo:". The machine readings on the
 dashboard (CPU, RAM, swap) are this machine's real numbers. A CPU cap of 8 cores is set so that some demo
 jobs wait in the queue. Ctrl-C (or --hold seconds) stops the jobs and the instance and deletes its home.
@@ -67,7 +67,8 @@ def main():
         for label, cores, gb, prio in JOBS:
             procs.append(subprocess.Popen(
                 [sys.executable, "-m", "loadcap", "run", "-q", "--cpu", str(cores), "--ram", str(gb),
-                 "--priority", str(prio), "--name", "demo", "--label", label, "--", "sleep", str(int(a.hold))],
+                 "--priority", str(prio), "--name", "demo", "--label", label, "--",
+                 sys.executable, "-c", "import time; time.sleep(%d)" % int(a.hold)],
                 cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
             time.sleep(0.6)
         print("demo instance: %s  (home %s; Ctrl-C stops it)" % (url, home), flush=True)
