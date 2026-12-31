@@ -98,7 +98,22 @@ unset LOADCAP_URL
 
 The last command says what it waits for, and starts when the `sleep` has ended. That is what loadcap does for the builds of several agents.
 
-Ctrl-C in the first terminal stops the coordinator and removes its folder.
+In Windows PowerShell 5.1 or PowerShell 7, open two terminals in the repository root:
+
+```powershell
+# First terminal
+.venv\Scripts\python.exe tests\instance.py --port 7801
+
+# Second terminal: replace the example path with the one printed after "home".
+$env:LOADCAP_PORT = '7801'
+$env:LOADCAP_HOME = 'C:\Users\you\AppData\Local\Temp\loadcap-test-abc123'
+Remove-Item Env:LOADCAP_URL -ErrorAction SilentlyContinue
+.venv\Scripts\loadcap.exe status
+.venv\Scripts\loadcap.exe run -- .venv\Scripts\python.exe -c "print('it works')"
+```
+
+Ctrl-C in the first terminal stops the coordinator. On Windows the temporary folder can remain with just
+`coordinator.log` in it. Close the second terminal to discard the temporary settings.
 
 ## Tests and lint
 
