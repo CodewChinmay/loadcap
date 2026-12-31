@@ -29,6 +29,23 @@ fan monitor and never asks a peer throttler. The runner also clears the job vari
 | `order_sim.py` | by hand: the order of the queue, by age against agents that take turns, on many made-up mixes of jobs (`unit/test_order.py` runs a few) |
 | `codex_sandbox.py` | by hand only: `loadcap run` in the real sandbox of Codex CLI (needs `codex`; no login, no model) |
 
+## On Windows
+
+After [development setup](../CONTRIBUTING.md#development-setup), run these from the repository root in PowerShell:
+
+```powershell
+.venv\Scripts\python.exe -m pytest -q -rs tests/unit/test_cli.py
+.venv\Scripts\python.exe tests/run_all.py
+```
+
+The CLI tests need `sh.exe` and `echo.exe` on `PATH` (both are in Git for Windows' `usr\bin`).
+Many tests skip on Windows. `-rs` shows why, and `WINDOWS_SKIPS` in `tests/unit/conftest.py` lists the reasons.
+`tests/run_all.py` runs only `smoke` and prints `skip ... (POSIX only)` for the other suites.
+Run the Windows-only `tests/unit/test_windows.py` alone on an idle machine because it measures CPU shares.
+Some tests change the login startup entry and expect no existing loadcap entry.
+
+## Liveness simulation
+
 `unit/liveness_sim.py` simulates a whole machine (processes, memory, clock) around the real coordinator and
 does random things to it. A few fixed seeds run with the unit tests; to search for new problems, and to shrink
 one to its smallest case:
