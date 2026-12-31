@@ -178,6 +178,8 @@ def main():
     ap.add_argument("--port", type=int, default=None)
     a = ap.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))     # (so that it doesn't leave the coordinator behind)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
     inst = Instance(port=a.port)
     try:
         inst.start()
