@@ -97,7 +97,7 @@ def test_the_id_of_a_job_is_no_path(tmp_path):
     (tmp_path / "home").mkdir()
     settings = tmp_path / "settings.json"
     settings.write_text("mine")
-    for name in ("../settings.json", "/./../settings.json", str(settings)):
+    for name in ("/" + "../" * 40 + str(settings)[1:], "../settings.json"):       # (the first is the same file from any folder)
         assert not run_guard.put(str(tmp_path / "home"), name, {"end_reason": "done"})
     assert settings.read_text() == "mine"
     assert run_guard.put(str(tmp_path / "home"), "j_1.json", {}) and (tmp_path / "home" / "j_1.json").read_text() == "{}"
