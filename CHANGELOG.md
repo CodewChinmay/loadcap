@@ -7,15 +7,29 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-31
+
+Heavy commands of Claude Code now take their turn in T3 Code, Paseo, Zed and similar apps as well, without a setting. After upgrading, run `loadcap doctor` and then the lines it
+names; the plugin is updated separately (`claude plugin marketplace update loadcap`, then `claude plugin update loadcap@loadcap`). Then start new agent sessions.
+
 ### Fixed
 
-- **Claude Code's hook works in apps that ask you for permission in their own window:** T3 Code, Orca, paseo, Vibe Kanban, Zed and others that use Zed's adapter for Claude Code
+- **Claude Code's hook works in apps that ask you for permission in their own window:** T3 Code, Orca, Paseo, Vibe Kanban, Zed and others that use Zed's adapter for Claude Code
   (macOS and Linux). It took them for a `claude -p` that nobody watches, left every command alone and said nothing. Where it still can't tell whether a person answers, and in auto mode
   in these apps, it now says so once per project, and `loadcap doctor` run by the agent names the setting ([details](docs/works-with.md#apps-that-run-several-agents)).
 - **Permission rules in Claude Code's options count** (`--allowedTools`, `--disallowedTools`, `--settings`; macOS and Linux). A command that was forbidden only there could run in its
   changed form. One that was allowed only there was refused in a `claude -p` that an agent started inside Claude's desktop app or Visual Studio Code.
+- On Windows, a command that was over at once could stay in `loadcap status` as "needs relaunch" although it had ended well.
 
-## [0.6.0] - 2026-12-30
+### Added
+
+- `loadcap limits when 9-18 --cpu 4`: whole hours no longer need their minutes ([#183](https://github.com/Ibrahem-al/loadcap/pull/183), by @jamalstingray).
+- `loadcap pause j_1283`: the beginning of a job's id is enough where only one unfinished job has it, also for `resume`, `stop`, `cancel`, `priority` and `limits --job`
+  ([#186](https://github.com/Ibrahem-al/loadcap/pull/186), by @jamalstingray).
+
+For contributors: `scripts/demo_instance.py` shows its sample jobs on Windows too ([#185](https://github.com/Ibrahem-al/loadcap/pull/185), by @Kanzlemar).
+
+## [0.6.0] - 2026-12-31
 
 You can now give all jobs together a share of the computer (`loadcap limits 50%`), also only while you use it or on battery.
 Agents take turns in the queue, so ten builds of one no longer hold up the others. `loadcap top` shows the queue live, and `loadcap report`

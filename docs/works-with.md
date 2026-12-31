@@ -326,7 +326,7 @@ loadcap agents install --claude --codex --hooks
 ```
 
 Then [trust the hook in Codex](#codex). **If the app asks you for permission in its own window,** Claude Code's hook must know that you are there, or it
-leaves commands alone. In the apps with a ✓ it knows (loadcap newer than 0.6.0, on macOS and Linux). For the others, set `LOADCAP_HOOK=on` in the environment that the app gives
+leaves commands alone. In the apps with a ✓ it knows (loadcap 0.6.1 or newer, on macOS and Linux). For the others, set `LOADCAP_HOOK=on` in the environment that the app gives
 Claude Code, at the place named below. There the hook says once per project that it left a command alone; not every app shows that. Don't set it for scripts that run `claude -p`.
 
 **In Claude Code's auto mode** you need `LOADCAP_HOOK=on` in the apps with a ✓ too. Claude Code
