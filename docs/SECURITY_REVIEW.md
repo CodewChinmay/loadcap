@@ -128,7 +128,7 @@ files, so also `~/.loadcap/state.db`, which has everything.
 | Links, pipes, huge or broken files, control characters in `.loadcap.json` | Only a regular file of at most 64 KB and 200 commands. Names are printed as plain characters. |
 
 **What remains.** A hostile project can ask for the whole computer for its own commands, and take a slot whose name another project uses too, so others wait longer. `--cpu`, `--ram` and `--slot`
-count more than the file. On Windows the hook doesn't see rules that Claude Code got as options (`--disallowedTools`). A program outside a sandbox can write the yes
+count more than the file. Where an app hands Claude Code its rules in another way than as options or files, the hook doesn't see them. A program outside a sandbox can write the yes
 itself.
 
 <a id="the-hook-that-starts-the-coordinator"></a>

@@ -155,7 +155,7 @@ loadcap: this command may wait for its turn: 'next build' has run for 3 min, and
 - **`claude -p` and `dontAsk` mode:** nobody can answer a prompt, so the hook queues only with `bypassPermissions`.
 - **An app that shows you Claude Code's prompts in its own window:** the hook knows [several of them](works-with.md#apps-that-run-several-agents). In another one it leaves
   commands alone and tells you so once per project: set `LOADCAP_HOOK=on` in the environment that the app gives Claude Code (no help in `dontAsk` mode).
-- **Rules given as options** (`--allowedTools`, `--disallowedTools`, `--settings`) count like those in the settings files, on macOS and Linux. **On Windows, and where an app
+- **Rules given as options** (`--allowedTools`, `--disallowedTools`, `--settings`) count like those in the settings files. **Where an app
   hands them over in another way, the hook can't see them: a command that you forbid only there can run in its changed form.** Put the rule into the settings, or don't use the hook.
 - **Time limits:** waiting counts towards the agent's own limit for a command. `export LOADCAP_MAX_WAIT=90` before you start the agent makes a
   command [give up in time and keep its place](run.md#giving-up-after-a-while---max-wait). Codex and Claude Code normally don't need it.

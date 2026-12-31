@@ -349,3 +349,67 @@ def test_doctor_tries_it(settings, monkeypatch, tmp_path):
         settings.write_text(settings.read_text().replace('"Bash|Monitor|PowerShell"', '"Edit"'))
         state, words = check.agent("claude")
         assert state == check.TODO and 'set its "matcher" to "Bash|Monitor|PowerShell"' in words
+
+
+@pytest.fixture
+def started_by(monkeypatch):
+    """The module, with its own processes(), which conftest.py has taken away."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("started_by_here", os.path.join(os.path.dirname(agent_hooks.SCRIPT), "started_by.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod.sys, "platform", "win32")
+    return mod
+
+
+ZED = ["C:\\Program Files\\nodejs\\node.exe", "C:\\x\\node_modules\\@agentclientprotocol\\claude-agent-acp\\dist\\index.js"]
+APP = ["C:\\Users\\me\\.local\\bin\\claude.exe", "--permission-prompt-tool", "stdio", "--disallowedTools", "Bash(cargo build)", "PowerShell(cargo:*)"]
+
+
+def test_how_claude_code_was_started_is_read_on_windows_too(started_by, monkeypatch):
+    """The rules in its options, and the app that shows its questions to a person."""
+    there = {os.getpid(): ([], 40, 9), 40: (["C:\\lc\\python.exe", "-I"], 30, 8), 30: (APP, 20, 7), 20: (["C:\\Windows\\System32\\cmd.exe", "/c", "x"], 10, 6), 10: (ZED, 0, 5)}
+    monkeypatch.setattr(started_by, "windows", lambda pid: there[pid])
+    monkeypatch.setattr(started_by.os, "getppid", lambda: 40)
+    assert started_by.processes() == [there[n][0] for n in (40, 30, 20, 10)]
+    assert [r for option, s in started_by.settings() for r in s["permissions"]["deny"]] == ["Bash(cargo build)", "PowerShell(cargo:*)"]
+    assert started_by.who_answers({}) == "person"
+
+
+def test_a_number_that_windows_has_given_to_another_process_is_no_parent(started_by, monkeypatch):
+    there = {os.getpid(): ([], 40, 9), 40: (["cmd.exe"], 30, 8), 30: (APP, 0, 20)}
+    monkeypatch.setattr(started_by, "windows", lambda pid: there[pid])
+    monkeypatch.setattr(started_by.os, "getppid", lambda: 40)
+    assert started_by.processes() == [["cmd.exe"]]
+
+
+@real
+@pytest.mark.parametrize("tool, rule", [("Bash", "Bash(cargo build:*)"), ("PowerShell", "PowerShell(cargo build:*)")])
+def test_a_rule_that_claude_code_got_as_an_option_counts(home, monkeypatch, tmp_path, tool, rule):
+    """With a stand-in for Claude Code that starts the hook as it does, from a folder with letters of other languages."""
+    from test_git_bash import NPM_CMD       # (any batch file; the hook only looks for programs)
+    sys.path.insert(0, os.path.join(agent_hooks.HERE, "..", "tests"))
+    from instance import Instance
+    fake = tmp_path / "J\u00fcrgen \u65e5" / "claude-code" / "cli.py"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("import json, subprocess, sys\nsubprocess.run(json.load(open(sys.argv[1], encoding='utf-8')))\n")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "cargo.exe").write_text(NPM_CMD)
+    h = agent_hooks.handler("claude", 0)
+    (tmp_path / "hook.json").write_text(json.dumps([h["command"]] + h["args"]), encoding="utf-8")
+    loadcap = os.path.join(os.path.dirname(sys.executable), "Scripts") + os.pathsep + os.path.dirname(sys.executable)
+    if not shutil.which("loadcap", path=loadcap):
+        pytest.skip("loadcap is not installed here as a command")
+    event = {"tool_name": tool, "tool_input": {"command": "cargo build --release"}, "cwd": str(tmp_path), "permission_mode": "default"}
+    with Instance() as inst:
+        env = dict(inst.env(), PATH=str(tmp_path / "bin") + os.pathsep + loadcap + os.pathsep + os.environ["PATH"], CLAUDE_CODE_SESSION_ATTENDED="1")
+
+        def queued(*options):
+            p = subprocess.run([sys.executable, str(fake), str(tmp_path / "hook.json")] + list(options), input=json.dumps(event).encode(), env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            assert not p.stderr, p.stderr
+            return b"updatedInput" in p.stdout
+        assert queued("--disallowedTools", "Bash(git push *)") and not queued("--disallowedTools", "Edit", rule)
+        # an app that takes the questions itself, without a terminal: known by what it gives Claude Code
+        env.update(CLAUDE_CODE_SESSION_ATTENDED="0", CLAUDE_CODE_ENTRYPOINT="t3-code")
+        assert queued("--permission-prompt-tool", "stdio") and not queued("-p", "say --permission-prompt-tool=stdio")

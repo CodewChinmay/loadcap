@@ -62,7 +62,7 @@ reads `qwen-extension.json` there: it skips Gemini CLI's hook, whose event it do
 
 The hook never blocks a command and never approves one. Claude Code shows you the changed command in its permission
 prompt. If one of your own permission rules names a command, the hook leaves that command alone. It reads those rules from the
-settings files, and on macOS and Linux from Claude Code's options too. On Windows it can't see rules given with `--allowedTools` or `--disallowedTools`.
+settings files, and from Claude Code's options.
 
 ## Privacy
 
