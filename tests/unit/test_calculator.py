@@ -27,8 +27,8 @@ def alone(pattern):
 
 @pytest.mark.parametrize("job, pattern", [
     ("vite", "oversubscribed-macos-20261226/oversubscribed-macos-excalidraw-*.json"),
-    ("large", "oversubscribed-20261226/oversubscribed-grafana-*.json"),
-    ("types", "oversubscribed-20261226/oversubscribed-vscode-*.json"),
+    ("large", "oversubscribed-20261231/oversubscribed-grafana-*.json"),
+    ("types", "oversubscribed-20261231/oversubscribed-vscode-*.json"),
     ("swift", "oversubscribed-macos-20261226/trial/trial-swift-format.json"),
 ])
 def test_sizes_are_the_measured_ones(job, pattern):
