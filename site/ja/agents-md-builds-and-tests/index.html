@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AGENTS.mdの書き方：複数のエージェントのビルドとテストのルール</title>
+<meta name="description" content="複数のコーディングエージェントが、1台のコンピューターを全テストの実行で埋めないためのルールです。AGENTS.mdにコピーして使えます。ビルドを順番待ちさせるMakefileの1行も紹介します。">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/ja/agents-md-builds-and-tests/">
+<link rel="alternate" hreflang="en" href="https://ibrahem-al.github.io/loadcap/agents-md-builds-and-tests/">
+<link rel="alternate" hreflang="zh-Hans" href="https://ibrahem-al.github.io/loadcap/zh/agents-md-builds-and-tests/">
+<link rel="alternate" hreflang="ja" href="https://ibrahem-al.github.io/loadcap/ja/agents-md-builds-and-tests/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/ja/agents-md-builds-and-tests/">
+<meta property="og:type" content="article">
+<meta property="og:locale" content="ja_JP">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="AGENTS.mdの書き方：複数のエージェントのビルドとテストのルール">
+<meta property="og:description" content="複数のコーディングエージェントが、1台のコンピューターを全テストの実行で埋めないためのルールです。AGENTS.mdにコピーして使えます。ビルドを順番待ちさせるMakefileの1行も紹介します。">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="5つのビルドを同時に始めるとメモリの上限を超え、順番に実行すると上限内に収まることを示す図。">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "AGENTS.mdに書いておきたい、ビルドとテストのルール",
+  "description": "複数のコーディングエージェントが、1台のコンピューターを全テストの実行で埋めないためのルールです。AGENTS.mdにコピーして使えます。ビルドを順番待ちさせるMakefileの1行も紹介します。",
+  "url": "https://ibrahem-al.github.io/loadcap/ja/agents-md-builds-and-tests/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "ja",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/ja/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="メイン">
+    <a href="/loadcap/ja/#install">インストール</a>
+    <a href="/loadcap/ja/#limits">できないこと</a>
+    <a href="/loadcap/ja/#guides">ガイド</a>
+    <a href="/loadcap/" lang="en" hreflang="en">English</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>AGENTS.mdに書いておきたい、ビルドとテストのルール</h1>
+<div class="answer">
+<p>エージェントは、同じコンピューターでほかに3つのエージェントがテスト中でも、それを知りません。「変更した部分だけをテストする」「ワーカーを少なくする」「重いコマンドは一度に1つ」と伝えておきましょう。ルールは見落とされることがあるので、コマンド自体に上限を組み込めばさらに確実です。どちらも下の例をコピーして使えます。追加のツールは要りません。</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">このページの内容</h2>
+<ul>
+<li><a href="#rules">コピーして使えるルール</a></li>
+<li><a href="#which-file">どのエージェントがどのファイルを読むか</a></li>
+<li><a href="#in-the-command">コマンド自体に上限を組み込む</a></li>
+<li><a href="#take-turns">複数のチェックアウトのビルドを順番に実行する</a></li>
+<li><a href="#badge">README用のバッジ</a></li>
+<li><a href="#limits">できないこと</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="rules">コピーして使えるルール</h2>
+<p>コマンドは、自分のプロジェクトのものに置き換えてください。短いルールに正確なコマンドを添えると、エージェントが推測する余地が減ります。</p>
+<div class="code"><pre tabindex="0"><code>- このコンピューターでは、ほかのエージェントや人が同時にビルドしている可能性がある。
+- 作業中は、変更した部分だけをテストする: `npx vitest run src/cart.test.ts`
+- 全テストは最後に1回だけ実行する: `npm test`
+- ビルドやテストのコマンドは一度に1つだけ実行し、終わるまで待つ。
+  遅くても、もう一度起動しない。
+- ワーカー数を増やさない。
+  メモリが足りなくなったら減らす: `npx vitest run --maxWorkers=2`
+- 作業を終える前に、自分が起動したサーバーとファイル監視を止める。それ以外は止めない。</code></pre></div>
+<p>全テストに何分もかかり、どのみちCIでも実行するなら、代わりに「全テストはCIで実行する。ここでは実行しない」と書きます。</p>
+
+<h2 id="which-file">どのエージェントがどのファイルを読むか</h2>
+<ul>
+<li><strong>Codex</strong>は、プロジェクトの最上位フォルダーから作業中のフォルダーまで、途中にある<code>AGENTS.md</code>を読みます。<a href="https://learn.chatgpt.com/docs/agent-configuration/agents-md" hreflang="en">合計が32 KiBに達すると、それ以上は読み込みません</a>。ルールは短くし、上のほうに書いてください。</li>
+<li><strong>Claude Code</strong>は、バージョン2.1.277から<code>AGENTS.md</code>を読みます。ただし既定では、そのフォルダーにも上位のフォルダーにも<a href="https://code.claude.com/docs/ja/memory#agents-md"><code>CLAUDE.md</code>がない場合だけ</a>です。<code>CLAUDE.md</code>があるなら、そこに<code>@AGENTS.md</code>という行を加えます。</li>
+<li><strong>ほかの多くのエージェント</strong>も<code>AGENTS.md</code>を読みます。一覧は<a href="https://agents.md/" hreflang="en">agents.md</a>にあります。</li>
+</ul>
+
+<h2 id="in-the-command">コマンド自体に上限を組み込む</h2>
+<p>こうしておけば、人でもエージェントでも、<code>npm test</code>と打つだけで、ルールを知らなくても少ないワーカー数で動きます。たとえば<code>playwright.config.ts</code>で、CIでは既定値、それ以外では2ワーカーにするには、次のように書きます。</p>
+<div class="code"><pre tabindex="0"><code>export default defineConfig({
+  workers: process.env.CI ? undefined : 2,
+});</code></pre></div>
+<p>ほかのツールの設定名は、<a href="/loadcap/limit-test-and-build-workers/" hreflang="en">pytest、Cargo、Go、Next.js、Vitest、Jest（英語）</a>と<a href="/loadcap/build-tools-use-fewer-cores/" hreflang="en">make、Gradle、xcodebuildなど（英語）</a>の2つのガイドにまとめています。</p>
+
+<h2 id="take-turns">複数のチェックアウトのビルドを順番に実行する</h2>
+<p>ワーカー数の上限が効くのは、1回の実行の中だけです。3つの<a href="/loadcap/ja/git-worktrees-parallel-agents/">worktree</a>で3つのエージェントが動けば、やはり3つの実行が始まります。これを防ぐには、ロックやキューのように、全員が共有する仕組みが必要です。<a href="/loadcap/build-queue-for-coding-agents/" hreflang="en">8つの選択肢を比較しました（英語）</a>。その1つの<a href="/loadcap/ja/">loadcap</a>は、私たちが作っているmacOSとLinux向けの無料ツールで、指定したコア数とメモリが空くまでコマンドを待たせます。</p>
+<p>利用者にインストールを求めなくても、プロジェクト側で対応できます。<code>Makefile</code>では、次のように書きます。</p>
+<div class="code"><pre tabindex="0"><code>QUEUE := $(shell command -v loadcap &gt;/dev/null 2&gt;&amp;1 &amp;&amp; echo loadcap run --)
+
+test:
+	$(QUEUE) npm test</code></pre></div>
+<p>loadcapがインストールされていれば、<code>make test</code>は順番を待ちます。CIを含むそれ以外の環境では<code>QUEUE</code>が空になり、テストはすぐに始まります。字下げした行の先頭は、必ずタブにしてください。シェルスクリプト、justfile、Taskfileでは、macOSとLinuxなら次の1行で同じことができます。</p>
+<div class="code"><pre tabindex="0"><code>$(command -v loadcap &gt;/dev/null &amp;&amp; echo loadcap run --) npm test</code></pre></div>
+<p>エージェントが待ち時間に戸惑わないように、<code>AGENTS.md</code>にも書いておきます。</p>
+<div class="code"><pre tabindex="0"><code>- テストは `make test` で実行する。
+  loadcapがインストールされていれば、このコンピューターのほかのビルドが
+  終わるまで待つことがある。
+- 「queued」と表示されている間、テストはまだ始まっていない。
+  コマンドはそのままにして、もう一度起動しない。
+- loadcapがなければ、`make test` はそのまま実行される。
+  このためにloadcapをインストールしない。</code></pre></div>
+
+<h2 id="badge">README用のバッジ</h2>
+<p>プロジェクトにこのような行があるなら、次のバッジで、複数のエージェントを使うコントリビューターに「ここのビルドは順番待ちに対応している」と伝えられます。</p>
+<p><a href="#take-turns"><img src="/loadcap/badge.svg" width="188" height="20" alt="builds can queue with loadcap"></a></p>
+<div class="code"><pre tabindex="0"><code>[![builds can queue with loadcap](https://ibrahem-al.github.io/loadcap/badge.svg)](https://ibrahem-al.github.io/loadcap/ja/agents-md-builds-and-tests/#take-turns)</code></pre></div>
+<p>GitHub Pagesに置いたただの画像です。閲覧者を数えることはなく、いま待機中のジョブがあるかどうかも示しません。リンク先はこの日本語のページです。英語のページにつなぐには、URLから<code>ja/</code>を取り除きます。</p>
+
+<h2 id="limits">できないこと</h2>
+<ul>
+<li><strong>ルールはお願いにすぎません。</strong>Claude Codeなら、<a href="/loadcap/claude-code-subagents-memory/#enforce" hreflang="en">フックで2つ目のビルドを拒否できます（英語）</a>。</li>
+<li><strong>キューが把握できるのは、キューを通ったコマンドだけです。</strong>エージェントが<code>make test</code>ではなく<code>npx vitest</code>を実行すると、待たずに始まります。</li>
+<li><strong>待てば時間がかかります。</strong>2つのテストが同時にメモリに収まるなら、<a href="/loadcap/four-agents-build-at-once/" hreflang="en">順番に実行するほうが遅くなることもあります（英語）</a>。</li>
+<li><strong>エージェント自体もメモリを使います。</strong>ビルドのルールでは、これは変わりません。<a href="/loadcap/mac-slow-parallel-coding-agents/" hreflang="en">どちらがメモリを使っているのか、見分ける方法（英語）</a>があります。</li>
+</ul>
+<p class="meta">2026年12月30日に、macOSとloadcap 0.5.1で、テストの代わりになる簡単なコマンドを使って試しました。Makefileの行は、loadcapがない場合、ある場合、あるが接続できない場合、別のジョブを待つ場合、別の<code>loadcap run</code>の中で動かす場合を確認しました。シェルの行は<code>sh</code>、bash、zshで確認しました。どの場合も、コマンドは1回だけ実行されました。コマンドが失敗すると、loadcapの有無にかかわらず<code>make</code>も失敗しました。CodexとClaude Codeが読むファイルについては、同じ日のドキュメントによります。エージェントがこうしたルールをどのくらい守るかは、測定していません。</p>
+<p class="meta">この日本語版は、<a href="/loadcap/agents-md-builds-and-tests/" hreflang="en">英語の原文</a>をもとにClaude Codeで書いたもので、日本語を母語とする人の確認はまだ受けていません。不自然な表現や誤りは<a href="https://github.com/Ibrahem-al/loadcap/issues" hreflang="en">Issue</a>で教えてください。</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcapはApache-2.0ライセンスのオープンソースです。このサイトにトラッカーはありません。</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">ソースコード</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md" hreflang="en">FAQ（英語）</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">問題を報告する</a></li>
+    <li><a href="/loadcap/" lang="en" hreflang="en">English</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

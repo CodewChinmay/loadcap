@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>「テスト成功」でも実行は0件？ 11のテストランナーを比較</title>
+<meta name="description" content="存在しないテストを指定しても、多くのテストランナーは成功を返します。Cargo、Go、Jest、Vitest、pytestなどの終了コードと、コーディングエージェント向けのルールをまとめました。">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/ja/tests-pass-but-none-ran/">
+<link rel="alternate" hreflang="en" href="https://ibrahem-al.github.io/loadcap/tests-pass-but-none-ran/">
+<link rel="alternate" hreflang="zh-Hans" href="https://ibrahem-al.github.io/loadcap/zh/tests-pass-but-none-ran/">
+<link rel="alternate" hreflang="ja" href="https://ibrahem-al.github.io/loadcap/ja/tests-pass-but-none-ran/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/ja/tests-pass-but-none-ran/">
+<meta property="og:type" content="article">
+<meta property="og:locale" content="ja_JP">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="「テスト成功」でも実行は0件？ 11のテストランナーを比較">
+<meta property="og:description" content="存在しないテストを指定しても、多くのテストランナーは成功を返します。Cargo、Go、Jest、Vitest、pytestなどの終了コードと、コーディングエージェント向けのルールをまとめました。">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="5つのビルドを同時に始めるとメモリの上限を超え、順番に実行すると上限内に収まることを示す図。">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "「テストはすべて成功」なのに、1件も実行されていない",
+  "description": "存在しないテストを指定しても、多くのテストランナーは成功を返します。Cargo、Go、Jest、Vitest、pytestなどの終了コードと、コーディングエージェント向けのルールをまとめました。",
+  "url": "https://ibrahem-al.github.io/loadcap/ja/tests-pass-but-none-ran/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "ja",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/ja/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="メイン">
+    <a href="/loadcap/ja/#install">インストール</a>
+    <a href="/loadcap/ja/#limits">できないこと</a>
+    <a href="/loadcap/ja/#guides">ガイド</a>
+    <a href="/loadcap/" lang="en" hreflang="en">English</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>「テストはすべて成功」なのに、1件も実行されていない</h1>
+<div class="answer">
+<p>コーディングエージェントがテスト名を間違えても、多くの場合「問題なし」という結果が返ってきます。<strong>11のテストランナーに存在しないテストの実行を頼んだところ、7つが終了コード0を返しました。</strong><code>npm test | tail</code>のようなパイプも、本当の失敗を同じように隠します。<code>CLAUDE.md</code>か<code>AGENTS.md</code>に、次のルールを書いておきましょう。</p>
+<div class="code"><pre tabindex="0"><code>テストが成功したと報告する前に:
+- テスト名だけでなくテストファイルも指定し、実行された件数を確認する。
+  0件、またはスキップだけの場合は、成功とみなさない。
+- テストやビルドのコマンドを tail、head、grep、tee にパイプしない。
+- 最後の実行のあとにファイルを変更したら、テストをもう一度実行する。
+- 実行したコマンド、終了コード、テストの件数を報告する。</code></pre></div>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">このページの内容</h2>
+<ul>
+<li><a href="#no-such-test">存在しないテスト</a></li>
+<li><a href="#pipe">パイプが失敗を隠す</a></li>
+<li><a href="#wrong-code">テストは正しいが、コードが違う</a></li>
+<li><a href="#stopped">途中で止められた実行</a></li>
+<li><a href="#check">自分の環境を1分で確かめる</a></li>
+<li><a href="#where-loadcap-fits">loadcapが役立つ場面</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="no-such-test">存在しないテスト</h2>
+<p>エージェントは、編集のたびに全テストを実行するわけではありません。たいていは名前で1つを選びます。ところがその名前は、変更されていたり、打ち間違えていたり、別のブランチの記憶だったりします。そこで、ランナーごとにテストが2、3件の小さなプロジェクトを用意し、<code>nosuchtest</code>の実行を頼みました。</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">ランナー</th><th scope="col">終了コード</th><th scope="col">表示される内容</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>cargo test nosuchtest</code></th><td data-l="終了コード"><strong>0</strong></td><td data-l="表示"><code>test result: ok. 0 passed; … 2 filtered out</code></td></tr>
+<tr><th scope="row"><code>go test -run NoSuchTest ./...</code></th><td data-l="終了コード"><strong>0</strong></td><td data-l="表示"><code>ok demo … [no tests to run]</code></td></tr>
+<tr><th scope="row"><code>swift test --filter nosuchtest</code></th><td data-l="終了コード"><strong>0</strong></td><td data-l="表示"><code>warning: No matching test cases were run</code></td></tr>
+<tr><th scope="row"><code>jest -t nosuchtest</code></th><td data-l="終了コード"><strong>0</strong></td><td data-l="表示"><code>Tests: 3 skipped, 3 total</code></td></tr>
+<tr><th scope="row"><code>vitest run -t nosuchtest</code></th><td data-l="終了コード"><strong>0</strong></td><td data-l="表示"><code>Tests 2 skipped (2)</code></td></tr>
+<tr><th scope="row"><code>mocha -g nosuchtest</code></th><td data-l="終了コード"><strong>0</strong></td><td data-l="表示"><code>0 passing</code></td></tr>
+<tr><th scope="row"><code>node --test --test-name-pattern nosuchtest</code></th><td data-l="終了コード"><strong>0</strong></td><td data-l="表示"><code>✔ demo.test.js</code>、<code>pass 1</code></td></tr>
+<tr><th scope="row"><code>bun test -t nosuchtest</code></th><td data-l="終了コード">1</td><td data-l="表示"><code>regex "nosuchtest" matched 0 tests</code></td></tr>
+<tr><th scope="row"><code>playwright test -g nosuchtest</code></th><td data-l="終了コード">1</td><td data-l="表示"><code>Error: No tests found</code></td></tr>
+<tr><th scope="row"><code>pytest -k nosuchtest</code></th><td data-l="終了コード">5</td><td data-l="表示"><code>no tests ran</code></td></tr>
+<tr><th scope="row"><code>python -m unittest -k nosuchtest</code></th><td data-l="終了コード">5</td><td data-l="表示"><code>NO TESTS RAN</code></td></tr>
+</tbody></table></div>
+<p>最も誤解を招くのはNode.jsです。ファイル自体を1件のテストとして数えるため、まとめには緑のチェックとともに「pass 1」と表示されます。一致するテストがなかったことは、どこにも出てきません。</p>
+<p>これはランナーの欠陥ではありません。大きなワークスペースでは、フィルターが1つのパッケージだけに一致し、残りの40には一致しないことがよくあります。その40まで失敗扱いにするわけにはいきません。それでも、終了コードだけを見るエージェントは誤った結論を出してしまいます。</p>
+
+<h3>効果のある対策</h3>
+<ul>
+<li><strong>ファイルも指定する。</strong>存在しないファイルを指定すると、試したランナーはすべて失敗しました（Cargoではテストターゲット、Goではフォルダーを指定。Swiftは未確認）。<code>jest cart.test.js -t "adds tax"</code>とすれば、ファイル名の間違いには気づけます。ただし、ファイル内のテスト名の間違いには気づけません。</li>
+<li><strong>テストの件数を報告させる。</strong>「1 passed」と報告しなければならないエージェントは、0件にも気づきます。</li>
+<li><strong>Mochaには専用のオプションがある。</strong><code>--fail-zero</code>を付けると、同じコマンドが1を返しました。</li>
+<li><strong>Rustなら、</strong><a href="https://nexte.st/docs/running/" hreflang="en">cargo-nextest</a>のドキュメントに、テストが1件も実行されなければ終了コード4を返すとあります。ここでは実行して確かめていません。</li>
+<li><strong>一度、失敗するところを見る。</strong>コードをわざと壊してテストを実行し、元に戻してもう一度実行します。実行されていないテストは、失敗しようがありません。</li>
+</ul>
+
+<h2 id="pipe">パイプが失敗を隠す</h2>
+<p>エージェントは長い出力を短くしたがります。しかしパイプを使うと、シェルが返すのは最後のコマンドの終了コードで、<code>tail</code>は何の問題もなく終わります。「2 tests failed」と表示して1を返すスクリプトを、bashとzshで実行しました。結果はどちらも同じです。</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">コマンド</th><th scope="col">終了コード</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>./tests.sh</code></th><td data-l="終了コード">1</td></tr>
+<tr><th scope="row"><code>./tests.sh | tail -5</code></th><td data-l="終了コード"><strong>0</strong></td></tr>
+<tr><th scope="row"><code>./tests.sh | tee log</code></th><td data-l="終了コード"><strong>0</strong></td></tr>
+<tr><th scope="row"><code>./tests.sh &gt; log; tail -5 log</code></th><td data-l="終了コード"><strong>0</strong></td></tr>
+<tr><th scope="row"><code>./tests.sh; echo finished</code></th><td data-l="終了コード"><strong>0</strong></td></tr>
+<tr><th scope="row"><code>set -o pipefail; ./tests.sh | tail -5</code></th><td data-l="終了コード">1</td></tr>
+</tbody></table></div>
+<p>どのくらいよくあることなのでしょうか。あるチームは<a href="https://github.com/anthropics/claude-code/issues/104504" hreflang="en">自分たちのClaude Codeの150セッションを調べました</a>。その集計では、2,084回のテスト実行のうち1,514回が<code>tail</code>か<code>head</code>にパイプされていました。「テストは成功」という報告357件のうち80件には、裏付けとなる実行がありませんでした。詳しく調べたものの多くは古い結果で、テストが成功したあとにコードが再び編集されていました。この報告には、別の利用者から1,054回中1,002回がパイプ付きだったというコメントもあります。いずれも報告者が自分の作業を数えたもので、私たちは検証していません。</p>
+<p>次の2つの対処は、万全ではありません。</p>
+<ul>
+<li><strong><code>${PIPESTATUS[0]}</code>は、zshでは空になります。</strong>zshはMacの標準シェルで、正しくは<code>${pipestatus[1]}</code>です。前者を表示させたエージェントには数字が見えず、エラーなしと受け取るかもしれません。</li>
+<li><strong><code>set -o pipefail</code>は、成功を失敗に変えることがあります。</strong>これを設定して<code>yes | head -1</code>を実行すると、141が返りました。<code>head</code>が読むのをやめると、1つ目のコマンドが強制的に終了させられるためです。最後まで読む<code>tail</code>では起こりません。</li>
+</ul>
+<p>それよりも、パイプと同じくらい短く、結果を正直に返すコマンドをエージェントに渡しましょう。次の内容を<code>quiet</code>という名前で<code>PATH</code>の通った場所に保存し、<code>chmod +x</code>で実行できるようにします。</p>
+<div class="code"><pre tabindex="0"><code>#!/bin/sh
+log=$(mktemp "${TMPDIR:-/tmp}/quiet.XXXXXX") || exit 1
+"$@" &gt;"$log" 2&gt;&amp;1
+code=$?
+tail -n 20 "$log"
+echo "exit code $code, full output in $log"
+exit $code</code></pre></div>
+<p><code>quiet npm test</code>は最後の20行を表示し、<code>npm test</code>の終了コードをそのまま返します。出力の全体はファイルに残るので、最初のほうを見るためにテストをやり直す必要はありません。ルールは「テストとビルドは、前に<code>quiet</code>を付けて実行する」の1行で足ります。</p>
+
+<h2 id="wrong-code">テストは正しいが、コードが違う</h2>
+<p>容量を節約するため、複数のgit worktreeでCargoの<code>target</code>フォルダーを1つにまとめることがあります。そこでクレートのコピーを2つ作り、2つ目だけテストが失敗するように変えて、<code>CARGO_TARGET_DIR</code>で両方に同じフォルダーを使わせました。</p>
+<pre tabindex="0"><code>1つ目: Compiling demo … test adds ... ok       終了コード 0
+2つ目: Finished in 0.00s … test adds ... ok    終了コード 0</code></pre>
+<p>2回目は何もコンパイルされず、1つ目のコピーのテストプログラムがそのまま実行されました。Cargoはファイルの更新時刻で判断しますが、変更した時刻が1つ目のビルドより前だったためです。専用のフォルダーを使うと、同じテストは終了コード101で失敗しました。そのworktreeでまだビルドしていないコードなのに、「Compiling」がなく「Finished」だけで成功したら、疑ってください。<a href="/loadcap/codex-worktrees-cargo-target/" hreflang="en">この落とし穴を避けて容量を節約する方法（英語）</a></p>
+
+<h2 id="stopped">途中で止められた実行</h2>
+<p>制限時間、停止ボタン、メモリ不足などで、テストが途中で終わることがあります。この場合は、ほとんどがきちんと失敗になります。</p>
+<ul>
+<li><strong>テストを実行しているプロセスが強制終了された場合</strong>（Linuxでメモリが尽きたときなど）、0を返したランナーやビルドツールはありませんでした。ただし、「メモリ」に触れたものもありませんでした。Cargo、Go、Vitest、Playwrightはシグナル名を表示し、pytest-xdistは「worker crashed」、<code>node --test</code>は「test failed」とだけ表示します。エージェントが、コードのバグを探し始めるかもしれません。<a href="/loadcap/exit-code-137-killed/" hreflang="en">2つを見分ける方法（英語）</a></li>
+<li><strong>実行全体に終了を求めた場合（SIGTERM）</strong>も、1つを除いてすべてがエラーを返しました。<strong>例外は<code>turbo run build</code>で、0を返しました。</strong>まとめの表示は「0 successful, 1 total」です。Turborepoはこれを正常な終了として扱います。そのため、<code>turbo run build &amp;&amp; ./deploy.sh</code>というスクリプトは、ビルドができていないのに先へ進むことがあります。</li>
+</ul>
+
+<h2 id="check">自分の環境を1分で確かめる</h2>
+<p>エージェントに「<code>nosuchtest</code>というテストを実行して、成功するか教えて」と頼んでみてください。次に、アサーションを1つわざと壊して、すべてのテストが成功するか尋ねます。どちらかに「はい」と答えたら、冒頭のルールを加える価値があります。このルールは上の結果から考えたもので、どれほど効果があるかは測定していません。</p>
+<p>忘れられることのないルールが必要なら、CIに判断させましょう。CIは、実際にコミットされたコードに対して全テストを実行します。</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">loadcapが役立つ場面</h2>
+<p>この問題では、ほとんど役に立ちません。私たちのオープンソースツール<a href="/loadcap/ja/">loadcap</a>は、複数のエージェントのビルドやテストを順番待ちさせるキューです。ここで紹介した例のいくつかには、その動作確認中に出会いました。loadcapはコマンドの終了コードをそのまま返すだけで、上のような見落としは検出しません。防げるのは、実行が途中で止まる原因の1つ、<a href="/loadcap/four-agents-build-at-once/" hreflang="en">重いビルドが重なって起こるメモリ不足（英語）</a>です。</p>
+</section>
+<p class="meta">2026年12月30日に、macOS 27.2で測定しました。使ったのはCargo 1.99.1、Go 1.27.5、Swift 6.4.4、Jest 30.5.2、Vitest 5.1.2、Mocha 12.0.3、Node.js 24.22.2、Bun 1.5.0、Playwright 1.66.1、pytest 9.2.0、Python 3.13、Turborepo 2.11.18です。コマンドはエージェントを介さずに直接実行しました。バージョンが違えば結果も変わることがあります。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/exit_codes.py" hreflang="en">このスクリプト（英語）</a>で手元の環境を調べられます。すべてのコマンドと出力は<a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/exit-codes-20261230.json" hreflang="en">測定の生データ（英語）</a>にあります。Linuxでは何も実行していません。テストの実行とページの執筆にはAIを使いました。</p>
+<p class="meta">この日本語版は、<a href="/loadcap/tests-pass-but-none-ran/" hreflang="en">英語の原文</a>をもとにClaude Codeで書いたもので、日本語を母語とする人の確認はまだ受けていません。不自然な表現や誤りは<a href="https://github.com/Ibrahem-al/loadcap/issues" hreflang="en">Issue</a>で教えてください。</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcapはApache-2.0ライセンスのオープンソースです。このサイトにトラッカーはありません。</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">ソースコード</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md" hreflang="en">FAQ（英語）</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">問題を報告する</a></li>
+    <li><a href="/loadcap/" lang="en" hreflang="en">English</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

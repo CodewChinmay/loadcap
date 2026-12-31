@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>コーディングエージェントは同時にいくつ動かせる？ メモリとコア数から計算</title>
+<meta name="description" content="メモリ、コア数、ビルドするものを入力すると、同時に収まるビルドの数と、それを超えたときに起こることがわかります。それぞれの数値の根拠も載せています。">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/ja/how-many-coding-agents-at-once/">
+<link rel="alternate" hreflang="en" href="https://ibrahem-al.github.io/loadcap/how-many-coding-agents-at-once/">
+<link rel="alternate" hreflang="zh-Hans" href="https://ibrahem-al.github.io/loadcap/zh/how-many-coding-agents-at-once/">
+<link rel="alternate" hreflang="ja" href="https://ibrahem-al.github.io/loadcap/ja/how-many-coding-agents-at-once/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/ja/how-many-coding-agents-at-once/">
+<meta property="og:type" content="article">
+<meta property="og:locale" content="ja_JP">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="コーディングエージェントは同時にいくつ動かせる？ メモリとコア数から計算">
+<meta property="og:description" content="メモリ、コア数、ビルドするものを入力すると、同時に収まるビルドの数と、それを超えたときに起こることがわかります。それぞれの数値の根拠も載せています。">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/how-many-coding-agents-at-once/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="16 GBのメモリを表す横棒の図。8 GBが使用中で、2つのビルドが収まり、3 GBが残る。その下で、もう2つのビルドが待っている。">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "1台のコンピューターで、コーディングエージェントをいくつ同時に動かせるか",
+  "description": "メモリ、コア数、ビルドするものを入力すると、同時に収まるビルドの数と、それを超えたときに起こることがわかります。それぞれの数値の根拠も載せています。",
+  "url": "https://ibrahem-al.github.io/loadcap/ja/how-many-coding-agents-at-once/",
+  "image": "https://ibrahem-al.github.io/loadcap/how-many-coding-agents-at-once/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "ja",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/ja/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="メイン">
+    <a href="/loadcap/ja/#install">インストール</a>
+    <a href="/loadcap/ja/#limits">できないこと</a>
+    <a href="/loadcap/ja/#guides">ガイド</a>
+    <a href="/loadcap/" lang="en" hreflang="en">English</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>1台のコンピューターで、コーディングエージェントをいくつ同時に動かせるか</h1>
+<div class="calc">
+<form id="calc" autocomplete="off">
+  <p><label for="ram">メモリ（GB）</label><input id="ram" type="number" inputmode="decimal" min="1" max="4096" step="any" value="16" required></p>
+  <p><label for="cores">CPUのコア数</label><input id="cores" type="number" inputmode="numeric" min="1" max="1024" step="1" value="8" required></p>
+  <p class="wide"><label for="job">エージェントがビルドするもの</label><select id="job">
+    <option value="vite">Viteアプリ（Excalidraw）2.5 GB</option>
+    <option value="large">大きなWebアプリ（Grafana）3.8 GB</option>
+    <option value="swift">Swiftパッケージ（swift-format）4.2 GB</option>
+    <option value="types">巨大な型チェック（VS Code）7.5 GB</option>
+    <option value="own">自分のビルド</option>
+  </select></p>
+  <p class="own" hidden><label for="gb">ビルド1回のメモリ（GB）</label><input id="gb" type="number" inputmode="decimal" min="0.1" max="4096" step="any" value="4"></p>
+  <p class="own" hidden><label for="busy">ビルド1回が使うコア数</label><input id="busy" type="number" inputmode="decimal" min="0.1" max="1024" step="any" value="3"></p>
+  <p><label for="agents">エージェントの数</label><input id="agents" type="number" inputmode="numeric" min="1" max="999" step="1" value="4" required></p>
+  <p><label for="used">使用中（GB）</label><input id="used" type="number" inputmode="decimal" min="0" max="4096" step="any" placeholder="8（推測）" aria-describedby="used-h"></p>
+  <p class="wide hint" id="used-h">エディター、ブラウザー、エージェントを開き、何もビルドしていないときの使用量です。Macではアクティビティモニタの「使用済みメモリ」、Linuxでは<code>free -h</code>の「used」を見ます。コア数も確かめてください。実際より少ない数を返すブラウザーがあります。</p>
+  <fieldset class="ways wide"><legend class="unseen">OS</legend>
+    <input class="unseen" type="radio" name="os" id="os-mac" value="mac" checked><label for="os-mac">Mac</label>
+    <input class="unseen" type="radio" name="os" id="os-linux" value="linux"><label for="os-linux">Linux</label>
+  </fieldset>
+</form>
+<div>
+<div class="answer" id="result" aria-live="polite">
+<p class="big" id="big">同時に2ビルドまで</p>
+<p id="say">エージェント4体のうち2体がビルドし、残りは待ちます。開いておくだけなら、もっと多くても構いません。考えたりコードを書いたりしているだけのエージェントは、あまり負荷をかけません。</p>
+<p id="why">上限を決めているのはメモリです。16 GBから、使用中の8 GB（こちらの推測）と空けておく2.4 GBを引くと、残りは5.6 GBです。ビルド1回で2.5 GB使います。</p>
+<p id="beyond">4体すべてが同時にビルドすると10 GB必要ですが、空きは8 GBです。この程度の不足は、Macでは測定していません。macOSはまずメモリを圧縮するので、ビルドが強制終了されるよりも、全体が遅くなると考えられます。</p>
+</div>
+<p class="share"><button class="btn" type="button" id="link">この結果へのリンクをコピー</button></p>
+</div>
+<figure class="memory">
+<div class="ram" id="bar" role="img" aria-labelledby="bar-c"><div class="used" style="--w:50%"><b>8 GB</b> 使用中</div><div class="fits" style="--w:15.625%">1</div><div class="fits" style="--w:15.625%">2</div><div class="left"><b>3 GB</b> 残り</div></div>
+<div class="queue" id="queue" aria-hidden="true"><div style="--w:15.625%">3</div><div style="--w:15.625%">4</div></div>
+<figcaption id="bar-c">横棒の全体が16 GBです。1番から2番までがビルド中で、それぞれ2.5 GBを使います。破線は待機中です。</figcaption>
+</figure>
+</div>
+<noscript><p>この計算フォームにはJavaScriptが必要です。いま表示されているのは一例です。<a href="#typical">代表的な構成の表</a>は、JavaScriptなしでも見られます。</p></noscript>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">このページの内容</h2>
+<ul>
+<li><a href="#more-fit">もっと多く収めるには</a></li>
+<li><a href="#beyond-the-limit">上限を超えるとどうなるか</a></li>
+<li><a href="#typical">代表的な構成</a></li>
+<li><a href="#sources">それぞれの数値の根拠</a></li>
+<li><a href="#cannot-know">このページではわからないこと</a></li>
+<li><a href="#where-loadcap-fits">loadcapが役立つ場面</a></li>
+</ul>
+</nav>
+<div class="text">
+<p>私たちはビルド用のキュー<a href="/loadcap/ja/">loadcap</a>を作っています。それを踏まえてお読みください。計算はブラウザーの中で行い、入力した内容はどこにも送信しません。いったん開けば、ネットワークがなくても動きます。</p>
+
+<h2 id="more-fit">もっと多く収めるには</h2>
+<p id="help">4体分すべてを収めるには、ビルド1回を1.4 GB以下にする必要があります。または、メモリをあと1.9 GB空けると、もう1ビルド収まります。</p>
+<ul>
+<li><strong>1回のビルドを小さくする。</strong>テストランナーのほとんどと、ビルドツールの多くは、コアごとに1つほどのワーカーを起動します。<a href="/loadcap/limit-test-and-build-workers/" hreflang="en">ワーカーを減らす（英語）</a>と少し遅くなりますが、メモリはすぐに節約できます。コンパイラについては<a href="/loadcap/build-tools-use-fewer-cores/" hreflang="en">12のツールの設定（英語）</a>、Next.jsについては<a href="/loadcap/next-build-out-of-memory/" hreflang="en">ワーカー1つあたりのメモリ（英語）</a>をまとめています。1つのプロセスがメモリを占めている場合には効きません。</li>
+<li><strong>順番に実行する。</strong>一度に1つでよければ、<a href="/loadcap/four-agents-build-at-once/#what-to-do-without-loadcap" hreflang="en">2行のスクリプト（英語）</a>で足ります。同時に2つ以上動かすなら、<a href="/loadcap/build-queue-for-coding-agents/" hreflang="en">8つのキューの比較（英語）</a>を見てください。そのうえで、それを使うよう<code>CLAUDE.md</code>か<code>AGENTS.md</code>でエージェントに伝えます。</li>
+<li><strong>メモリを空ける。</strong>長く続いたエージェントのセッションは、いったん終了してから再開します。使っていない開発サーバーを閉じ、<a href="/loadcap/coding-agent-left-processes-running/" hreflang="en">エージェントが残したプロセス（英語）</a>がないか調べます。</li>
+</ul>
+
+<h2 id="beyond-the-limit">上限を超えるとどうなるか</h2>
+<p>私たちのベンチマークのうち、ジョブがメモリに収まらなかった例をすべて載せます。「必要量／空き」は、すべてのジョブが必要とするメモリの合計が、開始前の空きメモリの何倍かを示します。時間は、すべてのジョブが成功するまでの長さで、4回の中央値です。</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">ジョブ</th><th scope="col">必要量／空き</th><th scope="col">強制終了</th><th scope="col">同時に実行</th><th scope="col">順番に実行</th></tr></thead>
+<tbody>
+<tr id="m-l1"><th scope="row">Linux、テスト用ジョブ6個</th><td data-l="必要量／空き">1.2倍</td><td data-l="強制終了">0 / 24個</td><td data-l="同時に実行">47秒</td><td data-l="順番に実行">66秒</td></tr>
+<tr id="m-l2"><th scope="row">Linux、Grafanaのビルド6個</th><td data-l="必要量／空き">1.6倍</td><td data-l="強制終了">5 / 24個</td><td data-l="同時に実行">191秒</td><td data-l="順番に実行">175秒</td></tr>
+<tr><th scope="row">Linux、テスト用ジョブ6個</th><td data-l="必要量／空き">1.7倍</td><td data-l="強制終了">8 / 24個</td><td data-l="同時に実行">62秒</td><td data-l="順番に実行">71秒</td></tr>
+<tr id="m-l3"><th scope="row">Linux、VS Codeの型チェック4個</th><td data-l="必要量／空き">2.1倍</td><td data-l="強制終了">8 / 16個</td><td data-l="同時に実行">219秒</td><td data-l="順番に実行">120秒</td></tr>
+<tr id="m-m2"><th scope="row">Mac、テスト用ジョブ5個</th><td data-l="必要量／空き">1.5倍</td><td data-l="強制終了">0 / 20個</td><td data-l="同時に実行">228秒、299秒、残る2回は300秒以内に終わらず</td><td data-l="順番に実行">77秒</td></tr>
+<tr id="m-m3"><th scope="row">Mac、Excalidrawのビルド4個</th><td data-l="必要量／空き">2.1倍</td><td data-l="強制終了">0 / 16個</td><td data-l="同時に実行">4回とも300秒以内に終わらず</td><td data-l="順番に実行">163秒</td></tr>
+</tbody></table></div>
+<p>つまり、Linuxではビルドが強制終了され、Macではすべてが極端に遅くなります。キューを使えばいつも速いわけではありません。6例のうち2例では、テスト用ジョブを同時に実行したほうが早く終わりました。このジョブはメモリに一度書き込むだけで、二度と読みません。実際のビルドは読み直します。<a href="/loadcap/four-agents-build-at-once/" hreflang="en">このうち1回の経過を1秒ごとに見る（英語）</a></p>
+<p>Linuxのマシンは4コア、メモリ16 GB、スワップ3 GB、Macは3コア、メモリ7 GBです。順番の実行にはloadcapを使い、各ジョブが必要とする量をあらかじめ伝えました。</p>
+<p>メモリは足りていてコアだけが足りないなら、それが理由でビルドが強制終了されることはありません。1つ1つに時間がかかるようになり、<a href="/loadcap/playwright-workers-flaky-timeouts/" hreflang="en">制限時間のあるテストが失敗することがあります（英語）</a>。</p>
+
+<h2 id="typical">代表的な構成</h2>
+<p>同じ計算を、いくつかの構成で行いました。ビルドを始める前に、メモリの半分（最大8 GB）が使用中だと仮定しています。これは推測なので、フォームに自分の数値を入れてください。</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">コンピューター</th><th scope="col">Viteアプリ、2.5 GB</th><th scope="col">大きなWebアプリ、3.8 GB</th><th scope="col">巨大な型チェック、7.5 GB</th></tr></thead>
+<tbody id="sizes">
+<tr><th scope="row">8 GB、8コア</th><td data-l="Viteアプリ">1</td><td data-l="大きなWebアプリ">1（ぎりぎり）</td><td data-l="巨大な型チェック">なし</td></tr>
+<tr><th scope="row">16 GB、10コア</th><td data-l="Viteアプリ">2</td><td data-l="大きなWebアプリ">1</td><td data-l="巨大な型チェック">1（ぎりぎり）</td></tr>
+<tr><th scope="row">24 GB、12コア</th><td data-l="Viteアプリ">4</td><td data-l="大きなWebアプリ">3</td><td data-l="巨大な型チェック">1</td></tr>
+<tr><th scope="row">32 GB、10コア</th><td data-l="Viteアプリ">4</td><td data-l="大きなWebアプリ">4</td><td data-l="巨大な型チェック">2</td></tr>
+<tr><th scope="row">48 GB、16コア</th><td data-l="Viteアプリ">6</td><td data-l="大きなWebアプリ">6</td><td data-l="巨大な型チェック">4</td></tr>
+<tr><th scope="row">64 GB、18コア</th><td data-l="Viteアプリ">7</td><td data-l="大きなWebアプリ">7</td><td data-l="巨大な型チェック">6</td></tr>
+<tr><th scope="row">128 GB、18コア</th><td data-l="Viteアプリ">7</td><td data-l="大きなWebアプリ">7</td><td data-l="巨大な型チェック">6</td></tr>
+</tbody></table></div>
+<p>「1（ぎりぎり）」は、空けておくべきメモリまで使って、ようやく1ビルド収まるという意味です。大きなコンピューターではコア数が上限を決めます。そこでの数値は最大値と考えてください。コアが多いとワーカーも増やすツールが多く、CPUもメモリもさらに使うからです。</p>
+
+<h2 id="sources">それぞれの数値の根拠</h2>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">項目</th><th scope="col">値</th><th scope="col">根拠</th></tr></thead>
+<tbody>
+<tr><th scope="row">Viteアプリ</th><td data-l="値">2.5 GB、2.7コア</td><td data-l="根拠">測定値。3コアのMacで、Excalidraw 0.18.1の<code>yarn build</code>を<a href="https://github.com/Ibrahem-al/loadcap/tree/main/bench/results/oversubscribed-macos-20261226" hreflang="en">4回実行（英語）</a></td></tr>
+<tr><th scope="row">大きなWebアプリ</th><td data-l="値">3.8 GB、2.7コア</td><td data-l="根拠">測定値。4コアのLinuxで、Grafana 13.4.1の<code>pnpm run build</code>を実行。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md#method" hreflang="en">3.7〜3.9 GB、2.1〜3.0コア（英語）</a></td></tr>
+<tr><th scope="row">Swiftパッケージ</th><td data-l="値">4.2 GB、3コア</td><td data-l="根拠">1回だけの測定値。Macでのswift-formatのデバッグビルド。3コアすべてを使ったので、コアの多いマシンではさらに使う可能性があります。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/oversubscribed-macos-20261226/trial/trial-swift-format.json" hreflang="en">生データ（英語）</a></td></tr>
+<tr><th scope="row">巨大な型チェック</th><td data-l="値">7.5 GB、3.5コア</td><td data-l="根拠">測定値。4コアのLinuxで、VS Code 1.151.1の<code>pnpm run typecheck-client</code>を実行。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md#method" hreflang="en">7.4〜7.5 GB、3.4〜3.5コア（英語）</a></td></tr>
+<tr><th scope="row">使用中のメモリ</th><td data-l="値">半分、最大8 GB</td><td data-l="根拠">自分の数値を入力するまでは<strong>推測</strong>です。測定したのは、アプリを何も開いていない場合だけで、Linuxで約1〜2 GB、Macで2〜3 GBでした</td></tr>
+<tr><th scope="row">空けておくメモリ</th><td data-l="値">15%（1.5〜8 GB）</td><td data-l="根拠">絶対の法則ではなく目安で、<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md" hreflang="en">loadcapの既定値（英語）</a>です。この設定では、Linuxで実行した88個のジョブは1つも強制終了されませんでした</td></tr>
+<tr><th scope="row">コアが埋まるビルド数</th><td data-l="値">コア数÷ビルド1回が使うコア数（切り上げ）</td><td data-l="根拠">推論です。手元にある唯一の例とは一致します。4コアで、<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md#what-this-shows-and-what-it-does-not" hreflang="en">Grafanaは1つずつより2つずつのほうが早く終わりました（英語）</a></td></tr>
+<tr><th scope="row">ビルドしていないエージェント</th><td data-l="値">計算に含めない</td><td data-l="根拠">Claude Codeの<a href="/loadcap/claude-code-subagents-memory/#what-one-more-subagent-costs" hreflang="en">ほぼ空のセッションは141 MB（英語）</a>でした。長いセッションはもっと使うので、「使用中」の数値に含めてください</td></tr>
+</tbody></table></div>
+
+<h2 id="cannot-know">このページではわからないこと</h2>
+<ul>
+<li><strong>あなたのビルド。</strong>「Webアプリ」といっても、1 GBのものから10 GBを超えるものまであります。まず1つだけで測ってください。コマンドの前に<code>/usr/bin/time -l</code>（Mac）か<code>/usr/bin/time -v</code>（Linux）を付け、「maximum resident set size」を見ます。これは最も大きい1つのプロセスだけの値です。ワーカーが多いときは、<a href="/loadcap/see-what-is-using-memory-mac/" hreflang="en">合計（英語）</a>も確認してください。</li>
+<li><strong>あなたのマシンのコア。</strong>測定したのは3コアと4コアです。コアごとに1つのワーカーを起動するツールは、16コアのマシンではもっとメモリを使います。また、フォームのコア数はブラウザーから取得しています。SafariのエンジンであるWebKitは、18コアのMacで8と報告しました。</li>
+<li><strong>エージェントがビルドするタイミング。</strong>全員が同時にビルドするとは限りません。収まる数より多くても、長い間うまくいき、ある日突然うまくいかなくなることがあります。</li>
+<li><strong>キャッシュ。</strong>変更のないコードの2回目のビルドは、ずっと少ないメモリで済むことがあります。私たちが測ったのは、すべてを一からビルドした場合です。</li>
+<li><strong>Windows。</strong>何も測定していません。</li>
+<li><strong>エージェントの料金プラン。</strong>メモリよりずっと先に、契約プランの利用上限に達するかもしれません。</li>
+</ul>
+
+<section class="with">
+<h2 id="where-loadcap-fits">loadcapが役立つ場面</h2>
+<p id="need">入力した数値では、2ビルドずつ順番に実行する必要があります。<a href="/loadcap/ja/">loadcap</a>は、ビルドのたびに、その時点の空きメモリでこの計算をやり直します。収まらないビルドは、収まるまで待たせます。</p>
+<div class="code"><pre tabindex="0"><code id="cmd">loadcap run --cpu 3 --ram 2.5 -- yarn build</code></pre></div>
+<p>MacとLinuxで使える、無料のオープンソースソフトウェアです。ただし、インストールするものが1つ増え、小さなプロセスが動き続けます。すべてのビルドが収まるなら必要ありません。1つしか収まらないなら、2行のスクリプトで同じことができます。</p>
+</section>
+
+<p class="meta">ビルドは2026年12月26日に、GitHubの<code>ubuntu-26.04</code>と<code>macos-26</code>のマシンで測定しました。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md" hreflang="en">測定方法、限界、すべての実行結果（英語）</a>を公開しています。測定の実行とページの執筆にはAIを使いました。</p>
+<p class="meta">この日本語版は、<a href="/loadcap/how-many-coding-agents-at-once/" hreflang="en">英語の原文</a>をもとにClaude Codeで書いたもので、日本語を母語とする人の確認はまだ受けていません。不自然な表現や誤りは<a href="https://github.com/Ibrahem-al/loadcap/issues" hreflang="en">Issue</a>で教えてください。</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcapはApache-2.0ライセンスのオープンソースです。このサイトにトラッカーはありません。</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">ソースコード</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md" hreflang="en">FAQ（英語）</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">問題を報告する</a></li>
+    <li><a href="/loadcap/" lang="en" hreflang="en">English</a></li>
+  </ul>
+</div></footer>
+<script>
+// GB and busy cores of one build, measured (see "Where each number comes from"); own builds are typed in.
+const JOBS = {
+  vite: { gb: 2.5, busy: 2.7, cmd: 'yarn build' },
+  large: { gb: 3.8, busy: 2.7, cmd: 'pnpm run build' },
+  swift: { gb: 4.2, busy: 3, cmd: 'swift build' },
+  types: { gb: 7.5, busy: 3.5, cmd: 'pnpm run typecheck-client' },
+};
+const tenth = (x) => Math.round(x * 10) / 10;
+const guess = (ram) => tenth(Math.min(ram / 2, 8));
+const keep = (ram) => tenth(Math.min(Math.max(ram * 0.15, 1.5), 8));
+
+function fit(ram, cores, used, gb, busy) {
+  const free = tenth(ram - used);
+  const spare = tenth(free - keep(ram));
+  const memory = Math.max(0, Math.floor(spare / gb + 1e-9));
+  const processor = Math.ceil(cores / busy - 1e-9);
+  const just = memory < 1 && gb <= free;      // one fits, but only with the part that should stay free
+  return { free, spare, memory, processor, just, n: just ? 1 : Math.min(memory, processor) };
+}
+
+// The measured case closest to "needs this many times the free memory".
+function closest(os, times) {
+  if (os === 'mac') {
+    if (times < 1.3) return ['', 'この程度の不足は、Macでは測定していません。macOSはまずメモリを圧縮するので、ビルドが強制終了されるよりも、全体が遅くなると考えられます。'];
+    if (times < 1.8) return ['m-m2', '測定した中で最も近い例（メモリ7 GBのMac）では、強制終了はありませんでしたが、4回のうち2回は、5分たってもすべてのジョブが終わりませんでした。順番に実行すると50〜104秒でした。'];
+    return ['m-m3', '測定した中で最も近い例（メモリ7 GBのMac）では、強制終了はありませんでしたが、4つのビルドは5分たっても1つも終わりませんでした。順番に実行すると、4つすべてが163秒で終わりました。'];
+  }
+  if (times < 1.4) return ['m-l1', '測定した中で最も近い例（Linux）では、スワップが発生しましたが、強制終了はありませんでした。4回のうち3回は、キューを使うより早く終わりました。ただし、このテスト用ジョブは書き込んだメモリを二度と読みません。実際のビルドは読み直します。'];
+  if (times < 1.85) return ['m-l2', '測定した中で最も近い例では、Linuxが24個のビルドのうち5個を強制終了しました。やり直しを含めて、すべてが終わるまで191秒かかりました。順番に実行した場合は175秒です。'];
+  return ['m-l3', '測定した中で最も近い例では、Linuxがどの回でも4個のビルドのうち2個を強制終了しました。やり直しを含めて、すべてが終わるまで219秒かかりました。順番に実行した場合は120秒です。'];
+}
+
+const $ = (id) => document.getElementById(id);
+const form = $('calc');
+const num = (id) => ($(id).value !== '' && $(id).checkValidity() ? Number($(id).value) : NaN);
+const builds = (n) => n + 'ビルド';
+
+function part(kind, share, bold, rest) {
+  const d = document.createElement('div');
+  d.className = kind;
+  d.style.setProperty('--w', share * 100 + '%');
+  if (bold) d.append(Object.assign(document.createElement('b'), { textContent: bold }));
+  d.append(rest);
+  return d;
+}
+
+function draw() {
+  const own = $('job').value === 'own';
+  for (const p of form.querySelectorAll('.own')) p.hidden = !own;
+  const ram = num('ram'), cores = num('cores'), agents = num('agents');
+  const job = own ? { gb: num('gb'), busy: num('busy'), cmd: 'npm run build' } : JOBS[$('job').value];
+  if (ram) $('used').placeholder = guess(ram) + '（推測）';
+  const guessed = $('used').value === '' && !$('used').validity.badInput;
+  const used = guessed ? guess(ram) : num('used');
+  if (![ram, cores, agents, job.gb, job.busy, used].every(Number.isFinite)) {
+    $('big').textContent = '数値が足りません';
+    $('say').textContent = '空欄か、使えない値の入った欄があります。';
+    $('why').textContent = $('beyond').textContent = '';
+    return;
+  }
+  const r = fit(ram, cores, used, job.gb, job.busy);
+  const need = tenth(agents * job.gb);
+  const enough = agents <= r.memory;          // memory for every agent's build
+  const running = enough ? agents : Math.min(agents, r.n);
+  const all = agents === 1 ? 'エージェントは' : `エージェント${agents}体すべてが`;
+
+  $('big').textContent = r.n ? `同時に${builds(r.n)}まで` + (r.just ? '（ぎりぎり）' : '') : '1ビルドも収まりません';
+  $('say').textContent = agents <= r.n ? `${all}${agents === 1 ? 'いつでも' : '同時に'}ビルドできます。キューは必要ありません。`
+    : enough ? `メモリは${agents}体分足りています。同時に${builds(r.n)}より増やしても、ほとんど早くは終わりませんが、それが理由で強制終了されることはありません。`
+    : r.n ? `エージェント${agents}体のうち${r.n}体がビルドし、残りは待ちます。開いておくだけなら、もっと多くても構いません。考えたりコードを書いたりしているだけのエージェントは、あまり負荷をかけません。`
+    : 'ビルド1回だけでも、空きより多くのメモリが必要です。何かを閉じるか、ビルドを小さくするか、別のマシンで実行してください。';
+  const sum = `${ram} GBから、使用中の${used} GB${guessed ? '（こちらの推測）' : ''}と空けておく${keep(ram)} GBを引くと、残りは${Math.max(0, r.spare)} GBです。ビルド1回で${job.gb} GB使います。`;
+  $('why').textContent = used >= ram ? '使用中のメモリが、メモリ全体と同じか、それより多くなっています。2つの数値を確かめてください。'
+    : r.memory <= r.processor ? '上限を決めているのはメモリです。' + sum + (r.just ? 'そのため、空けておくべきメモリの一部も使います。' : '')
+    : '上限を決めているのはコア数です。' + (r.n === 1 ? 'ビルド1回で、すべてのコアが埋まります。' : `ビルド1回が約${job.busy}コアを使うので、${builds(r.n)}で${cores}コアがすべて埋まります。`) + `メモリは${builds(r.memory)}分あります。`;
+  const [row, text] = need > r.free ? closest(form.elements.os.value, need / Math.max(r.free, 0.1)) : ['', ''];
+  $('beyond').textContent = enough || agents === 1 ? ''
+    : need > r.free ? `${agents}体すべてが同時にビルドすると${need} GB必要ですが、空きは${Math.max(0, r.free)} GBです。${need > 2.5 * r.free ? 'これは、私たちが測定したどの例よりも大きな超過です。' : ''}${text}`
+    : `${agents}体すべてが同時にビルドしても、ぎりぎり収まります。残りは${tenth(r.free - need)} GBです。`;
+  for (const tr of document.querySelectorAll('tr[id^="m-"]')) tr.classList.toggle('near', tr.id === row && !!$('beyond').textContent);
+
+  const more = tenth((r.memory + 1) * job.gb - r.spare);
+  $('help').textContent = enough ? '入力した数値ではすべてのビルドがメモリに収まるので、この節は読み飛ばして構いません。'
+    : (r.spare > 0 ? `${agents === 1 ? '' : agents + '体分すべてを'}収めるには、ビルド1回を${Math.floor(r.spare / agents * 10 + 1e-9) / 10} GB以下にする必要があります。` : '')
+      + (r.memory > r.processor ? '' : `${r.spare > 0 ? 'または、' : ''}メモリをあと${more} GB空けると、${r.memory ? 'もう1ビルド収まります' : '1ビルドが余裕をもって収まります'}。`);
+  $('need').firstChild.textContent = enough ? '入力した数値では必要ありません。役立つのは、ビルドが収まらないときです。'
+    : !r.n ? '入力した数値では1ビルドも収まらず、これはどのキューでも変えられません。役立つのは、1ビルドが収まるようになってからです。'
+    : r.n > 1 ? `入力した数値では、${builds(r.n)}ずつ順番に実行する必要があります。` : '入力した数値では、1ビルドずつ順番に実行する必要があります。';
+  $('cmd').textContent = `loadcap run --cpu ${Math.max(1, Math.round(job.busy))} --ram ${job.gb} -- ${job.cmd}`;
+
+  const bar = [], w = job.gb / ram, left = tenth(r.free - running * job.gb);
+  if (used > 0) bar.push(part('used', Math.min(1, used / ram), used / ram > 0.12 && used + ' GB', used / ram > 0.12 ? ' 使用中' : ''));
+  for (let i = 1; i <= running; i++) bar.push(part('fits', w, '', w > 0.05 ? String(i) : ''));
+  if (left / ram > 0.12) bar.push(part('left', 0, left + ' GB', ' 残り'));
+  $('bar').replaceChildren(...bar);
+  const waiting = enough ? 0 : agents - running, shown = Math.min(waiting, 8);
+  const queue = [];
+  for (let i = 1; i <= shown; i++) queue.push(part('', Math.min(1, w), '', w > 0.05 ? String(running + i) : ''));
+  if (waiting > shown) queue.push(Object.assign(document.createElement('span'), { textContent: `ほか${waiting - shown}体` }));
+  $('queue').replaceChildren(...queue);
+  $('bar-c').textContent = `横棒の全体が${ram} GBです。` + (running > 1 ? `1番から${running}番までがビルド中で、それぞれ${job.gb} GBを使います。` : running ? `1体がビルド中で、${job.gb} GBを使います。` : '収まるビルドはありません。')
+    + (waiting ? '破線は待機中です。' : '');
+}
+
+const FIELDS = ['ram', 'cores', 'job', 'gb', 'busy', 'agents', 'used'];
+function hash() {
+  const own = $('job').value === 'own', p = new URLSearchParams();
+  for (const id of FIELDS) if ($(id).value !== '' && (own || (id !== 'gb' && id !== 'busy'))) p.set(id, $(id).value);
+  p.set('os', form.elements.os.value);
+  return '#' + p;
+}
+function read() {
+  if (!location.hash.startsWith('#ram=')) return false;
+  const p = new URLSearchParams(location.hash.slice(1));
+  $('used').value = '';
+  for (const id of FIELDS) {
+    if (!p.has(id)) continue;
+    const old = $(id).value;
+    $(id).value = p.get(id);
+    if (!$(id).value || !$(id).checkValidity()) $(id).value = old;
+  }
+  form.elements.os.value = p.get('os') === 'linux' ? 'linux' : 'mac';
+  return true;
+}
+
+if (!read()) {
+  // A first guess from the browser, except on a phone, whose cores are not the question.
+  const ua = navigator.userAgent;
+  if (/Linux/.test(ua) && !/Android/.test(ua)) form.elements.os.value = 'linux';
+  if (navigator.hardwareConcurrency && !/Android|iPhone|iPad|Mobile/.test(ua)) $('cores').value = navigator.hardwareConcurrency;
+}
+draw();
+form.addEventListener('input', () => { draw(); history.replaceState(null, '', hash()); });
+form.addEventListener('submit', (e) => e.preventDefault());
+addEventListener('hashchange', () => { if (read()) draw(); });
+$('link').addEventListener('click', async () => {
+  history.replaceState(null, '', hash());
+  let done = 'リンクをコピーしました';
+  try { await navigator.clipboard.writeText(location.href); } catch { done = 'アドレスバーからコピーしてください'; }
+  $('link').textContent = done;
+  setTimeout(() => { $('link').textContent = 'この結果へのリンクをコピー'; }, 2500);
+});
+</script>
+</body>
+</html>

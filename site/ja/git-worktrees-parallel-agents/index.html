@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>git worktreeでコーディングエージェントを並列に動かす：ポートと.envの分け方</title>
+<meta name="description" content="エージェントごとにチェックアウト、ポート、依存関係を分ける方法です。足りない.envファイル、共有されるデータベース、ロックを待つCargoのビルドへの対処も説明します。">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/ja/git-worktrees-parallel-agents/">
+<link rel="alternate" hreflang="en" href="https://ibrahem-al.github.io/loadcap/git-worktrees-parallel-agents/">
+<link rel="alternate" hreflang="zh-Hans" href="https://ibrahem-al.github.io/loadcap/zh/git-worktrees-parallel-agents/">
+<link rel="alternate" hreflang="ja" href="https://ibrahem-al.github.io/loadcap/ja/git-worktrees-parallel-agents/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/ja/git-worktrees-parallel-agents/">
+<meta property="og:type" content="article">
+<meta property="og:locale" content="ja_JP">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="git worktreeでコーディングエージェントを並列に動かす：ポートと.envの分け方">
+<meta property="og:description" content="エージェントごとにチェックアウト、ポート、依存関係を分ける方法です。足りない.envファイル、共有されるデータベース、ロックを待つCargoのビルドへの対処も説明します。">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/git-worktrees-parallel-agents/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="ターミナルの画面。2つ目のgit worktreeの開発サーバーが、ポート3000が使用中のため停止している。">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "git worktreeで複数のコーディングエージェントを動かす",
+  "description": "エージェントごとにチェックアウト、ポート、依存関係を分ける方法です。足りない.envファイル、共有されるデータベース、ロックを待つCargoのビルドへの対処も説明します。",
+  "url": "https://ibrahem-al.github.io/loadcap/ja/git-worktrees-parallel-agents/",
+  "image": "https://ibrahem-al.github.io/loadcap/git-worktrees-parallel-agents/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "ja",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/ja/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="メイン">
+    <a href="/loadcap/ja/#install">インストール</a>
+    <a href="/loadcap/ja/#limits">できないこと</a>
+    <a href="/loadcap/ja/#guides">ガイド</a>
+    <a href="/loadcap/" lang="en" hreflang="en">English</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>git worktreeで複数のコーディングエージェントを動かす</h1>
+<div class="answer">
+<p>worktreeを使うと、エージェントごとに作業ファイルとブランチを分けられます。それ以外は、共有されたままか、足りないかのどちらかです。ポート、<code>.env</code>ファイル、インストール済みのパッケージ、データベース、メモリがそうです。worktreeごとにポートを決め、パッケージもそれぞれにインストールし、全部で同時にビルドしないようにします。Next.jsのプロジェクトなら、次のとおりです。</p>
+<div class="code"><pre tabindex="0"><code>git worktree add ../app-login -b login
+cp .env* ../app-login/
+cd ../app-login
+npm install
+PORT=3001 npm run dev</code></pre></div>
+<p>次のworktreeでは3002を使います。<a href="#ports">Viteではオプションで指定します</a>。</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">このページの内容</h2>
+<ul>
+<li><a href="#what-is-separate-and-what-is">分かれるもの、分かれないもの</a></li>
+<li><a href="#create-them">worktreeを作る</a></li>
+<li><a href="#env">.envファイルをコピーする</a></li>
+<li><a href="#modules">それぞれにパッケージをインストールする</a></li>
+<li><a href="#ports">worktreeごとにポートを決める</a></li>
+<li><a href="#builds">全部を同時にビルドしない</a></li>
+<li><a href="#clean-up">片付ける</a></li>
+<li><a href="#where-loadcap-fits">loadcapが役立つ場面</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="what-is-separate-and-what-is">分かれるもの、分かれないもの</h2>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">対象</th><th scope="col">新しいworktreeでは</th><th scope="col">すること</th></tr></thead>
+<tbody>
+<tr><th scope="row">追跡対象のファイル、ブランチ</th><td data-l="新しいworktreeでは">専用</td><td data-l="すること">なし</td></tr>
+<tr><th scope="row"><a href="#env"><code>.env</code></a>など、無視対象のファイル</th><td data-l="新しいworktreeでは">ない</td><td data-l="すること">コピーする</td></tr>
+<tr><th scope="row"><a href="#modules"><code>node_modules</code></a>、ビルドの生成物</th><td data-l="新しいworktreeでは">ない</td><td data-l="すること">それぞれでインストールする</td></tr>
+<tr><th scope="row">コミット、ブランチの一覧、<code>git stash</code></th><td data-l="新しいworktreeでは">共有</td><td data-l="すること">stashではなくコミットを使う</td></tr>
+<tr><th scope="row"><a href="#ports">ポート</a>、コンテナ、データベース</th><td data-l="新しいworktreeでは">共有</td><td data-l="すること">番号や名前を分ける</td></tr>
+<tr><th scope="row"><a href="#builds">CPUとメモリ</a></th><td data-l="新しいworktreeでは">共有</td><td data-l="すること">ワーカーを減らすか、順番に実行する</td></tr>
+</tbody></table></div>
+
+<h2 id="create-them">worktreeを作る</h2>
+<p>タスクごとに1つずつ、リポジトリの隣に作ります。</p>
+<div class="code"><pre tabindex="0"><code>git worktree add ../app-login -b login
+git worktree add ../app-search -b search
+git worktree list</code></pre></div>
+<p>Claude Codeに任せることもできます。次のコマンドは、<code>.claude/worktrees/login</code>フォルダーとブランチを作り、そこでセッションを始めます。</p>
+<div class="code"><pre tabindex="0"><code>claude --worktree login</code></pre></div>
+<p><a href="https://code.claude.com/docs/ja/worktrees">公式ドキュメント</a>は、<code>.claude/worktrees/</code>を<code>.gitignore</code>に加えるよう勧めています。新しいブランチは、リモートのデフォルトブランチから作られます。まだプッシュしていないコミットや、別のブランチにしかないコミットは含まれません。現在のコミットから始めるには、Claude Codeの設定で<code>worktree.baseRef</code>を<code>"head"</code>にします。</p>
+<p>戸惑いやすい点が2つあります。まず、Gitは同じブランチを2つのworktreeで開くことを拒みます（<code>fatal: 'main' is already used by worktree</code>）。次に、stashは共有です。<code>git stash pop</code>を実行したエージェントが、別のエージェントの変更を取り出してしまうことがあります。代わりに一時的なコミットを作るよう、エージェントに伝えてください。</p>
+
+<h2 id="env">.envファイルをコピーする</h2>
+<p>新しいworktreeに入るのは、Gitが追跡しているファイルだけです。無視対象のファイルは入りません。Claude Codeと、<a href="https://learn.chatgpt.com/docs/environments/git-worktrees" hreflang="en">ChatGPTのデスクトップアプリ</a>（アプリが管理するCodexのworktree）は、どちらもリポジトリの<code>.worktreeinclude</code>というファイルを読みます。そこにコピーしたいファイルを書きます。</p>
+<div class="code"><pre tabindex="0"><code>.env
+.env.local</code></pre></div>
+<p><code>git worktree add</code>で作ったworktreeには効きません。その場合は、<code>cp .env* ../app-login/</code>のように手でコピーします。</p>
+
+<h2 id="modules">それぞれにパッケージをインストールする</h2>
+<p>エージェントが作業を始める前に、worktreeごとにインストールを済ませます。忘れたときに何が起こるかは、worktreeの場所によって違います。</p>
+<ul>
+<li><strong>リポジトリの隣にある場合</strong>は、importが<code>Cannot find module</code>で失敗します。これはすぐに気づけます。</li>
+<li><strong>リポジトリの中にある場合</strong>（<code>.claude/worktrees/</code>など）は、Node.jsが<a href="https://nodejs.org/api/modules.html#loading-from-node_modules-folders" hreflang="en">親フォルダーをたどり</a>、元のチェックアウトのパッケージを何も表示せずに使います。依存関係を変更したエージェントは、違うバージョンでテストすることになります。</li>
+</ul>
+<h3>必要なディスク容量</h3>
+<p>同じ小さなNext.js 16のプロジェクトを2回インストールし、2つ目で増えた容量を測りました。</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">方法</th><th scope="col">2つ目の容量</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>npm install</code></th><td data-l="2つ目の容量">359 MB</td></tr>
+<tr><th scope="row"><code>pnpm install</code></th><td data-l="2つ目の容量">4 MB</td></tr>
+</tbody></table></div>
+<p>pnpmはファイルをコピーせず、1つのストアからリンクします。<a href="https://pnpm.io/ja/git-worktrees">worktree向けの説明</a>もあります。Macでnpmを使い続けるなら、フォルダーをクローンできます。APFSはどちらかが変更されるまでデータを共有するので、コピーはほとんど容量を使いません。</p>
+<div class="code"><pre tabindex="0"><code>cp -c -R node_modules ../app-login/
+cd ../app-login &amp;&amp; npm install</code></pre></div>
+<p>1つの<code>node_modules</code>をシンボリックリンクで共有するのは避けてください。どれか1つのworktreeでインストールすると、ほかのすべてのパッケージも変わってしまいます。</p>
+
+<h2 id="ports">worktreeごとにポートを決める</h2>
+<p>ポートが使用中のときの動作は、ツールによって違います。</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">コマンド</th><th scope="col">ポートが使用中のとき</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>next dev</code></th><td data-l="使用中のとき">次の空きポート（3001）を使う</td></tr>
+<tr><th scope="row"><code>next dev -p 3000</code>、または<code>PORT</code>を設定</th><td data-l="使用中のとき"><code>EADDRINUSE</code>で停止</td></tr>
+<tr><th scope="row"><code>vite</code></th><td data-l="使用中のとき">次の空きポート（5174）を使う</td></tr>
+<tr><th scope="row"><code>vite --strictPort</code></th><td data-l="使用中のとき">エラーで停止</td></tr>
+<tr><th scope="row">素のNode.jsサーバー</th><td data-l="使用中のとき"><code>EADDRINUSE</code>で停止</td></tr>
+</tbody></table></div>
+<p>次のポートへ移る動作は親切に見えますが、実はこちらのほうが危険です。エージェントが<code>localhost:3000</code>を開くと、<strong>別の</strong>worktreeのアプリが表示され、「変更が効いていない」と報告してしまいます。worktreeごとにポートを固定すれば、これを避けられます。次のコマンドは、フォルダーのパスから番号を作ります。</p>
+<div class="code"><pre tabindex="0"><code>n=$(printf %s "$PWD" | cksum | cut -d' ' -f1)
+export PORT=$((3000 + n % 1000))
+npx next dev</code></pre></div>
+<p>同じフォルダーなら、3000から3999までの同じ番号にいつも決まります。2つのフォルダーの番号が重なることもありますが、そのとき<code>next dev</code>は別のポートへ移らず、エラーで止まります。Viteでは<code>npx vite --port $PORT --strictPort</code>を使います。Next.jsは<a href="https://nextjs.org/docs/app/api-reference/cli/next" hreflang="en"><code>.env</code>の<code>PORT</code>を読まない</a>ので、シェルで設定してください。</p>
+<p>ポートを使っているworktreeを調べるには、まずプロセスを、次にそのフォルダーを確認します。</p>
+<div class="code"><pre tabindex="0"><code>lsof -nP -iTCP:3000 -sTCP:LISTEN
+lsof -a -d cwd -p 12345</code></pre></div>
+<p><code>12345</code>は、1行目で表示されたPIDに置き換えてください。</p>
+
+<h3>Docker Composeとデータベース</h3>
+<p>Composeは、<a href="https://docs.docker.com/compose/how-tos/project-name/" hreflang="en">設定ファイルのあるフォルダー</a>の名前をプロジェクト名にします。フォルダー名が違うworktreeならコンテナは分かれますが、固定したポートは衝突します（<code>port is already allocated</code>）。<code>compose.yml</code>で、ポートを変数にしておきます。</p>
+<div class="code"><pre tabindex="0"><code>ports: ["${WEB_PORT:-8080}:80"]</code></pre></div>
+<div class="code"><pre tabindex="0"><code>WEB_PORT=8081 docker compose up -d</code></pre></div>
+<p>設定ファイルが<code>docker/</code>のようなサブフォルダーにあったり、先頭で<code>name:</code>を指定していたりすると、どのworktreeも同じプロジェクト名になり、同じコンテナを操作してしまいます。その場合は<code>COMPOSE_PROJECT_NAME</code>も設定します。テストがローカルのデータベースに書き込むなら、データベース名もworktreeごとに分けてください。詳しくは<a href="/loadcap/address-already-in-use-parallel-tests/" hreflang="en">並列テストでの「address already in use」（英語）</a>にあります。</p>
+
+<h2 id="builds">全部を同時にビルドしない</h2>
+<p>ビルドの生成物をチェックアウトの中に置くプロジェクトでは、新しいworktreeにはその生成物がありません。そのため、複数のエージェントが同じ依存関係を同時にビルドし直すことがあります。</p>
+<ul>
+<li><a href="/loadcap/limit-test-and-build-workers/" hreflang="en">ビルドやテストのワーカー数（英語）</a>を減らします。</li>
+<li>重いコマンドは、ロックファイルを使って順番に実行します。<a href="/loadcap/mac-slow-parallel-coding-agents/#lock" hreflang="en">2行のスクリプト（英語）</a>で足ります。2つずつ動かしたいときは、<a href="/loadcap/build-queue-for-coding-agents/" hreflang="en">キューの比較（英語）</a>を見てください。すべてのビルドが同時にメモリに収まるなら、<a href="/loadcap/four-agents-build-at-once/" hreflang="en">キューを使っても待ち時間が増えるだけのことがほとんどです（英語）</a>。</li>
+<li><a href="/loadcap/xcodebuild-parallel-agents/" hreflang="en">worktreeでXcodeのビルドを動かす（英語）</a>ときは、スクリプトがビルドごとに別のDerivedDataフォルダーを使っているか確認します。シミュレーターは分けるか、テストを順番に実行します。</li>
+<li>1つの<code>CARGO_TARGET_DIR</code>を複数のworktreeで共有しないでください。待ち時間が生じるだけでなく、<a href="/loadcap/codex-worktrees-cargo-target/#shared" hreflang="en">別のブランチのコードでテストが成功してしまうことがあります（英語）</a>。Macでは、ビルド済みの<code>target</code>フォルダーをクローンするほうが安全です。<a href="/loadcap/cargo-build-directory-lock/" hreflang="en">「Blocking waiting for file lock on build directory」（英語）</a>と表示されたら、2つのビルドがどのパスを共有しているか確かめます。</li>
+</ul>
+
+<h2 id="clean-up">片付ける</h2>
+<p>パッケージとビルドの生成物を抱えたworktreeは、だんだん容量を取ります。<code>rm</code>ではなく、Gitで削除します。</p>
+<div class="code"><pre tabindex="0"><code>git worktree remove ../app-login
+git branch -d login
+git worktree prune</code></pre></div>
+<p>ブランチは、2行目のように自分で削除するまで残ります。3行目は、手で削除したフォルダーの記録をGitから消します。</p>
+<p>変更したファイルや追跡していないファイルがあると、<code>remove</code>は削除を拒みます。<code class="flag">--force</code>を付けるとそれらも消えるので、先に中身を確認してください。<strong>無視対象の</strong>ファイルについては警告が出ません。そこで編集した<code>.env</code>は、確認なしに削除されます。必要なら先にコピーしておきましょう。ディスクがいっぱいのときは、<a href="/loadcap/git-worktrees-disk-space/" hreflang="en">安全に削除できるもの（英語）</a>を見てください。Ubuntu 26.04などの新しいLinuxでは、worktreeを<code>/tmp</code>に置かないでください。<a href="/loadcap/tmp-in-ram-ubuntu-coding-agents/" hreflang="en"><code>/tmp</code>はメモリ上にあり、再起動で空になります（英語）</a>。</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">loadcapが役立つ場面</h2>
+<p><a href="/loadcap/ja/">loadcap</a>は、私たちが作っている無料のローカルキューです。どのworktreeのビルドも、指定したコア数とメモリが空くまで待たせます。小さなジョブは、これまでどおり並行して動かせます。</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 --label "login" -- npm run build</code></pre></div>
+<p>worktreeどうしで共有するしかないポート、シミュレーター、データベースには、<code>loadcap run --slot test-db -- npm test</code>を使うと、1つずつ順番に使えます。worktreeの作成やパッケージのインストールはしません。エージェントが2つでビルドも軽いなら、ワーカーを減らすだけで十分です。</p>
+</section>
+<p class="meta">コマンドは、2026年12月25日にUbuntuで、Git 2.56、Next.js 16.5、Vite 8.4、pnpm 12.30、Docker 29.4を使って確認しました。Git、npm、Next.js、Viteは、12月30日にmacOS 27.2でも確認しています。Claude Code、Codex、Composeのプロジェクト名に関する説明は、それぞれのドキュメントによるものです。</p>
+<p class="meta">この日本語版は、<a href="/loadcap/git-worktrees-parallel-agents/" hreflang="en">英語の原文</a>をもとにClaude Codeで書いたもので、日本語を母語とする人の確認はまだ受けていません。不自然な表現や誤りは<a href="https://github.com/Ibrahem-al/loadcap/issues" hreflang="en">Issue</a>で教えてください。</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcapはApache-2.0ライセンスのオープンソースです。このサイトにトラッカーはありません。</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">ソースコード</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md" hreflang="en">FAQ（英語）</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">問題を報告する</a></li>
+    <li><a href="/loadcap/" lang="en" hreflang="en">English</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>
