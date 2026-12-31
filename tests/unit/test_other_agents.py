@@ -385,7 +385,7 @@ def test_command_lines_has_the_programs_above():
 def test_the_options_can_be_read_where_there_is_no_ps(proj, monkeypatch):
     """NixOS has no /bin/ps, and many a container has none at all: the hook left every command of Copilot CLI alone there."""
     monkeypatch.undo()
-    monkeypatch.setattr(agent_rules, "PROC", str(proj / "proc"))
+    monkeypatch.setattr(agent_rules.started_by, "PROC", str(proj / "proc"))
     monkeypatch.setattr(agent_rules.os, "getppid", lambda: 70)
     for pid, ppid, name, words in ((70, 60, "sh", ["sh", "-c", "hook"]), (60, 1, "a ) R 5", ["copilot", "--deny-tool=shell(cargo:*)", ""])):
         put(proj / "proc" / str(pid) / "stat", "%d (%s) S %d 70 70 0 -1 4194304" % (pid, name, ppid))

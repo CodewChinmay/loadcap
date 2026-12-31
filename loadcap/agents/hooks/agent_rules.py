@@ -12,10 +12,10 @@ import subprocess
 import sys
 
 import pre_tool_use as hook
+import started_by
 
 QWEN_SHELL = r"\b(?:Bash|Shell|ShellTool|run_shell_command)\("
 MAC = "/Library/Application Support"
-PROC = "/proc"
 
 
 def home_of(agent):
@@ -33,11 +33,11 @@ def command_lines():
     try:
         out = subprocess.run(["/bin/ps", "-axww", "-o", "pid=,ppid=,command="], stdout=subprocess.PIPE, check=True).stdout
     except (FileNotFoundError, subprocess.CalledProcessError):          # (NixOS and small containers have none, Alpine's knows no `command`)
-        look = _read_proc
+        look = _joined(started_by.linux)
     except PermissionError:
         if sys.platform != "darwin":
             raise
-        look = _ask_kernel()            # (`qwen -s`: macOS starts no setuid program in a sandbox, and ps is one)
+        look = _joined(started_by.mac)  # (`qwen -s`: macOS starts no setuid program in a sandbox, and ps is one)
     else:
         table = {}
         for line in out.decode("utf-8", "replace").splitlines():
@@ -52,35 +52,12 @@ def command_lines():
     return found
 
 
-def _read_proc(pid):
-    """pid -> (ppid, command line), without ps. Linux only."""
-    with open("%s/%d/stat" % (PROC, pid), "rb") as f:
-        ppid = int(f.read().rpartition(b")")[2].split()[1])         # (the name in the brackets can have any character)
-    with open("%s/%d/cmdline" % (PROC, pid), "rb") as f:
-        return ppid, f.read().rstrip(b"\0").replace(b"\0", b" ").decode("utf-8", "replace")
-
-
-def _ask_kernel():
-    """-> a function: pid -> (ppid, command line), without ps. macOS only."""
-    import ctypes
-    import struct
-    lib = ctypes.CDLL(None, use_errno=True)
-
-    def look(pid):
-        info = ctypes.create_string_buffer(64)
-        if lib.proc_pidinfo(pid, 13, ctypes.c_uint64(0), info, 64) != 64:       # PROC_PIDT_SHORTBSDINFO
-            raise OSError(ctypes.get_errno(), "proc_pidinfo")
-        ppid, uid = struct.unpack_from("I", info, 4)[0], struct.unpack_from("I", info, 36)[0]
-        if uid != os.getuid():
-            return ppid, ""             # (login, say: its command line can't be read, and it is not the agent)
-        size = ctypes.c_size_t(1 << 20)                                         # (ARG_MAX)
-        args = ctypes.create_string_buffer(size.value)
-        if lib.sysctl((ctypes.c_int * 3)(1, 49, pid), 3, args, ctypes.byref(size), None, ctypes.c_size_t(0)):     # KERN_PROCARGS2
-            raise OSError(ctypes.get_errno(), "sysctl")
-        # the number of arguments, the program's path, zeros, the arguments, the environment
-        rest = args.raw[4:size.value].partition(b"\0")[2].lstrip(b"\0")
-        return ppid, b" ".join(rest.split(b"\0")[:struct.unpack_from("i", args)[0]]).decode("utf-8", "replace")
-    return look
+def _joined(look):
+    """pid -> (ppid, command line), without ps."""
+    def of(pid):
+        words, ppid = look(pid)
+        return ppid, " ".join(words)
+    return of
 
 
 def _read(path):

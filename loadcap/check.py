@@ -437,6 +437,10 @@ def _hook(name, hook, config, has_rules, up, again):
                      "desktop app: Settings > Hooks), then run `loadcap doctor` again"
     if not up:
         return NOTE, "%s. It can only be tried while loadcap runs" % works
+    # (an agent runs `loadcap doctor` in an app that doesn't say who answers there)
+    if name == "claude" and os.environ.get("CLAUDECODE") and project_file.hook_part("pre_tool_use").nobody_to_ask(None) == "app":
+        return TODO, works + ", but in this app it leaves commands alone when Claude Code asks for permission: set LOADCAP_HOOK=on in the " \
+                     "environment that the app gives Claude Code (docs/works-with.md, Apps that run several agents)"
     return OK, "ready: %sthe hook that queues heavy commands works%s" % (
         "its instructions have loadcap's rules, and " if has_rules else "", " and is trusted" if name == "codex" else
         ", for commands of its PowerShell tool only, not of Bash" if system.WINDOWS and name == "claude" else "")

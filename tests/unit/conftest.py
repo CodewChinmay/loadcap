@@ -190,7 +190,11 @@ def a_hook_of_its_own(monkeypatch):
     the last session, and with them the permission rules of another test."""
     if "heavy_programs" in sys.modules:
         sys.modules["permission_rules"]._session.clear()
+        sys.modules["permission_rules"]._more.clear()
         monkeypatch.setattr(sys.modules["heavy_programs"], "TERMINAL", False)       # (gemini.py, qwen() and shim.py set it)
+    if "started_by" in sys.modules:
+        sys.modules["started_by"]._known.clear()
+        monkeypatch.setattr(sys.modules["started_by"], "processes", list)           # (an agent may run these tests)
 
 
 @pytest.fixture(autouse=True)

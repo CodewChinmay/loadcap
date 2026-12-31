@@ -7,6 +7,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Claude Code's hook works in apps that ask you for permission in their own window:** T3 Code, Orca, paseo, Vibe Kanban, Zed and others that use Zed's adapter for Claude Code
+  (macOS and Linux). It took them for a `claude -p` that nobody watches, left every command alone and said nothing. Where it still can't tell whether a person answers, and in auto mode
+  in these apps, it now says so once per project, and `loadcap doctor` run by the agent names the setting ([details](docs/works-with.md#apps-that-run-several-agents)).
+- **Permission rules in Claude Code's options count** (`--allowedTools`, `--disallowedTools`, `--settings`; macOS and Linux). A command that was forbidden only there could run in its
+  changed form. One that was allowed only there was refused in a `claude -p` that an agent started inside Claude's desktop app or Visual Studio Code.
+
 ## [0.6.0] - 2026-12-30
 
 You can now give all jobs together a share of the computer (`loadcap limits 50%`), also only while you use it or on battery.

@@ -20,7 +20,7 @@ A project's .loadcap.json can list more commands to queue, and some to leave alo
 
 What it says, it says to the person and not to the model (systemMessage), and seldom: as a plugin that loadcap is not
 installed (once per session, see hint()), that it wasn't running (the same, see not_running()), and that one of the user's
-rules keeps a command out of the queue (once per project, see kept_out()). Each time, but only while the queue is busy: what
+rules or the app keeps a command out of the queue (once per project, see kept_out() and LEFT_ALONE). Each time, but only while the queue is busy: what
 the command waits for (see waits_for()). LOADCAP_HOOK=quiet: nothing.
 """
 import sys
@@ -49,6 +49,8 @@ from heavy_commands import _composer_script, _package_scripts, _timed, _waits_fo
 from heavy_programs import ALL, HEAVY, MAY_BE_SHORT, _endless, _half, never  # noqa: E402
 from permission_rules import RULES, _project_dirs, _repository, allows_only, behind_loadcap, misses, rules_for, session_in  # noqa: E402
 from shell_line import ASSIGN, UNREADABLE, Unsure, parse  # noqa: E402
+import permission_rules  # noqa: E402
+import started_by  # noqa: E402
 # (only for those that use this file as a module)
 from heavy_programs import _program  # noqa: E402,F401
 from permission_rules import Rule, _claude_rules, _rule_dirs, _same_prefix, _session, changed, fits, has_rule, pattern_rule, windows_names  # noqa: E402,F401
@@ -444,20 +446,32 @@ def rewrite(command, cwd, agent, env=os.environ, options="", settings=None, kept
 
 
 def nobody_to_ask(mode, env=os.environ):
-    """Claude Code, in a run where a permission prompt becomes a denial (`claude -p`, dontAsk mode). A command
-    allowed there by a flag this hook cannot see (--allowedTools) would be denied in its new form.
-    Apps that start Claude Code without a terminal and show its prompts themselves look the same from here: for them
-    there is LOADCAP_HOOK=on."""
+    """Why this hook leaves the commands of Claude Code alone, or None. "nobody": a permission prompt becomes a denial (`claude -p`,
+    dontAsk mode), so a command allowed there would be denied in its new form. "app" and "auto" are keys of LEFT_ALONE."""
     if mode == "bypassPermissions" or (mode != "dontAsk" and env.get("LOADCAP_HOOK", "").lower() == "on"):
-        return False
+        return None
     attended = env.get("CLAUDE_CODE_SESSION_ATTENDED") or ("0" if env.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli" else "1")
-    return mode == "dontAsk" or attended == "0"
+    if mode == "dontAsk" or attended != "0":
+        return "nobody" if mode == "dontAsk" else None
+    # An app without a terminal looks like `claude -p` up to here, though it shows the prompts to a person.
+    who = started_by.who_answers(env)
+    return ("auto" if mode == "auto" else None) if who == "person" else who
+
+
+LEFT_ALONE = {
+    "app": "loadcap: this command doesn't wait in the queue, because the hook can't tell whether a person answers Claude Code's questions "
+           "here. If you do, in an app, set LOADCAP_HOOK=on in the environment that it gives Claude Code: "
+           "https://github.com/Ibrahem-al/loadcap/blob/main/docs/works-with.md#apps-that-run-several-agents (This is said once per project.)",
+    # (https://code.claude.com/docs/en/hooks#pretooluse-updatedinput-in-auto-mode: not so in a terminal and in VS Code)
+    "auto": "loadcap: this command doesn't wait in the queue. In auto mode Claude Code can refuse a command that a hook has changed. In the "
+            "app's other modes heavy commands take their turn. To try it in auto mode too, set LOADCAP_HOOK=on in the environment that the "
+            "app gives Claude Code. (This is said once per project.)"}
 
 
 def may_talk(agent):
     """Is there a person at this computer who reads it, and who wants to?"""
     return os.environ.get("LOADCAP_HOOK", "").lower() != "quiet" and os.environ.get("CLAUDE_CODE_REMOTE") != "true" and not (
-        agent == "claude" and nobody_to_ask(None))         # (CLAUDE_CODE_REMOTE: a session in the cloud)
+        agent == "claude" and nobody_to_ask(None) == "nobody")         # (CLAUDE_CODE_REMOTE: a session in the cloud)
 
 
 def first_time(*names):
@@ -487,6 +501,9 @@ def kept_out(agent, cwd, rules):
     if not first_time("rule", _repository(cwd or "/")):
         return None
     names = "%s in sandbox.excludedCommands" if rules[0].kind == "sandbox" else "your permission rule %s"
+    if str(rules[0].path).startswith("--"):         # (`loadcap doctor` can't see it)
+        return "loadcap: this command doesn't wait in the queue, because of %s in Claude Code's option %s. (This is said once per project.)" % (
+            rules[0].text, rules[0].path)
     return "loadcap: this command doesn't wait in the queue, because of %s. `loadcap doctor`, run in " \
            "this folder, says what to write instead. (This is said once per project.)" % (names % rules[0].text)
 
@@ -548,8 +565,10 @@ def answer(agent, event):
         return None
     if event.get("tool_target_is_remote") or event.get("review_only"):
         return None                         # (Codex) runs on another machine, or is only being reviewed
-    if agent == "claude" and nobody_to_ask(event.get("permission_mode")):
+    alone = nobody_to_ask(event.get("permission_mode")) if agent == "claude" else None
+    if alone == "nobody":
         return None
+    permission_rules._more[:] = [started_by.settings] if agent == "claude" else []
     import time
     kept, sizes, cwd, began = [], [], event.get("cwd") or None, time.time()
     try:
@@ -557,11 +576,15 @@ def answer(agent, event):
             import powershell_line
             new = powershell_line.rewrite(tool_input["command"], cwd, sys.modules[__name__], agent, sizes=sizes)
         else:
-            new = rewrite(tool_input["command"], cwd, agent, kept=kept, sizes=sizes)
+            # (alone: nothing is started for a command that stays as it is)
+            new = rewrite(tool_input["command"], cwd, agent, settings=coordinator_settings if alone else None, kept=kept, sizes=sizes)
     except NotInstalled:
         return hint(agent, event)
     except NotRunning as e:
         return not_running(agent, event, str(e))
+    if alone and new:
+        told = may_talk(agent) and first_time(alone, _repository(cwd or "/"))
+        return {"systemMessage": LEFT_ALONE[alone]} if told else None
     says = [kept_out(agent, cwd, kept)]
     if new and time.time() - began < 1.5:           # (else it is too busy to be asked again: respond() has 5 seconds)
         says += [waits_for(agent, hit) for hit in sizes[:1]]

@@ -28,7 +28,7 @@ def install(name, rules=True):
 
 @pytest.fixture(autouse=True)
 def _env(home, monkeypatch):
-    for k in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME", "LOADCAP_HOOK") + check.NOT_OURS:
+    for k in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME", "LOADCAP_HOOK", "CLAUDECODE") + check.NOT_OURS:
         monkeypatch.delenv(k, raising=False)
     if sys.pycache_prefix:              # (Apple's Python keeps it below the home folder: a new one is empty)
         monkeypatch.setenv("PYTHONPYCACHEPREFIX", sys.pycache_prefix)
@@ -560,6 +560,22 @@ def test_exit_codes_of_both_jobs_are_known(inst, monkeypatch, first_job_ends, co
     replace(monkeypatch, "test job 2", start)
     level, said = check.queue_line(lambda *_: None)
     assert level == check.TODO and words in said
+
+
+def test_an_app_that_does_not_say_who_answers_is_named(home, hook_works, monkeypatch):
+    install("claude")
+    for k, v in (("CLAUDE_CODE_SESSION_ATTENDED", "0"), ("CLAUDE_CODE_ENTRYPOINT", "sdk-ts")):
+        monkeypatch.setenv(k, v)
+    check.project_file.hook_part("pre_tool_use")            # (loads started_by)
+    started_by = sys.modules["started_by"]
+    monkeypatch.setattr(started_by, "processes", lambda: [["zsh", "-c", "loadcap doctor"], ["claude", "--permission-prompt-tool", "stdio"], ["node", "hapi"]])
+    started_by._known.clear()
+    assert check.agent("claude")[0] == check.OK             # (a terminal)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    level, words = check.agent("claude")
+    assert level == check.TODO and "set LOADCAP_HOOK=on in the environment that the app gives Claude Code" in words
+    monkeypatch.setenv("LOADCAP_HOOK", "on")
+    assert check.agent("claude")[0] == check.OK
 
 
 def test_the_hook_is_really_started(inst, home, monkeypatch):
