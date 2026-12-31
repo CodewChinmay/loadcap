@@ -826,3 +826,17 @@ def test_coordinator_url_requires_a_scheme(args, monkeypatch, capsys):
 
     assert run_cli(*args) == 1
     assert "LOADCAP_URL must begin with http:// or https://" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("typed, meant", [
+    ("statsu", "status"), ("repot", "report"), ("sotp", "stop"), ("limts", "limits"), ("doctr", "doctor"),
+    ("limit", "limits"), ("caps", "cap"),
+    ("make", None), ("bun", None), ("docker", None), ("tox", None), ("npm", None), ("xyzzy", None)])
+def test_a_typo_is_answered_with_the_command_it_meant(capsys, typed, meant):
+    # a program someone forgot to put behind `loadcap run --` gets no guess, installed or not
+    code, err = run_cli(typed), capsys.readouterr().err
+    assert code == 2 and "%s is not one of its commands" % typed in err, err
+    if meant:
+        assert "did you mean `loadcap %s`?" % meant in err, err
+    else:
+        assert "did you mean" not in err, err
