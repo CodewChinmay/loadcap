@@ -6,7 +6,8 @@ name: Windows agent
 on:
   push:
     branches: ["try/**"]
-    paths: ["loadcap/agents/hooks/**", "loadcap/agent_hooks.py", "loadcap/windows.py", "tests/claude_code.py", ".github/workflows/windows-agent.yml"]
+    paths: ["loadcap/agents/hooks/**", "loadcap/agent_hooks.py", "loadcap/windows.py", "tests/claude_code.py", "tests/unit/test_git_bash*.py",
+            "tests/unit/test_powershell*.py", "tests/unit/test_windows_*.py", ".github/workflows/windows-agent.yml"]
   workflow_dispatch:
     inputs:
       lines:
