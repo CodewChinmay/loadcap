@@ -2,18 +2,20 @@
 
 loadcap exists for one case: several heavy jobs that together need more memory than the machine has. This page
 measures that case. The same jobs are started all at once, and then through `loadcap run`.
-One run told second by second, with what to do about it: [Four agents build at once](https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/).
+One run of [26 December](#the-older-run) told second by second, with what to do about it: [Four agents build at once](https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/).
 
-**In short**, on a 4-core machine with 16 GB of RAM:
+**In short**, on a 4-core machine with 16 GB of RAM, with loadcap 0.6.1:
 
-- **All at once, 21 of 88 jobs were killed** by the kernel because memory ran out. Through loadcap, none of 88
+- **All at once, 20 of 88 jobs were killed** by the kernel because memory ran out. Through loadcap, none of 88
   were, with or without declared sizes.
-- **VS Code type-checks finished much sooner through loadcap:** a median of 120 s instead of 219 s until all four
+- **VS Code type-checks finished sooner through loadcap:** a median of 144 s instead of 221 s until all four
   had succeeded, counting the restarts of the killed ones.
-- **Grafana builds finished slightly sooner:** 175 s instead of 191 s. With no sizes given it was 155 s. If you
-  only count until the first batch is over, with one or two builds dead, all at once was faster than loadcap with
-  declared sizes (156 s against 175 s).
-- **The synthetic jobs usually finished later through loadcap** (66 s against 47 s, and 71 s against 62 s).
+- **Grafana builds with declared sizes were barely faster:** 220 s instead of 226 s. With no sizes given it was 190 s. If you
+  only count until the first batch is over, with one of the six builds dead, all at once was faster than loadcap
+  either way (187 s).
+- **The synthetic jobs took about as long either way** (67 s against 71 s, and 69 s against 73 s, sizes declared). In three of their
+  eight runs all at once was done sooner, once in 36 s against 67 s.
+- **An older run**, with a version before 0.2.0, gave 21 of 88 killed and none through loadcap. [What differs](#the-older-run).
 - **On a Mac with 7 GB** it is slowness, not kills: macOS killed no job, but started all at once, four Excalidraw
   builds were not done after 5 minutes in any of four runs. Through loadcap they took 141-191 s.
   [Details and limits](#on-a-mac).
@@ -24,25 +26,25 @@ One run told second by second, with what to do about it: [Four agents build at o
 
 ## Results
 
-Four runs of everything, each on its own fresh machine, measured on 2026-12-26 at commit `7269cdf`
-([workflow run](https://github.com/Ibrahem-al/loadcap/actions/runs/51871855708), [raw results](../bench/results/oversubscribed-20261226)). Times are the median,
-with the fastest and slowest run in brackets. That commit is 0.1.0 plus later changes and the guard fix
-[below](#before-the-fix); 0.2.0 itself was not measured.
+Four runs of everything, each on its own fresh machine, measured on 2026-12-31 (UTC) at commit `2d6bf7d8`
+([workflow run](https://github.com/Ibrahem-al/loadcap/actions/runs/52882497748), [raw results](../bench/results/oversubscribed-20261231)). Times are the median,
+with the fastest and slowest run in brackets. That commit has the loadcap of 0.6.1; since the release only website pages
+and what belongs to them had changed.
 
 | Workload | How | Runs | Jobs that failed the first time | Killed by the OOM killer | First batch over after | Every job had succeeded after | Peak swap (GB) | Major page faults | Memory stall, full (s) |
 |---|---|---|---|---|---|---|---|---|---|
-| Grafana production build | All at once | 4 | 5 of 24 | 5 | 156 (140-192) s | 191 (170-228) s | 3.0 | 79509 (65680-114773) | 6 (4-7) |
-| Grafana production build | loadcap, sizes declared | 4 | 0 of 24 | 0 | 175 (155-221) s | 175 (155-221) s | 0.0 | 3624 (3439-3995) | 0 |
-| Grafana production build | loadcap, no sizes given | 4 | 0 of 24 | 0 | 155 (131-194) s | 155 (131-194) s | 0.0 | 3811 (3626-4287) | 0 |
-| VS Code type-check | All at once | 4 | 8 of 16 | 8 | 154 (139-194) s | 219 (193-254) s | 3.0 | 951925 (721191-1066668) | 14 (10-38) |
-| VS Code type-check | loadcap, sizes declared | 4 | 0 of 16 | 0 | 120 (114-161) s | 120 (114-161) s | 0.0 | 1638 (1496-1806) | 0 |
-| VS Code type-check | loadcap, no sizes given | 4 | 0 of 16 | 0 | 124 (122-161) s | 124 (122-161) s | 0.6 (0.3-1.3) | 18382 (9731-98037) | 1 (0-2) |
-| Synthetic, just over the RAM | All at once | 4 | 0 of 24 | 0 | 47 (37-111) s | 47 (37-111) s | 2.9 (2.3-3.0) | 1060498 (432171-3371347) | 10 (7-73) |
-| Synthetic, just over the RAM | loadcap, sizes declared | 4 | 0 of 24 | 0 | 66 (65-66) s | 66 (65-66) s | 0.0 | 442 (382-450) | 0 |
-| Synthetic, just over the RAM | loadcap, no sizes given | 4 | 0 of 24 | 0 | 66 (66-67) s | 66 (66-67) s | 0.0 | 294 (108-546) | 0 |
-| Synthetic, far over the RAM | All at once | 4 | 8 of 24 | 8 | 39 (33-52) s | 62 (56-74) s | 3.0 (2.8-3.0) | 587434 (204383-1440883) | 12 (6-12) |
-| Synthetic, far over the RAM | loadcap, sizes declared | 4 | 0 of 24 | 0 | 71 s | 71 s | 0.0 | 88 (52-173) | 0 |
-| Synthetic, far over the RAM | loadcap, no sizes given | 4 | 0 of 24 | 0 | 71 (70-71) s | 71 (70-71) s | 0.0 | 192 (101-497) | 0 |
+| Grafana production build | All at once | 4 | 4 of 24 | 4 | 187 (168-215) s | 226 (198-255) s | 3.0 | 72616 (59277-87852) | 6 (3-8) |
+| Grafana production build | loadcap, sizes declared | 4 | 0 of 24 | 0 | 220 (183-229) s | 220 (183-229) s | 0.0 | 3618 (3143-3727) | 0 |
+| Grafana production build | loadcap, no sizes given | 4 | 0 of 24 | 0 | 190 (164-209) s | 190 (164-209) s | 0.0 | 4102 (3502-4672) | 0 |
+| VS Code type-check | All at once | 4 | 8 of 16 | 8 | 154 (133-295) s | 221 (173-361) s | 3.0 | 973868 (725857-1202197) | 15 (9-79) |
+| VS Code type-check | loadcap, sizes declared | 4 | 0 of 16 | 0 | 144 (99-180) s | 144 (99-180) s | 0.0 | 1528 (1345-1685) | 0 |
+| VS Code type-check | loadcap, no sizes given | 4 | 0 of 16 | 0 | 130 (94-160) s | 130 (94-160) s | 0.8 (0.1-1.3) | 47613 (2160-106583) | 1 (0-3) |
+| Synthetic, just over the RAM | All at once | 4 | 0 of 24 | 0 | 71 (36-99) s | 71 (36-99) s | 3.0 (2.4-3.0) | 991762 (473554-3180107) | 36 (7-66) |
+| Synthetic, just over the RAM | loadcap, sizes declared | 4 | 0 of 24 | 0 | 67 s | 67 s | 0.0 | 256 (76-508) | 0 |
+| Synthetic, just over the RAM | loadcap, no sizes given | 4 | 0 of 24 | 0 | 67 (66-68) s | 67 (66-68) s | 0.0 | 119 (66-213) | 0 |
+| Synthetic, far over the RAM | All at once | 4 | 8 of 24 | 8 | 51 (39-65) s | 73 (61-88) s | 3.0 | 556634 (219525-1355842) | 22 (8-32) |
+| Synthetic, far over the RAM | loadcap, sizes declared | 4 | 0 of 24 | 0 | 69 (67-72) s | 69 (67-72) s | 0.0 | 150 (81-219) | 0 |
+| Synthetic, far over the RAM | loadcap, no sizes given | 4 | 0 of 24 | 0 | 68 s | 68 s | 0.0 | 140 (67-275) | 0 |
 
 - **Failed the first time**: the job's exit code was not 0. Every one of these was an out-of-memory kill.
 - **Every job had succeeded after**: the failed jobs were started again, together and in the same way, until all
@@ -55,17 +57,21 @@ with the fastest and slowest run in brackets. That commit is 0.1.0 plus later ch
   need more memory than there is, and two Grafana builds that declare 3 cores each need more than 4 cores. A plain
   "one after another" loop should therefore take about as long. What loadcap adds is that nobody has to
   know that, or coordinate it between separate agents.
-- Declaring sizes was **not always faster**. For Grafana the default of 2 cores and 2 GB let two builds run at once,
-  and that was the fastest way in all four runs.
+- Declaring sizes was **not faster for the real builds**. Without them every job asked for [2 cores and 2 GB](#method), so two real builds ran at once
+  (in one Grafana run three for a moment, when the next one took the place of another).
+  Until all had succeeded, that was the fastest way in all four runs of Grafana and in all four of VS Code.
+- For **Grafana, loadcap with declared sizes gained little**: the median was 220 s against 226 s, and 6 to 26 s less in each run. All at once, the five builds that
+  survived were done before the last one in loadcap's queue in all four runs.
 - **Without sizes, loadcap can still run out of memory.** Two VS Code type-checks were let in together
-  as "2 GB" jobs, used 7 GB each, and the machine came down to 0.1-0.2 GB free and swapped up to 1.3 GB. In the
-  four runs above every job still survived. In the runs before the fix, jobs were killed that way, on a machine whose
+  as "2 GB" jobs, used about 7 GB each, and the machine came down to 0.1-0.3 GB free and swapped up to 1.3 GB. In the
+  four runs above every job still survived. In the runs [before the fix](#before-the-fix), jobs were killed that way, on a machine whose
   swap was off. Give `--ram` for anything big.
-- In each of those VS Code runs the memory guard also asked two jobs to stop, one after the other. Each finished within
+- In each of those VS Code runs the memory guard also asked two jobs to stop, one after the other. Each finished by itself 11 to 24 s later, within
   the 45 s it is given. A longer job would have been **stopped by loadcap** (SIGTERM), so it would have had to be started again.
 - The synthetic jobs are a bad case for loadcap by design. Each runs for 20 s by the clock, however little CPU
   it gets, so sharing the CPU costs "all at once" nothing. They also never read their memory again, so swapping it
-  out is cheap. Real builds do neither.
+  out is cheap. Real builds do neither. Just over the RAM, all at once took 36 and 48 s in two runs, and 95 and 99 s in the other two; through
+  loadcap it was 67 s each time. In the older run loadcap was slower in the median of both synthetic workloads.
 - It is one kind of machine, a cloud VM with little swap (3 GB). macOS behaves differently: [see below](#on-a-mac).
 - Nobody was using the machine. How it feels to work on it meanwhile was not measured here.
 - Four runs are few, and the CPU model differed between machines. Compare the modes within one repetition, which
@@ -80,26 +86,30 @@ with the fastest and slowest run in brackets. That commit is 0.1.0 plus later ch
 
 | Workload | Command | Jobs | One job alone | Together | Declared to loadcap |
 |---|---|---|---|---|---|
-| Grafana 13.4.1 production build | `pnpm run build` | 6 | 3.7-3.9 GB, 2.1-3.0 cores, 28-49 s | about 23 GB | `--cpu 3 --ram 4.5` |
-| VS Code 1.151.1 type-check | `pnpm run typecheck-client` | 4 | 7.4-7.5 GB, 3.4-3.5 cores, 27-39 s | about 30 GB | `--cpu 3 --ram 7.5` |
-| Synthetic, just over the RAM | `bench/workload.py --ram-gb 2.75 --cpus 2 --seconds 20` | 6 | 2.75 GB, 2 cores, 22 s | 16.5 GB | `--cpu 2 --ram 2.75` |
+| Grafana 13.4.1 production build | `pnpm run build` | 6 | 3.3-3.8 GB, 2.3-3.0 cores, 33-44 s | about 22 GB | `--cpu 3 --ram 4.5` |
+| VS Code 1.151.1 type-check | `pnpm run typecheck-client` | 4 | 7.3-7.6 GB, 3.3-3.6 cores, 20-39 s | about 30 GB | `--cpu 3 --ram 7.5` |
+| Synthetic, just over the RAM | `bench/workload.py --ram-gb 2.75 --cpus 2 --seconds 20` | 6 | 2.8 GB, 2 cores, 21-22 s | about 17 GB | `--cpu 2 --ram 2.75` |
 | Synthetic, far over the RAM | `bench/workload.py --ram-gb 4 --cpus 2 --seconds 20` | 6 | 4 GB, 2 cores, 22 s | 24 GB | `--cpu 2 --ram 4` |
 
 Every build has its own checkout with its own `pnpm install`, as parallel agents in separate worktrees would.
 The declared size of a real build is what one build alone used: mean cores rounded to a whole core, peak RAM
-rounded up to the next 0.5 GB. It was set from trial runs before the runs on this page. Grafana's build cache is off
+rounded up to the next 0.5 GB. It was set from trial runs before the older run, and is the same in both. Grafana's build cache is off
 (`NX_SKIP_NX_CACHE=true`, `NX_DAEMON=false`), so that every build really builds.
 
 **Modes.** `solo` is one job alone, for reference. `at-once` starts all jobs together. `loadcap` starts all together
 through `loadcap run --cpu C --ram R -- <command>`. `loadcap-default` does the same with plain
-`loadcap run -- <command>`, which stood for 2 cores and 2 GB when this was measured (sizes are now learned from
-earlier runs).
+`loadcap run -- <command>`, the "no sizes given" of the tables.
+
+**What "no sizes given" stood for:** 2 cores and 2 GB for every job, in both runs. Since 0.3.0, `loadcap run` asks for what
+[earlier runs of the command](run.md#sizes-learned-from-earlier-runs) used, and newer versions know the [usual size](run.md#usual-sizes) of some commands. Neither
+helped here: these commands are not on that list, each run began with an empty loadcap, and all jobs were queued before the first one had ended.
+So this is the first time a command runs. How it goes once the sizes are learned was not measured.
 
 **Order.** The order changes with every repetition, after `solo`: at-once, loadcap, default / default, loadcap,
 at-once / loadcap, at-once, default / default, at-once, loadcap.
 
 **loadcap.** A fresh isolated coordinator for each run (temporary home, port 7880) with every setting at its default:
-RAM headroom 15 % of the machine (2.3 GB), guard mode `growth` with 64 MB, no CPU, RAM or job caps. The full
+RAM headroom 15 % of the machine (2.3 GB), guard mode `growth` with 64 MB, learning and taking turns on, no CPU, RAM or job caps. The full
 settings and the coordinator's own event log are in each result file.
 
 **Between runs.** The page cache is dropped, swap is emptied, and 5 s pass.
@@ -117,6 +127,26 @@ settings and the coordinator's own event log are in each result file.
   [the first attempt](https://github.com/Ibrahem-al/loadcap/actions/runs/51866286616) it had not: six of the eight machines with real builds shut down during "all at
   once", most likely because systemd stops a whole service when one process in it is killed for memory. Those runs
   say nothing about the jobs, and are not used. (Of the other two, one reached the time limit and one left no log.)
+
+## The older run
+
+The same benchmark ran on 2026-12-26 at commit `7269cdf` ([workflow run](https://github.com/Ibrahem-al/loadcap/actions/runs/51871855708),
+[raw results](../bench/results/oversubscribed-20261226)). That is 0.1.0 plus later changes and the guard fix [below](#before-the-fix); 0.2.0 itself was not
+measured. Until 31 December its numbers were the ones on this page. Jobs, declared sizes, order and kind of machine were the same, and all settings were at their
+defaults both times.
+
+All at once, 21 of 88 jobs were killed then and 20 of 88 now; through loadcap none, both times. Median seconds until every job had succeeded:
+
+| Workload | All at once, 26 Dec | 31 Dec | Sizes declared, 26 Dec | 31 Dec | No sizes given, 26 Dec | 31 Dec |
+|---|---|---|---|---|---|---|
+| Grafana production build | 191 (5 of 24 killed) | 226 (4 of 24 killed) | 175 | 220 | 155 | 190 |
+| VS Code type-check | 219 (8 of 16 killed) | 221 (8 of 16 killed) | 120 | 144 | 124 | 130 |
+| Synthetic, just over the RAM | 47 (0 of 24 killed) | 71 (0 of 24 killed) | 66 | 67 | 66 | 67 |
+| Synthetic, far over the RAM | 62 (8 of 24 killed) | 73 (8 of 24 killed) | 71 | 69 | 71 | 68 |
+
+- **For the real builds, loadcap with declared sizes gained less this time.** For the synthetic jobs it was slower than all at once then, and slightly faster now.
+- **This does not show whether loadcap itself got faster or slower.** GitHub gives out machines with different processors, and the mix was another one.
+  One Grafana build alone took 28-49 s then and 33-44 s now, one type-check 27-39 s and 20-39 s.
 
 ## On a Mac
 
@@ -295,10 +325,11 @@ declared sizes: Grafana 228 s and 223 s, VS Code 198 s and 105 s, synthetic 48 s
 
 ## Every run
 
-The raw results of all runs are in the repository. This prints them as tables, one row for each run, for the results on top of this page, for the Mac and for
-the runs before the fix:
+The raw results of all runs are in the repository. This prints them as tables, one row for each run, for the results on top of this page, for the older run, for
+the Mac and for the runs before the fix:
 
 ```bash
+python bench/oversubscribed_report.py bench/results/oversubscribed-20261231
 python bench/oversubscribed_report.py bench/results/oversubscribed-20261226
 python bench/oversubscribed_report.py bench/results/oversubscribed-macos-20261226
 python bench/oversubscribed_report.py bench/results/oversubscribed-20261226-before-guard-fix
@@ -327,5 +358,5 @@ python bench/oversubscribed.py --scenario synthetic-24gb --order solo,at-once,lo
 shows how. The tables and the chart are made from the result files:
 
 ```bash
-python bench/oversubscribed_report.py bench/results/oversubscribed-20261226 --svg docs/assets/benchmark-oversubscribed.svg
+python bench/oversubscribed_report.py bench/results/oversubscribed-20261231 --svg docs/assets/benchmark-oversubscribed.svg
 ```

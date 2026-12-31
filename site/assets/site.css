@@ -148,7 +148,7 @@ pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: norm
 .bench thead th:first-child { width: 28%; }
 .bench tbody th { font-size: clamp(1rem, 1.5vw, 1.125rem); line-height: 1.35; font-weight: 700; }
 .bench .who { display: none; }
-.bench .bar { display: block; height: 1.125rem; width: calc(var(--s) / 219 * 100%); margin-bottom: 0.5rem; background: var(--bar); border-radius: 3px; }
+.bench .bar { display: block; height: 1.125rem; width: calc(var(--s) / 226 * 100%); margin-bottom: 0.5rem; background: var(--bar); border-radius: 3px; }
 .bench .raw .bar { background: var(--muted); }
 .bench .lost .bar { background: var(--bad); }
 .bench b { font-size: 1.3125rem; font-weight: 800; }

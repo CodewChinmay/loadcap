@@ -1028,6 +1028,37 @@ def connection_error_text(e):
     return str(e)
 
 
+
+def _one_typo_away(typed, command):
+    """True when one insertion, deletion, substitution or swapped pair turns typed into command."""
+    if abs(len(typed) - len(command)) > 1:
+        return False
+    if len(typed) == len(command):
+        wrong = [i for i, (a, b) in enumerate(zip(typed, command)) if a != b]
+        return len(wrong) == 1 or (len(wrong) == 2 and wrong[1] == wrong[0] + 1
+                                   and typed[wrong[0]] == command[wrong[1]] and typed[wrong[1]] == command[wrong[0]])
+    short, long = (typed, command) if len(typed) < len(command) else (command, typed)
+    i = 0
+    while i < len(short) and short[i] == long[i]:
+        i += 1
+    return short[i:] == long[i + 1:]
+
+
+def _near_command(typed, commands):
+    """The command a typo most likely meant, or None. A forgotten `run --` (`loadcap docker`, `loadcap bun`)
+    must not be answered with a guess, so only a single typo in a word of 4+ letters counts, and a short
+    word must also start with the right letter: `statsu` and `sotp` are typos, `bun` (one letter from
+    `run`), `tox` (one from `top`) and `docker` (two from `doctor`) are programs. Whether such a program
+    is installed makes no difference. An ambiguous typo gets no guess either."""
+    near = [c for c in commands if typed + "s" == c or typed == c + "s"]       # (`loadcap limit 50%`)
+    if near:
+        return near[0]
+    if len(typed) < 4:
+        return None
+    near = [c for c in commands if _one_typo_away(typed, c) and (typed[0] == c[0] or len(typed) >= 6)]
+    return near[0] if len(near) == 1 else None
+
+
 def main(argv=None):
     system.prepare_output()
     parser = build_parser()
@@ -1042,9 +1073,9 @@ def main(argv=None):
             given[0], given[0], ". To stop loadcap itself: loadcap shutdown" if given[0] == "stop" else ""), file=sys.stderr)
         sys.exit(2)
     if not given[0].startswith("-") and given[0] not in parser.commands:       # (`loadcap npm test`: `run` is easily forgotten)
-        near = [c for c in parser.commands if given[0] + "s" == c or given[0] == c + "s"]       # (`loadcap limit 50%`)
+        near = _near_command(given[0], parser.commands)
         print("loadcap: %s is not one of its commands: %sloadcap --help lists them. To put a command into the queue: loadcap run -- %s" % (
-            run_wait.plain(given[0], 100), "did you mean `loadcap %s`? " % near[0] if near else "", run_wait.plain(system.command_line(given), 300)), file=sys.stderr)
+            run_wait.plain(given[0], 100), "did you mean `loadcap %s`? " % near if near else "", run_wait.plain(system.command_line(given), 300)), file=sys.stderr)
         sys.exit(2)
     args, unknown = parser.parse_known_args(argv)
     if unknown:             # (parse_args would show the usage of `loadcap` alone, without the options of the command)

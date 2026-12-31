@@ -1,6 +1,6 @@
 """Turn the results of bench/oversubscribed.py into the tables and the chart of docs/benchmark.md.
 
-    python bench/oversubscribed_report.py bench/results/oversubscribed-20261226 --svg docs/assets/benchmark-oversubscribed.svg
+    python bench/oversubscribed_report.py bench/results/oversubscribed-20261231 --svg docs/assets/benchmark-oversubscribed.svg
 
 Prints Markdown: a summary (medians, with the lowest and highest run) and one row for every run.
 Results from macOS get their own columns, and no chart.

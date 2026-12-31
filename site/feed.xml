@@ -5,7 +5,7 @@
 <id>https://ibrahem-al.github.io/loadcap/</id>
 <link href="https://ibrahem-al.github.io/loadcap/"/>
 <link rel="self" type="application/atom+xml" href="https://ibrahem-al.github.io/loadcap/feed.xml"/>
-<updated>2026-12-30T00:00:00Z</updated>
+<updated>2026-12-31T00:00:00Z</updated>
 <author><name>Ibrahem-al</name><uri>https://github.com/Ibrahem-al</uri></author>
 <entry>
 <title>What to write in AGENTS.md about builds and tests</title>
@@ -36,7 +36,7 @@
 <id>https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/</id>
 <link href="https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/"/>
 <published>2026-12-30T00:00:00Z</published>
-<updated>2026-12-30T00:00:00Z</updated>
+<updated>2026-12-31T00:00:00Z</updated>
 <summary>Four builds at once, second by second: when the kernel kills two of them, when taking turns is faster, when it is slower, and what to do.</summary>
 </entry>
 <entry>
@@ -52,7 +52,7 @@
 <id>https://ibrahem-al.github.io/loadcap/how-many-coding-agents-at-once/</id>
 <link href="https://ibrahem-al.github.io/loadcap/how-many-coding-agents-at-once/"/>
 <published>2026-12-30T00:00:00Z</published>
-<updated>2026-12-30T00:00:00Z</updated>
+<updated>2026-12-31T00:00:00Z</updated>
 <summary>Enter memory, cores and what your agents build. See how many builds fit at once, what happens beyond that, and where each number comes from.</summary>
 </entry>
 <entry>
@@ -276,7 +276,7 @@
 <id>https://ibrahem-al.github.io/loadcap/exit-code-137-killed/</id>
 <link href="https://ibrahem-al.github.io/loadcap/exit-code-137-killed/"/>
 <published>2026-12-25T00:00:00Z</published>
-<updated>2026-12-30T00:00:00Z</updated>
+<updated>2026-12-31T00:00:00Z</updated>
 <summary>Check whether a build or test worker was killed for memory on Linux, in Docker, in GitHub Actions or on macOS. Find the cause before raising a limit.</summary>
 </entry>
 <entry>

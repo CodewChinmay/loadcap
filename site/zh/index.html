@@ -39,7 +39,7 @@
   "url": "https://ibrahem-al.github.io/loadcap/zh/",
   "image": "https://ibrahem-al.github.io/loadcap/og.png",
   "datePublished": "2026-12-30",
-  "dateModified": "2026-12-30",
+  "dateModified": "2026-12-31",
   "inLanguage": "zh-Hans",
   "author": {
     "@type": "Person",
@@ -146,16 +146,16 @@ loadcap agents install --cursor .</code></pre></div>
 </ul>
 
 <h2 id="measured">实测结果</h2>
-<p>在一台 4 核、16 GB 内存的 Linux 机器上，我们运行了几组总内存需求超过物理内存的任务，两种方式各 88 个。全部同时启动时，有 21 个被系统杀掉；通过 loadcap 运行时，一个也没有。下面是所有任务都成功所用的时间，被杀掉的任务会重新运行：</p>
+<p>在一台 4 核、16 GB 内存的 Linux 机器上，我们运行了几组总内存需求超过物理内存的任务，两种方式各 88 个。全部同时启动时，有 20 个被系统杀掉；通过 loadcap 运行时，一个也没有。下面是所有任务都成功所用的时间，被杀掉的任务会重新运行：</p>
 <div class="tablewrap"><table>
 <thead><tr><th scope="col">任务</th><th scope="col">同时启动</th><th scope="col">通过 loadcap</th></tr></thead>
 <tbody>
-<tr><th scope="row">4 个 VS Code 类型检查</th><td data-l="同时启动">219 秒</td><td data-l="通过 loadcap">120 秒</td></tr>
-<tr><th scope="row">6 个 Grafana 构建</th><td data-l="同时启动">191 秒</td><td data-l="通过 loadcap">175 秒</td></tr>
-<tr><th scope="row">6 个模拟任务，共需 24 GB</th><td data-l="同时启动">62 秒</td><td data-l="通过 loadcap">71 秒</td></tr>
-<tr><th scope="row">6 个模拟任务，共需 16.5 GB</th><td data-l="同时启动">47 秒</td><td data-l="通过 loadcap">66 秒</td></tr>
+<tr><th scope="row">4 个 VS Code 类型检查</th><td data-l="同时启动">221 秒</td><td data-l="通过 loadcap">144 秒</td></tr>
+<tr><th scope="row">6 个 Grafana 构建</th><td data-l="同时启动">226 秒</td><td data-l="通过 loadcap">220 秒</td></tr>
+<tr><th scope="row">6 个模拟任务，共需 24 GB</th><td data-l="同时启动">73 秒</td><td data-l="通过 loadcap">69 秒</td></tr>
+<tr><th scope="row">6 个模拟任务，共需 16.5 GB</th><td data-l="同时启动">71 秒</td><td data-l="通过 loadcap">67 秒</td></tr>
 </tbody></table></div>
-<p>时间是四次运行的中位数，用的是 0.2.0 之前的版本，并且事先写明了每个任务的用量。这里的真实构建其实是一个接一个运行的，用普通的循环脚本也应该差不多快。loadcap 的作用是让各自独立的 Agent 不必事先协调。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md" hreflang="en">测试方法和全部数据</a>（英文）。</p>
+<p>时间是四次运行的中位数，2026 年 12 月 31 日用 0.6.1 版测得，并且事先写明了每个任务的用量。模拟任务的八次运行中，有三次是同时启动更早完成。这里的真实构建其实是一个接一个运行的，用普通的循环脚本也应该差不多快。loadcap 的作用是让各自独立的 Agent 不必事先协调。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md" hreflang="en">测试方法和全部数据</a>（英文）。</p>
 
 <h2 id="uninstall">卸载</h2>
 <div class="code"><pre tabindex="0"><code>loadcap agents uninstall --all
