@@ -360,6 +360,17 @@ def test_init_shows_and_writes_what_was_measured_and_never_overwrites(repo, caps
     assert project_file.init(api, str(tmp_path)) == 1
 
 
+@pytest.mark.parametrize("file, command", [("Cargo.toml", "cargo build --release"), ("go.mod", "go test ./..."), ("pyproject.toml", "pytest"),
+                                           ("CMakeLists.txt", "cmake --build build"), ("package.json", "npm run build"), ("README", "npm run build")])
+def test_init_shows_an_example_that_fits_the_project(repo, capsys, file, command):
+    (repo / pc.NAME).unlink()
+    if (repo / "package.json").exists():
+        (repo / "package.json").unlink()
+    (repo / file).write_text("{}")
+    assert project_file.init(Api(repo), str(repo)) == 1
+    assert '"%s": {"cpu": 4, "ram": "6GB"}' % command in capsys.readouterr().out
+
+
 def test_init_does_not_take_the_small_client_of_a_daemon_for_the_whole_build(repo, monkeypatch):
     monkeypatch.setattr(os, "cpu_count", lambda: 12)
     (repo / pc.NAME).unlink()

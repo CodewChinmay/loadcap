@@ -370,6 +370,16 @@ def _compared(entry, seen):
     return out + (" <- too low: %s" % ", ".join(low) if low else "")
 
 
+# A file at the top of a repository -> a command that somebody there may want to list
+EXAMPLES = (("package.json", "npm run build"), ("Cargo.toml", "cargo build --release"), ("go.mod", "go test ./..."), ("tox.ini", "tox"),
+            ("CMakeLists.txt", "cmake --build build"), ("pyproject.toml", "pytest"))
+
+
+def _example(folder):
+    name = next((command for file, command in EXAMPLES if os.path.exists(os.path.join(folder, file))), EXAMPLES[0][1])
+    return {name: {"cpu": 4, "ram": "6GB"}}
+
+
 def candidates(folder):
     """Commands that this repository may have been built with. (What was learned is stored under hashes, so it can only be
     asked about a command, not listed.)"""
@@ -388,7 +398,7 @@ def candidates(folder):
                     if n.endswith((".sh", ".py")) and " " not in n and n.isprintable()][:50]
         except OSError:
             pass
-    out += ["make test", "make build", "make all", "make check", "./gradlew build", "./gradlew test"]
+    out += ["make test", "make build", "make all", "make check", "./gradlew build", "./gradlew test", "just test", "just build", "just check", "just ci", "tox"]
     if os.path.exists(os.path.join(folder, "pom.xml")):
         out += ["%s %s" % (m, goal) for m in ("mvn", "./mvnw") for goal in (
             "verify", "clean verify", "install", "clean install", "test", "clean test", "package", "clean package")]
@@ -419,7 +429,7 @@ def init(api, cwd):
                 found[name] = {"cpu": int(s.cpu), "ram": "%gGB" % s.ram}
     if not found:
         print("loadcap has not learned a size for this repository's usual commands yet. That takes a run of 10 s or more that ends well:\n"
-              "`loadcap run -- <command>` in %s. Or write the file by hand:\n%s" % (run_wait.plain(folder, 300), _dump({"npm run build": {"cpu": 4, "ram": "6GB"}})))
+              "`loadcap run -- <command>` in %s. Or write the file by hand:\n%s" % (run_wait.plain(folder, 300), _dump(_example(folder))))
         return 1
     text = _dump(found)
     print(text)
