@@ -21,8 +21,7 @@ loadcap init
 To add the plugin in Claude Code, in a shell:
 
 ```bash
-claude plugin marketplace add Ibrahem-al/loadcap
-claude plugin install loadcap@loadcap
+claude plugin install loadcap --marketplace Ibrahem-al/loadcap
 ```
 
 For Codex:

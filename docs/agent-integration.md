@@ -200,9 +200,10 @@ The plugin for Codex or Claude Code has the hook and a skill, and leaves your in
 codex plugin marketplace add Ibrahem-al/loadcap
 codex plugin add loadcap@loadcap
 # Claude Code
-claude plugin marketplace add Ibrahem-al/loadcap
-claude plugin install loadcap@loadcap
+claude plugin install loadcap --marketplace Ibrahem-al/loadcap
 ```
+
+If your Claude Code doesn't know `--marketplace`: `claude plugin marketplace add Ibrahem-al/loadcap`, then `claude plugin install loadcap@loadcap`.
 
 To remove it: `codex plugin remove loadcap@loadcap` or `claude plugin uninstall loadcap@loadcap`, then `codex` or `claude` with
 `plugin marketplace remove loadcap`.
