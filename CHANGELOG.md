@@ -20,6 +20,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `loadcap project init` shows an example that fits the project, not `npm run build` in every one.
 - The agents' hook also queues `turbo run build --summarize true`, `tsc -b -v`, a whole project of Vitest, and `npm run build` or `npm test` when nobody knows what is in them.
 
+- **Windows:** the hook also queues what Claude Code runs in Git Bash, not only in PowerShell. It sees permission rules given as options, and works in apps such as T3 Code and Zed.
+  `loadcap init` asks whether to set up your agents there. After the upgrade, run `loadcap init` or `loadcap agents install --claude --hooks` once more.
+
 ### Security
 
 - A repository could fill the memory or keep `loadcap run` waiting for ever, with special files, patterns or scripts (0.6.0 and 0.6.1).
