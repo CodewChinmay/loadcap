@@ -40,6 +40,14 @@
 <summary>See which worktrees are big and which hold unsaved work, clear node_modules and build folders but keep .env, and find Xcode builds of deleted worktrees.</summary>
 </entry>
 <entry>
+<title>How many coding agents can my computer run at once?</title>
+<id>https://ibrahem-al.github.io/loadcap/how-many-coding-agents-at-once/</id>
+<link href="https://ibrahem-al.github.io/loadcap/how-many-coding-agents-at-once/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Enter memory, cores and what your agents build. See how many builds fit at once, what happens beyond that, and where each number comes from.</summary>
+</entry>
+<entry>
 <title>“Your system has run out of application memory” during a build</title>
 <id>https://ibrahem-al.github.io/loadcap/mac-out-of-application-memory/</id>
 <link href="https://ibrahem-al.github.io/loadcap/mac-out-of-application-memory/"/>
