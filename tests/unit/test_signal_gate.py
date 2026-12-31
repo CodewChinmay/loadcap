@@ -13,7 +13,8 @@ from real_runs import gone, until
 
 pytestmark = pytest.mark.skipif(system.WINDOWS, reason="POSIX signals")
 
-SAVES = "import signal, sys, time\nsignal.signal(signal.SIGTERM, lambda *a: sys.exit(7))\nprint(flush=True)\ntime.sleep(120)"
+# (short sleeps: Python calls the handler of a signal that comes right before a sleep only when that is over)
+SAVES = "import signal, sys, time\nsignal.signal(signal.SIGTERM, lambda *a: sys.exit(7))\nprint(flush=True)\nfor _ in range(600): time.sleep(0.2)"
 
 
 @pytest.fixture
