@@ -33,6 +33,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - With Vitest before 3.2, an agent's `npm test` never ended and kept its place in the queue. The hook now leaves it alone, and `loadcap run` says to add `--run`.
+- Windows: `loadcap cap` holds. Before, the jobs could get about 15 % more than you allowed.
+- A command ends too when its `loadcap run` is killed right after it has started it, and the history says so.
 - `loadcap report --days 0` says which numbers are allowed, before it asks the coordinator (thanks to @jamalstingray).
 - `loadcap fan` on Linux without fan readings says that a driver may be missing (thanks to @jamalstingray).
 - `loadcap agents show | head -1`, and every other command whose reader stops early, no longer ends with "Exception ignored ... BrokenPipeError".
