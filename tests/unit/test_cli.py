@@ -876,3 +876,20 @@ def test_a_typo_is_answered_with_the_command_it_meant(capsys, typed, meant):
         assert "did you mean `loadcap %s`?" % meant in err, err
     else:
         assert "did you mean" not in err, err
+
+
+@pytest.mark.parametrize("text,minutes", [("90", 90), ("90m", 90), ("2h", 120), ("1.5h", 90)])
+def test_awake_minutes_or_hours(monkeypatch, text, minutes):
+    # Exercise the duration even on Windows, where the real hold is unavailable.
+    monkeypatch.setattr(cli.system, "refuse", lambda command: None)
+    calls = []
+    monkeypatch.setattr(cli, "keep_awake", calls.append)
+    assert run_cli("awake", "-m", text) == 0
+    assert calls == [minutes]
+
+
+@pytest.mark.parametrize("text", ["0h", "h", "2d", "infh", "1e308h"])
+def test_awake_refuses_invalid_duration(monkeypatch, capsys, text):
+    monkeypatch.setattr(cli, "keep_awake", lambda minutes: pytest.fail("unexpected hold"))
+    assert run_cli("awake", "-m", text) == 2
+    assert "1.5h" in capsys.readouterr().err

@@ -206,7 +206,7 @@ On a Mac with the helpers of `loadcap init`, and on Linux with systemd, running 
 paused stay paused. A training gets about 20 seconds to save first. Linux allows only 5; for more, set `InhibitDelayMaxSec=25` under
 `[Login]` in `/etc/systemd/logind.conf.d/loadcap.conf` and restart the computer.
 
-To keep the computer awake: `loadcap awake -- <command>` while a command runs, or `loadcap awake -m 90` for 90 minutes. `loadcap awake --off` ends it.
+To keep the computer awake: `loadcap awake -- <command>` while a command runs, or `loadcap awake -m 90` for 90 minutes. You can also write `-m 90m` or `-m 1.5h`. `loadcap awake --off` ends it.
 
 ### How do I stop loadcap from starting at login?
 
