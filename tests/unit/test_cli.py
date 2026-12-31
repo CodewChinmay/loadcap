@@ -783,6 +783,8 @@ def test_status_shows_a_cap_only_when_one_is_set(monkeypatch, capsys):
     (["stats"], ["stats is not one of its commands", "loadcap --help"]),
     (["stop"], ["loadcap stop: which job? `loadcap status`", "loadcap stop ID", "To stop loadcap itself: loadcap shutdown"]),
     (["pause"], ["loadcap pause: which job? `loadcap status`", "loadcap pause ID"]),
+    (["stop-after-save"], ["loadcap stop-after-save: which job? `loadcap status`", "loadcap stop-after-save ID"]),
+    (["priority"], ["loadcap priority: which job? `loadcap status`", "loadcap priority ID 1 (first), 2 or 3 (last)"]),
     (["run"], ["missing command after --", "loadcap run -- npm run build"]),
     (["run", "--cpu", "many", "--", "true"], ["expected a number of cores for --cpu, for example 4 (got many)"]),
     (["fan", "100"], ["quiet, balanced, full or a speed from 1500 to 7000 RPM (got '100')"])])

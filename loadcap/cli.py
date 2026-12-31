@@ -783,7 +783,7 @@ def _report_days(text):
     return days
 
 
-NEED_A_JOB = ("pause", "resume", "stop", "cancel")
+NEED_A_JOB = ("pause", "resume", "stop", "cancel", "stop-after-save", "priority")
 
 
 def _job_id(text):
@@ -1069,8 +1069,9 @@ def main(argv=None):
     if given[0] == "help":          # (`loadcap help run`, as with git and brew)
         argv = given = [c for c in given[1:2] if c in parser.commands] + ["--help"]
     if len(given) == 1 and given[0] in NEED_A_JOB:
+        suffix = {"stop": ". To stop loadcap itself: loadcap shutdown", "priority": " 1 (first), 2 or 3 (last)"}.get(given[0], "")
         print("loadcap %s: which job? `loadcap status` shows them with their ids, then: loadcap %s ID%s" % (
-            given[0], given[0], ". To stop loadcap itself: loadcap shutdown" if given[0] == "stop" else ""), file=sys.stderr)
+            given[0], given[0], suffix), file=sys.stderr)
         sys.exit(2)
     if not given[0].startswith("-") and given[0] not in parser.commands:       # (`loadcap npm test`: `run` is easily forgotten)
         near = _near_command(given[0], parser.commands)
