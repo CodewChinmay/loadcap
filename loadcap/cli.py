@@ -259,6 +259,7 @@ def cmd_fan(args):
 
 
 def cmd_job_action(action, jid, as_json=False):
+    jid = job_words.full_job_id(api, jid)
     if as_json:
         print(json.dumps(api("POST", "/jobs/%s/%s" % (jid, action), {}), indent=2))
     else:
@@ -267,7 +268,7 @@ def cmd_job_action(action, jid, as_json=False):
 
 
 def cmd_priority(args):
-    text, code = job_words.priority(api, args.job_id, args.priority)
+    text, code = job_words.priority(api, job_words.full_job_id(api, args.job_id), args.priority)
     print(text, file=sys.stderr if code else sys.stdout)
     return code
 
