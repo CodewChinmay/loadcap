@@ -1,0 +1,96 @@
+Memory and time of type checks and typed linting, 30 December 2026.
+Apple M5 Pro, 18 cores, 64 GB, macOS 27.2, Node 24.22.2. Each line is one run under /usr/bin/time -l; "footprint" is its "peak memory footprint".
+The computer was busy with other work (load averages 56, 61 and 43 at the end of the second group): memory is little affected by that, times are.
+GOMAXPROCS=2 was set for all runs, so TypeScript 7 had at most two cores.
+
+TypeORM 79e1605, packages/typeorm: 3,299 .ts files in src and test, ESLint 10.15.0, typescript-eslint 8.73.0, the project's own eslint.config.mjs (typed rules, "project").
+tsc6 = TypeScript 6.0.3, tsc7 = 7.1.2, always --noEmit. "eslint ..." lints src, 496 files. "heap 700": NODE_OPTIONS=--max-old-space-size=700.
+"untyped": typescript-eslint's "recommended" rules without type information. It found problems, hence exit 1.
+"projectService": the project's own settings with projectService instead of project.
+"copied": a second copy of the project, all sources touched so that they look newer, with the .tsbuildinfo or ESLint cache of the first one.
+
+tsc6: exit [0] 7.5s cpu [12] maxrss [968] MB footprint [994] MB
+tsc7: exit [0] 1.2s cpu [2] maxrss [447] MB footprint [432] MB
+tsc7 checkers1: exit [0] 1.7s cpu [2] maxrss [434] MB footprint [419] MB
+tsc6: exit [0] 6.6s cpu [11] maxrss [949] MB footprint [973] MB
+tsc7: exit [0] 1.2s cpu [2] maxrss [447] MB footprint [432] MB
+tsc7 checkers1: exit [0] 1.5s cpu [2] maxrss [450] MB footprint [435] MB
+tsc6: exit [0] 7.1s cpu [12] maxrss [956] MB footprint [981] MB
+tsc7: exit [0] 1.2s cpu [2] maxrss [476] MB footprint [461] MB
+tsc7 checkers1: exit [0] 1.7s cpu [2] maxrss [466] MB footprint [451] MB
+eslint typed src: exit [0] 11.9s cpu [17] maxrss [1322] MB footprint [1362] MB
+eslint typed src concurrency 2: exit [0] 13.1s cpu [28] maxrss [2763] MB footprint [2884] MB
+eslint typed src: exit [0] 13.2s cpu [18] maxrss [1452] MB footprint [1500] MB
+eslint typed src concurrency 2: exit [0] 14.4s cpu [29] maxrss [2914] MB footprint [3043] MB
+tsc6 incremental cold: exit [0] 20.5s cpu [14] maxrss [978] MB footprint [1003] MB
+tsc6 incremental warm: exit [0] 3.0s cpu [3] maxrss [611] MB footprint [615] MB
+tsc7 incremental cold: exit [0] 1.8s cpu [3] maxrss [536] MB footprint [521] MB
+tsc7 incremental warm: exit [0] 0.8s cpu [1] maxrss [311] MB footprint [299] MB
+two tsc6 at once: exit [0, 0] 6.9s cpu [11, 11] maxrss [994, 959] MB footprint [1020, 984] MB
+two tsc7 at once: exit [0, 0] 1.3s cpu [2, 2] maxrss [508, 470] MB footprint [493, 455] MB
+tsc6 heap 700: exit [0] 7.1s cpu [14] maxrss [858] MB footprint [874] MB
+eslint cache cold: exit [0] 10.9s cpu [16] maxrss [1327] MB footprint [1367] MB
+eslint cache warm: exit [0] 0.7s cpu [1] maxrss [302] MB footprint [279] MB
+eslint one file: exit [0] 2.8s cpu [4] maxrss [681] MB footprint [684] MB
+eslint src: exit [0] 11.6s cpu [17] maxrss [1461] MB footprint [1509] MB
+eslint src concurrency 2: exit [0] 13.3s cpu [28] maxrss [2914] MB footprint [3042] MB
+tsc6 incremental cold: exit [0] 8.2s cpu [13] maxrss [1009] MB footprint [1036] MB
+tsc6 incremental warm: exit [0] 1.8s cpu [3] maxrss [589] MB footprint [591] MB
+tsc7 incremental cold: exit [0] 1.5s cpu [3] maxrss [531] MB footprint [516] MB
+tsc7 incremental warm: exit [0] 0.7s cpu [1] maxrss [338] MB footprint [326] MB
+two tsc6 at once: exit [0, 0] 7.9s cpu [12, 12] maxrss [954, 939] MB footprint [978, 962] MB
+two tsc7 at once: exit [0, 0] 1.7s cpu [2, 2] maxrss [472, 502] MB footprint [457, 487] MB
+tsc6 heap 700: exit [0] 10.8s cpu [14] maxrss [855] MB footprint [872] MB
+eslint cache cold: exit [0] 12.6s cpu [17] maxrss [1463] MB footprint [1511] MB
+eslint cache warm: exit [0] 0.8s cpu [1] maxrss [301] MB footprint [278] MB
+eslint one file: exit [0] 3.0s cpu [4] maxrss [677] MB footprint [680] MB
+eslint src: exit [0] 14.3s cpu [17] maxrss [1374] MB footprint [1417] MB
+eslint src concurrency 2: exit [0] 13.2s cpu [29] maxrss [2779] MB footprint [2902] MB
+tsc6 incremental cold: exit [0] 8.0s cpu [12] maxrss [1013] MB footprint [1041] MB
+tsc6 incremental warm: exit [0] 2.1s cpu [3] maxrss [587] MB footprint [589] MB
+tsc7 incremental cold: exit [0] 1.6s cpu [3] maxrss [545] MB footprint [530] MB
+tsc7 incremental warm: exit [0] 0.7s cpu [1] maxrss [329] MB footprint [317] MB
+two tsc6 at once: exit [0, 0] 7.1s cpu [11, 11] maxrss [940, 934] MB footprint [963, 956] MB
+two tsc7 at once: exit [0, 0] 1.4s cpu [2, 2] maxrss [450, 518] MB footprint [435, 503] MB
+tsc6 heap 700: exit [0] 9.1s cpu [14] maxrss [859] MB footprint [875] MB
+eslint cache cold: exit [0] 14.7s cpu [17] maxrss [1324] MB footprint [1364] MB
+eslint cache warm: exit [0] 0.8s cpu [1] maxrss [299] MB footprint [275] MB
+eslint one file: exit [0] 2.8s cpu [4] maxrss [694] MB footprint [698] MB
+eslint src: exit [0] 11.7s cpu [17] maxrss [1533] MB footprint [1586] MB
+eslint src concurrency 2: exit [0] 11.8s cpu [28] maxrss [2654] MB footprint [2766] MB
+eslint untyped: exit [1] 3.1s cpu [5] maxrss [696] MB footprint [698] MB
+eslint untyped concurrency 2: exit [1] 2.3s cpu [7] maxrss [1117] MB footprint [1142] MB
+eslint projectService: exit [0] 14.5s cpu [21] maxrss [2090] MB footprint [2175] MB
+eslint projectService concurrency 2: exit [0] 12.7s cpu [28] maxrss [2911] MB footprint [3042] MB
+eslint untyped: exit [1] 3.7s cpu [5] maxrss [782] MB footprint [791] MB
+eslint untyped concurrency 2: exit [1] 2.7s cpu [7] maxrss [1117] MB footprint [1137] MB
+eslint projectService: exit [0] 16.4s cpu [22] maxrss [2092] MB footprint [2177] MB
+eslint projectService concurrency 2: exit [0] 11.6s cpu [28] maxrss [2922] MB footprint [3054] MB
+eslint untyped: exit [1] 2.7s cpu [5] maxrss [653] MB footprint [652] MB
+eslint untyped concurrency 2: exit [1] 2.5s cpu [7] maxrss [1075] MB footprint [1097] MB
+eslint projectService: exit [0] 14.5s cpu [21] maxrss [2123] MB footprint [2210] MB
+eslint projectService concurrency 2: exit [0] 10.0s cpu [27] maxrss [2903] MB footprint [3034] MB
+copied buildinfo tsc6: exit [0] 3.0s cpu [3] maxrss [617] MB footprint [621] MB
+copied buildinfo tsc7: exit [0] 1.4s cpu [2] maxrss [367] MB footprint [354] MB
+copied eslint cache: exit [0] 13.4s cpu [18] maxrss [1576] MB footprint [1630] MB
+copied buildinfo tsc6: exit [0] 2.0s cpu [3] maxrss [588] MB footprint [591] MB
+copied buildinfo tsc7: exit [0] 0.9s cpu [1] maxrss [336] MB footprint [324] MB
+copied eslint cache: exit [0] 12.4s cpu [17] maxrss [1889] MB footprint [1963] MB
+copied buildinfo tsc6: exit [0] 2.2s cpu [3] maxrss [613] MB footprint [617] MB
+copied buildinfo tsc7: exit [0] 0.9s cpu [1] maxrss [338] MB footprint [325] MB
+copied eslint cache: exit [0] 16.5s cpu [18] maxrss [1524] MB footprint [1576] MB
+
+After the copy, an error added to src/index.ts was found by both (exit 2).
+
+Excalidraw 65d0ecd: 822 .ts and .tsx files in the repository, TypeScript 5.9.3, the project's own tsconfig.json. ESLint as above, with typescript-eslint's
+recommendedTypeChecked rules, which the project itself does not use: hence exit 1.
+
+exc tsc5.9: exit [0] 14.2s cpu [18] maxrss [1311] MB footprint [1357] MB
+exc eslint typed: exit [1] 19.2s cpu [27] maxrss [2564] MB footprint [2676] MB
+exc eslint typed concurrency 2: exit [1] 14.4s cpu [41] maxrss [3217] MB footprint [3311] MB
+exc tsc5.9: exit [0] 10.2s cpu [16] maxrss [1312] MB footprint [1357] MB
+exc eslint typed: exit [1] 18.6s cpu [27] maxrss [2495] MB footprint [2532] MB
+exc eslint typed concurrency 2: exit [1] 14.2s cpu [40] maxrss [3575] MB footprint [3670] MB
+exc tsc5.9: exit [0] 10.8s cpu [16] maxrss [1313] MB footprint [1358] MB
+exc eslint typed: exit [1] 17.9s cpu [27] maxrss [2491] MB footprint [2599] MB
+exc eslint typed concurrency 2: exit [1] 12.9s cpu [39] maxrss [3475] MB footprint [3581] MB

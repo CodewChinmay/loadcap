@@ -54,3 +54,13 @@ Three small programs that have nothing to do with loadcap's own speed. They belo
   [Results](results/lost-tokens-20261230.json).
 
 All three only sleep, need little memory and run on macOS and Linux. On Linux we have not run them yet.
+
+## Tools in worktrees, and the memory of type checks
+
+For two more pages of the website, again not about loadcap's own speed:
+
+- `nested_worktrees.py` counts which JavaScript tools also check the git worktrees inside a repository:
+  [ESLint, Jest and Vitest also check your agents' worktrees](https://ibrahem-al.github.io/loadcap/eslint-jest-git-worktrees/).
+  [Results](results/nested-worktrees-20261230.txt). It needs npm and the network, and deletes its folder at the end.
+- [Memory of `tsc` and ESLint](results/typescript-memory-20261230.txt) on two open-source projects, one line for each run under `/usr/bin/time -l`:
+  [How much memory tsc and ESLint need in several worktrees](https://ibrahem-al.github.io/loadcap/typescript-eslint-memory-worktrees/).
