@@ -765,7 +765,10 @@ def main(args, api):
         wrong("--json and --all only show the limits")
     if name:
         from .core import when
-        given, name = name, when.situation(name)        # (as the coordinator spells it: 07:00, not 7:00)
+        given = name
+        if "-" in name:
+            name = "-".join(part + ":00" if part.isdigit() else part for part in name.split("-"))
+        name = when.situation(name)
         if not name:
             wrong("when %s: expected active, battery, or hours such as 22:00-07:00" % given)
     try:
