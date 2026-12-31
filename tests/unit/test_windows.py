@@ -1,10 +1,13 @@
 """loadcap on Windows: real commands, real Job Objects, an isolated coordinator. (conftest.py lists which of the other
 tests do not apply to Windows, and why.)"""
+import asyncio
 import ctypes
 import json
 import os
 import shutil
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import time
@@ -1262,3 +1265,28 @@ def test_a_users_text_file_keeps_its_characters_and_line_ends(tmp_path):
     agents.install_block(str(f), say=lambda *_: None)
     got = f.read_bytes()
     assert got.startswith(mine) and b"loadcap run" in got and b"\n" not in got.replace(b"\r\n", b"")
+
+
+def test_a_client_that_is_gone_at_once_does_not_close_the_port():
+    """cpython #93821: after one of them the coordinator ran on and heard nobody."""
+    async def echo(r, w):
+        w.write(await r.read(2))
+        w.close()
+
+    async def trial():
+        loop = asyncio.get_running_loop()
+        windows.keep_accepting(loop)
+        server = await asyncio.start_server(echo, "127.0.0.1", 0)
+        address = server.sockets[0].getsockname()
+        await asyncio.sleep(0.1)
+        for _ in range(20):             # (all from here: the loop gets to none of them before it is gone)
+            with socket.socket() as s:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh", 1, 0))
+                s.connect(address)
+            await asyncio.sleep(0)
+        r, w = await asyncio.wait_for(asyncio.open_connection(*address), 20)
+        w.write(b"hi")
+        assert await asyncio.wait_for(r.read(), 20) == b"hi"
+        w.close()
+        server.close()
+    asyncio.run(trial())

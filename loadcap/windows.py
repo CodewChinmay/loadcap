@@ -31,6 +31,27 @@ try:
 except ImportError:         # the MCP bundle has no dependencies: it asks the coordinator, and touches no process
     psutil = None
 
+LEFT_EARLY = {64, 10053, 10054, 10057}      # ERROR_NETNAME_DELETED, WSAECONNABORTED, WSAECONNRESET, WSAENOTCONN
+
+
+def keep_accepting(loop):
+    """Python closes a server's port for good when a client connects and is gone before the server has got to it (cpython #93821,
+    repaired in November 2026): the coordinator would run on and hear nobody. Here it waits for the next client."""
+    proactor = getattr(loop, "_proactor", None)
+    accept = getattr(proactor, "accept", None)
+    if accept is None:
+        return
+
+    async def next_client(listener):
+        while True:
+            try:
+                return await accept(listener)
+            except OSError as e:
+                if getattr(e, "winerror", None) not in LEFT_EARLY or listener.fileno() == -1:
+                    raise
+    proactor.accept = lambda listener: loop.create_task(next_client(listener))
+
+
 UNSUPPORTED = {
     "fan": "the fan limit needs fan readings, which loadcap does not have on Windows",
     "awake": "`loadcap awake` is not supported on Windows yet",

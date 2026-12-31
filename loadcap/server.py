@@ -66,6 +66,12 @@ def main():
         """SIGTERM / SIGINT: the app hears of it first (its SSE streams end and the fan limit lets go of
         everything, see app.request_shutdown), then uvicorn shuts down as usual."""
 
+        async def startup(self, *a, **kw):
+            if os.name == "nt":
+                from loadcap import windows
+                windows.keep_accepting(asyncio.get_running_loop())
+            await uvicorn.Server.startup(self, *a, **kw)
+
         def handle_exit(self, sig, frame):
             try:
                 app_mod.request_shutdown()
