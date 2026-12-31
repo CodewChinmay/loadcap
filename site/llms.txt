@@ -56,6 +56,7 @@ A request reserves room in the queue; it is not a limit on what the command uses
 ### Workers, locks and ports
 
 - [What to write in AGENTS.md about builds and tests](https://ibrahem-al.github.io/loadcap/agents-md-builds-and-tests/): Rules to copy, which agent reads them, and one Makefile line that lets builds take turns.
+- [What 150 projects tell coding agents about tests](https://ibrahem-al.github.io/loadcap/what-150-projects-tell-coding-agents/): Counted in their AGENTS.md and CLAUDE.md files, with the best sentences to copy and the raw data.
 - [Make cargo, Gradle, xcodebuild or make use fewer cores](https://ibrahem-al.github.io/loadcap/build-tools-use-fewer-cores/): The option for each of twelve tools, for one build or for every build.
 - [Limit workers in test runs and builds](https://ibrahem-al.github.io/loadcap/limit-test-and-build-workers/): Flags and defaults for pytest-xdist, Cargo, Go, Next.js, Playwright, Vitest and Jest.
 - [Turborepo, Nx and pnpm: limit tasks across all terminals](https://ibrahem-al.github.io/loadcap/monorepo-concurrency-turbo-nx-pnpm/): Two runs double every limit. What to set, and the one limit that runs can share.
