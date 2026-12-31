@@ -1017,7 +1017,7 @@ def test_what_only_make_can_find_out_keeps_a_target_out(tmp_path):
     "\n".join("V%d = %s" % (i, "$(V%d) " % (i + 1) * 60) for i in range(8)) + "\ntest:\n\t$(V0)\n",
     "".join("t%d: t%d\n" % (i, i + 1) for i in range(3000)) + "test: t0\n\tpytest\n",
     "a" + " " * 200000 + "b\nx = " + "a\\\n" * 40000 + "\n" + "$(" * 50000 + "\ntest:\n\techo\n",
-    "test:\n" + "\t$(MAKE) -C . test\n" * 300])
+    "test:\n" + "\t$(MAKE) -C . test\n" * 300], ids=["variables", "targets", "one line", "itself"])       # (Windows: the name goes into a variable)
 def test_a_hostile_makefile_takes_no_time(tmp_path, text):
     import time
     (tmp_path / "Makefile").write_text(text)
@@ -1079,7 +1079,7 @@ os:
     ("just", None), ("just --list", None), ("just unit", "just unit"), ("just unit ./pkg/a", None), ("just -q unit", "just unit"), ("just ci", "just ci"),
     ("just lint", "just lint"), ("just build", "just build"), ("just build release", "just build"), ("just lint build", "just lint build"),
     ("just serve", None), ("just one login", "just one"), ("just both", "just both"), ("just report", None), ("just script", None), ("just test", None), ("just t", None),
-    ("just os", "just os"), ("just web::test", None), ("just profile=x build", None), ("just nothing", None), ("just -f a unit", None)])
+    ("just os", "just os" if os.name != "nt" else None), ("just web::test", None), ("just profile=x build", None), ("just nothing", None), ("just -f a unit", None)])
 def test_recipes_of_a_justfile(tmp_path, command, want):
     (tmp_path / "justfile").write_text(JUSTFILE)
     (tmp_path / "src").mkdir()

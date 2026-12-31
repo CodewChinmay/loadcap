@@ -200,7 +200,7 @@ def test_init_asks_about_the_agents_on_windows_too(settings, console, monkeypatc
     monkeypatch.setattr("builtins.input", lambda question: asked.append(question) or answer)
     console += ["y"] * early
     assert init_asks.ask() == want and asked == ["Set up Claude Code too? [y/N] "] * (not early)
-    assert early or "hook   ~/.claude/settings.json" in capsys.readouterr().out
+    assert early or "hook   %s" % os.path.join("~", ".claude", "settings.json") in capsys.readouterr().out
 
 
 @real

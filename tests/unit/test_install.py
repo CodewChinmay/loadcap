@@ -208,7 +208,7 @@ def test_uninstall_all_deletes_what_loadcap_hook_saved_unless_it_was_changed(hom
     (home / ".cline" / "hooks" / "mine.sh").write_text("")
     with pytest.raises(SystemExit):
         cli.main(["agents", "uninstall", "--all"])
-    left = sorted(os.path.relpath(os.path.join(d, n), str(home)) for d, dirs, names in os.walk(str(home)) for n in names + [x for x in dirs if not os.listdir(os.path.join(d, x))])
+    left = sorted(os.path.relpath(os.path.join(d, n), str(home)).replace(os.sep, "/") for d, dirs, names in os.walk(str(home)) for n in names + [x for x in dirs if not os.listdir(os.path.join(d, x))])
     assert [n for n in left if "loadcap-home" not in n] == [".cline/hooks/mine.sh", ".config", ".cursor/hooks.json", ".qwen/settings.json"]
     assert "Delete what `loadcap hook` saved (if it has hooks of your own, only loadcap's): %s\n" % mine in capsys.readouterr().out
 
