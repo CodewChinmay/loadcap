@@ -17,7 +17,7 @@ from loadcap.core import ApiError, Core, job_limits, nested
 from loadcap.core.config import OLD_RUNNING
 from loadcap.db import DB
 from quick_queue import FrequentChecks
-from real_runs import ask, ROOT, RUN, until
+from real_runs import ask, own_words, ROOT, RUN, until
 from test_run_retry import http_error, run, runs, world  # noqa: F401 (fixtures)
 
 
@@ -71,13 +71,14 @@ def test_a_nested_run_uses_the_lease_around_it(start, without, cpu, less):
     """Also without the variables: tox starts its commands with few. Queued, it would wait for ever, as the job around it holds all cores."""
     inner = shlex.join(without + RUN + ["--cpu", cpu, "--ram", "0.1", "--", "sh", "-c", "echo inner; exit 7"])
     out, err = start("--cpu", "2", *SMALL + ("-q", "--", "sh", "-c", inner + "; exit $?")).communicate(timeout=45)
-    assert (out, err) == ("inner\n", "loadcap run: already inside a loadcap job, running in its 2 cores and 0.1 GB%s\n" % less)
+    assert (out, own_words(err)) == ("inner\n", "loadcap run: already inside a loadcap job, running in its 2 cores and 0.1 GB%s\n" % less)
 
 
 def test_a_nested_run_keeps_the_exit_code(start):
     inner = shlex.join(RUN + ["-q", "--", "sh", "-c", "exit 7"])
     p = start("--cpu", "2", *SMALL + ("-q", "--", "sh", "-c", shlex.join(RUN + ["-q", "--", "sh", "-c", inner])))
-    assert p.communicate(timeout=45) == ("", "") and p.returncode == 7         # (three deep)
+    out, err = p.communicate(timeout=45)
+    assert (out, own_words(err), p.returncode) == ("", "", 7)       # (three deep)
 
 
 def test_the_variable_alone_does_not_switch_queueing_off_and_a_killed_wait_ends(coordinator, start):
@@ -494,7 +495,7 @@ def test_a_nested_run_in_a_container_uses_the_lease_around_it(coordinator, conta
     p = start("--cpu", "2", *SMALL + ("-q", "--", "sh", "-c", inner + "; exit $?"), run=container)
     out, err = p.communicate(timeout=45)
     assert (out, p.returncode) == ("deepest\n", 7)
-    assert err == "loadcap run: already inside a loadcap job, running in its 2 cores and 0.1 GB\n"
+    assert own_words(err) == "loadcap run: already inside a loadcap job, running in its 2 cores and 0.1 GB\n"
     until(lambda: not leases(coordinator, "granted"), "the lease is given back")
 
 

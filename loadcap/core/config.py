@@ -198,6 +198,7 @@ HEAT_DUTY = {2: 0.75, 3: 0.50, 4: 0.35, 5: 0.20}   # levels 2-5: the share of ev
 HEAT_SLICE_S = 0.6                   # (no stop is longer than half a second, as with --max-cpu: job_limits.MOST_STOP_S)
 CPU_DUTY_FLOOR = 0.20                # hard duty floor
 CPU_RECOVER_STEP = 0.10              # recover in steps: at most +10% duty with each reading (a second)
+RATE_HOLD_S = 5.0                # Windows: a CPU limit stays so long before it goes up a little; the most that others used counts so long
 LOW_HOLD_S = 30.0                    # what is at background priority for the CPU cap stays there this long after the jobs run at
                                      # full speed again: back at once, it would go over the target every few seconds
 # cpu_cap["jobs"]: the live target that counts loadcap's jobs alone, when there is none

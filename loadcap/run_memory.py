@@ -207,24 +207,24 @@ class Limit(object):
         return {"resume_cmd": system.command_line(run + options + ["--"] + cmd if options else cmd),
                 "resume_parts": [system.command_line(run), system.command_line(cmd)]}
 
-    def popen(self, cmd, env=None, own_group=True):
-        """system.start, with the limit in force from the start of the command."""
+    def popen(self, cmd, env=None, own_group=True, first=None):
+        """system.start, with the limit in force from the start of the command. first: called in the new process (run_guard.naming)."""
         try:
-            self.child = self._popen(cmd, env, own_group)
+            self.child = self._popen(cmd, env, own_group, first)
         except OSError as e:
             script = e.errno == errno.ENOEXEC and not system.WINDOWS and for_sh(cmd)
             if not script:
                 raise
             if self.how:
                 self.how.over(None)
-            self.child = self._popen(script, env, own_group)
+            self.child = self._popen(script, env, own_group, first)
         return self.child
 
-    def _popen(self, cmd, env, own_group):
+    def _popen(self, cmd, env, own_group, first=None):
         limit, kernel, fds = int(self.gb * GB) if self.gb else None, sys.platform.startswith("linux"), system.inherited()
         if kernel and (limit or self.cpu and self.cpu.by_kernel()):
-            self.how, child = gated(cmd, limit, dict(env=env, start_new_session=own_group, pass_fds=fds, stdin=system.keyboard(own_group)),
-                                    self._watch, self.cpu)
+            self.how, child = gated(cmd, limit, dict(env=env, start_new_session=own_group, pass_fds=fds, stdin=system.keyboard(own_group),
+                                                      preexec_fn=first), self._watch, self.cpu)
             return child
         if self.cpu:
             self.cpu.check()
@@ -239,7 +239,8 @@ class Limit(object):
                 self._cannot(CannotLimit(str(e)))
         elif limit:
             self.how = self._watch(limit)
-        child = system.start(cmd, env, own_group, **({"fds": fds} if fds else cores))
+        more = {k: v for k, v in (("fds", fds), ("first", first)) if v}
+        child = system.start(cmd, env, own_group, **(more or cores))
         if limit and self.how:
             self.how.begin(child.pid)
         return child

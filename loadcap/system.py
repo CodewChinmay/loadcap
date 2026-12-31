@@ -75,10 +75,10 @@ else:
             pass
         return tuple(out)
 
-    def start(cmd, env=None, own_group=True, fds=()):
-        """Start a command, by default as the leader of a new session and process group. fds: open files it gets too.
-        -> its Popen"""
-        return subprocess.Popen(cmd, env=env, start_new_session=own_group, pass_fds=fds, stdin=keyboard(own_group))
+    def start(cmd, env=None, own_group=True, fds=(), first=None):
+        """Start a command, by default as the leader of a new session and process group. fds: open files it gets too. first: called in
+        the new process before it is the command. -> its Popen"""
+        return subprocess.Popen(cmd, env=env, start_new_session=own_group, pass_fds=fds, stdin=keyboard(own_group), preexec_fn=first)
 
     def in_own_group(_proc):
         """Did start() manage to give it a group that the coordinator can reach?"""

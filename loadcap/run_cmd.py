@@ -411,7 +411,7 @@ class Run(object):
         self.oom_kills = run_endings.oom_kills()
         self.as_it_came()
         try:
-            self.proc = memory.popen(self.cmd, env)
+            self.proc = memory.popen(self.cmd, env, first=self.guard.naming(self.jid, service.url() if self.box is None else None, self.own))
         except (OSError, run_memory.CannotLimit) as e:
             raise NotRun(_not_started(self.cmd, e), end_reason="not_started", reason=why_not_started(self.cmd, e))
         # (only now: where a script protects the command from Ctrl-C, it has started that way. npm listens for it all the same. At once:
@@ -420,7 +420,7 @@ class Run(object):
         run_memory.goes_first(self.proc.pid)        # (at once: only what it starts from then on has it too)
         if self.box is None:
             run_endings.begun(self.jid, self.proc.pid)      # (at once: from here on this process may be killed)
-        self.guard.begin(self.proc.pid, self.jid, service.url() if self.box is None else None, self.own)
+        self.guard.begin(self.proc.pid)
         memory.follow = run_limits.Follow(memory, self.jid,
                                           tell=lambda word: self.api("POST", "/jobs/%s/memory-watch" % self.jid, {"state": word}, timeout=5))
         for s in self.early:

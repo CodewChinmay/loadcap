@@ -44,6 +44,27 @@ def test_a_cap_that_is_lowered_a_little_is_lowered_for_every_job(cap):
     assert cap.limits == {101: 24.5, 102: 24.5}
 
 
+def test_what_other_programs_use_varies_and_the_limits_are_written_seldom(cap):
+    """With every write Windows starts counting afresh, so the jobs got 46 % and more under a cap of 40."""
+    others = [2.0, 3.1, 2.4, 3.6, 2.2, 2.9, 3.4, 2.1, 3.0, 2.6] * 3
+    for t, pct in enumerate(others):
+        for g in cap.cpu:
+            cap.cpu[g] += (cap.limits.get(g) or 0) / 100.0      # (all that they may have)
+        cap.machine += sum(x or 0 for x in cap.limits.values()) / 100.0 + pct / 100.0
+        cap.core._cap_by_rate(1000 + t, 40)
+        if t > 5:
+            assert 35 < sum(cap.limits.values()) <= 40 - pct + 0.51, (t, cap.limits)
+    assert len([g for g, _ in cap.calls if g == 101]) <= len(others) / 4, cap.calls
+    # but a program that needs much gets it with the next look, and the jobs get it back when that is over
+    for t, pct, least, most in ((1030, 20, 19, 20.1), (1031, 2, 19, 20.1), (1036, 2, 35, 38.1)):
+        for g in cap.cpu:
+            cap.cpu[g] += (t - 1029 if t < 1032 else 5) * cap.limits[g] / 100.0
+        cap.machine += (1 if t < 1032 else 5) * pct / 100.0
+        cap.machine += sum((t - 1029 if t < 1032 else 5) * x / 100.0 for x in cap.limits.values())
+        cap.core._cap_by_rate(t, 40)
+        assert least <= sum(cap.limits.values()) <= most, (t, cap.limits)
+
+
 def test_a_target_for_the_jobs_alone_does_not_look_at_other_programs(cap):
     for t in range(1000, 1004):
         cap.machine += 0.7                  # (other programs use 70 % of the machine)
