@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.request
 
+import psutil
 import pytest
 
 from loadcap import __version__, cli, doctor, install, project_file, run_cmd, run_guard, run_limits, server, service, system
@@ -154,8 +155,7 @@ def test_start_and_stop_a_detached_coordinator(tmp_path, monkeypatch, capsys):
         pid = int((tmp_path / "run" / "coordinator.pid").read_text())
         assert service.is_our_coordinator(pid)
         if os.name != "nt":     # an app that ends all that descends from a terminal must not find it there
-            ppid = int(subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], stdout=subprocess.PIPE, check=True).stdout)
-            assert ppid != os.getpid()
+            assert psutil.Process(pid).ppid() != os.getpid()
         assert service.start(quiet=True) is True        # idempotent: already up
         assert service.start() is True and capsys.readouterr().out == "loadcap coordinator is running: http://127.0.0.1:%d\n" % port
         monkeypatch.setattr("loadcap.check.__version__", "99.0")      # (upgraded, and the old one still runs)

@@ -38,6 +38,7 @@ def test_service_is_not_installed_for_a_non_default_instance(home, monkeypatch):
     assert install.install_service(load=False).startswith("skipped")
 
 
+@pytest.mark.skipif(not service.is_mac() and not shutil.which("systemctl"), reason="no launchd or systemd here")
 def test_install_without_loading_writes_the_service_file(home, monkeypatch):
     monkeypatch.delenv("LOADCAP_PORT", raising=False)
     monkeypatch.delenv("LOADCAP_HOME", raising=False)
