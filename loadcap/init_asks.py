@@ -8,7 +8,7 @@ import select
 import sys
 
 from . import agent_hooks, agents, run_max_wait, system
-from .check import NAMES, _read
+from .check import NAMES, _config, _read, plugin
 from .leftover_kinds import MARKERS
 
 # set where nobody answers, or where an agent would answer for the user
@@ -23,16 +23,22 @@ def _has(path, *words):
     return any(w in text for w in words)
 
 
+def _has_plugin(name):
+    """(Its name alone says nothing: Codex keeps [hooks.state."loadcap@loadcap:..."] when the plugin is removed.)"""
+    try:
+        return plugin(name, _read(_config(name))) is not None
+    except ValueError:
+        return False
+
+
 def new_agents():
     """Agents with a folder here and nothing of loadcap in it: no rules, no hook, no plugin or extension."""
     out = []
     for n in agents.detected():
         if n == "gemini" and os.path.isdir(agents.extension_dir()):
             continue
-        folder = agents.config_dir(n)
         if not _has(agents.target_path(n), agents.BEGIN) and not (n in agent_hooks.AGENTS and (
-                _has(agent_hooks.hook_path(n), agent_hooks.MARKER, '"loadcap@') or
-                _has(os.path.join(folder, "config.toml"), '"loadcap@'))):
+                _has(agent_hooks.hook_path(n), agent_hooks.MARKER) or _has_plugin(n))):
             out.append(n)
     return out
 

@@ -123,6 +123,9 @@ def test_only_new_agents_are_asked_about(home):
     (home / ".codex" / "config.toml").write_text('[plugins."loadcap@loadcap"]\nenabled = true\n')
     (home / ".claude" / "settings.json").write_text('{"enabledPlugins": {"loadcap@another-marketplace": true}}')
     assert init_asks.new_agents() == ["gemini"]
+    (home / ".codex" / "config.toml").write_text('[hooks.state."loadcap@loadcap:hooks/codex.json:pre_tool_use:0:0"]\ntrusted_hash = "sha256:0"\n')
+    assert init_asks.new_agents() == ["codex", "gemini"]        # (what Codex keeps when the plugin is removed)
+    (home / ".codex" / "config.toml").write_text('[plugins."loadcap@loadcap"]\nenabled = false\n')
     (home / ".claude" / "settings.json").unlink()
     agent_hooks.install("claude", say=lambda *_: None)
     agents.install(["gemini"], say=lambda *_: None)
