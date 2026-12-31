@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="188" height="20" viewBox="0 0 188 20" role="img" aria-label="builds can queue with loadcap">
+<title>builds can queue with loadcap</title>
+<clipPath id="r"><rect width="188" height="20" rx="3"/></clipPath>
+<g clip-path="url(#r)"><path fill="#00463c" d="M0 0h133v20H0z"/><path fill="#c8f169" d="M133 0h55v20h-55z"/></g>
+<g font-family="Verdana,DejaVu Sans,Geneva,sans-serif" font-size="11" text-rendering="geometricPrecision">
+<text x="6" y="14" fill="#fff" textLength="121">builds can queue with</text>
+<text x="139" y="14" fill="#10231c" textLength="43">loadcap</text>
+</g>
+</svg>

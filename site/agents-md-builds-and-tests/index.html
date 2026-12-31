@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AGENTS.md: rules for builds and tests on a shared computer</title>
+<meta name="description" content="Text to copy into AGENTS.md, so that several coding agents don't fill one computer with full test runs. And one Makefile line that lets builds take turns.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/agents-md-builds-and-tests/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/agents-md-builds-and-tests/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="AGENTS.md: rules for builds and tests on a shared computer">
+<meta property="og:description" content="Text to copy into AGENTS.md, so that several coding agents don't fill one computer with full test runs. And one Makefile line that lets builds take turns.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "What to write in AGENTS.md about builds and tests",
+  "description": "Text to copy into AGENTS.md, so that several coding agents don't fill one computer with full test runs. And one Makefile line that lets builds take turns.",
+  "url": "https://ibrahem-al.github.io/loadcap/agents-md-builds-and-tests/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>What to write in AGENTS.md about builds and tests</h1>
+<div class="answer">
+<p>An agent can’t know that three others are testing on the same computer. Tell it: test only what you changed, use few workers, run one heavy command at a time. Better still, put the limit into the command itself, because a rule can be overlooked. Both are below, to copy, and need no extra tool.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#rules">Rules to copy</a></li>
+<li><a href="#which-file">Which agent reads which file</a></li>
+<li><a href="#in-the-command">Put the limit into the command</a></li>
+<li><a href="#take-turns">Let builds of several checkouts take turns</a></li>
+<li><a href="#badge">A badge for the README</a></li>
+<li><a href="#limits">What this doesn’t do</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="rules">Rules to copy</h2>
+<p>Change the commands to those of your project. Short rules with the exact command leave less to guess:</p>
+<div class="code"><pre tabindex="0"><code>- Other agents and people may be building on this computer right now.
+- While you work, test only what you changed: `npx vitest run src/cart.test.ts`.
+- Run the whole suite once, at the end: `npm test`.
+- Run one build or test command at a time and wait for it. If it is slow, don't start it again.
+- Don't raise the number of workers. If memory runs out, lower it: `npx vitest run --maxWorkers=2`.
+- Before you finish, stop the servers and watchers that you started, and no others.</code></pre></div>
+<p>If a full run takes many minutes and your CI does it anyway, write that instead: “CI runs the whole suite. Don’t run it here.”</p>
+
+<h2 id="which-file">Which agent reads which file</h2>
+<ul>
+<li><strong>Codex</strong> reads <code>AGENTS.md</code> from the top folder of the project down to the one it works in. It <a href="https://learn.chatgpt.com/docs/agent-configuration/agents-md">stops adding files at 32 KiB</a>, so keep the rules short and near the top.</li>
+<li><strong>Claude Code</strong> reads <code>AGENTS.md</code> since version 2.1.277, but by default <a href="https://code.claude.com/docs/en/memory#agents-md">only if there is no <code>CLAUDE.md</code></a> in that folder or above it. If you have one, add the line <code>@AGENTS.md</code> to it.</li>
+<li><strong>Many others</strong> read it too. <a href="https://agents.md/">agents.md</a> has a list.</li>
+</ul>
+
+<h2 id="in-the-command">Put the limit into the command</h2>
+<p>Whoever types <code>npm test</code>, a person or an agent, then gets the small number without knowing the rule. In <code>playwright.config.ts</code>, for example, with the default on CI and two workers elsewhere:</p>
+<div class="code"><pre tabindex="0"><code>export default defineConfig({
+  workers: process.env.CI ? undefined : 2,
+});</code></pre></div>
+<p>The names for <a href="/loadcap/limit-test-and-build-workers/">pytest, Cargo, Go, Next.js, Vitest and Jest</a> and for <a href="/loadcap/build-tools-use-fewer-cores/">make, Gradle, xcodebuild and others</a> are in two other guides.</p>
+
+<h2 id="take-turns">Let builds of several checkouts take turns</h2>
+<p>A worker limit counts for one run. Three agents in three <a href="/loadcap/git-worktrees-parallel-agents/">worktrees</a> still start three runs. For that you need something they share, such as a lock or a queue. <a href="/loadcap/build-queue-for-coding-agents/">We compared eight</a>. <a href="/loadcap/">loadcap</a>, our own free one for macOS and Linux, lets a command wait until its cores and memory fit.</p>
+<p>A project can support it without asking anybody to install it. In a <code>Makefile</code>:</p>
+<div class="code"><pre tabindex="0"><code>QUEUE := $(shell command -v loadcap &gt;/dev/null 2&gt;&amp;1 &amp;&amp; echo loadcap run --)
+
+test:
+	$(QUEUE) npm test</code></pre></div>
+<p>Where loadcap is installed, <code>make test</code> waits for its turn. Everywhere else, also on CI, the line is empty and the tests start at once. The indented line must begin with a tab. In a shell script, a justfile or a Taskfile, on macOS and Linux, this does the same:</p>
+<div class="code"><pre tabindex="0"><code>$(command -v loadcap &gt;/dev/null &amp;&amp; echo loadcap run --) npm test</code></pre></div>
+<p>Add this to <code>AGENTS.md</code>, so that an agent isn’t surprised by the waiting:</p>
+<div class="code"><pre tabindex="0"><code>- Run the tests with `make test`. If loadcap is installed, they may wait until other builds on this computer are done.
+- "queued" means that the tests haven't started. Leave the command running and don't start it again.
+- Without loadcap, `make test` runs directly. Don't install loadcap for this.</code></pre></div>
+
+<h2 id="badge">A badge for the README</h2>
+<p>If your project has such a line, this badge tells contributors with several agents that its builds can take turns:</p>
+<p><a href="/loadcap/agents-md-builds-and-tests/#take-turns"><img src="/loadcap/badge.svg" width="188" height="20" alt="builds can queue with loadcap"></a></p>
+<div class="code"><pre tabindex="0"><code>[![builds can queue with loadcap](https://ibrahem-al.github.io/loadcap/badge.svg)](https://ibrahem-al.github.io/loadcap/agents-md-builds-and-tests/#take-turns)</code></pre></div>
+<p>It is a plain picture on GitHub Pages: it counts nobody, and it doesn’t show whether anything is queued at the moment.</p>
+
+<h2 id="limits">What this doesn’t do</h2>
+<ul>
+<li><strong>Rules are requests.</strong> For Claude Code, <a href="/loadcap/claude-code-subagents-memory/#enforce">a hook can refuse a second build</a>.</li>
+<li><strong>A queue only knows what goes through it.</strong> If an agent calls <code>npx vitest</code> instead of <code>make test</code>, nothing waits.</li>
+<li><strong>Waiting takes time.</strong> If two test runs fit into memory side by side, <a href="/loadcap/four-agents-build-at-once/">taking turns can be slower</a>.</li>
+<li><strong>The agents themselves need memory too.</strong> No rule for builds changes that. <a href="/loadcap/mac-slow-parallel-coding-agents/">See which of the two fills your computer</a>.</li>
+</ul>
+<p class="meta">Tried on 30 December 2026 on macOS with loadcap 0.5.1 and stand-ins for the tests: the Makefile line without loadcap, with it, with it but unreachable, behind another job, and inside another <code>loadcap run</code>; the shell line in <code>sh</code>, bash and zsh. The command ran once each time. A failing command made <code>make</code> fail with loadcap and without. What Codex and Claude Code read is from their documentation of that day. We didn’t measure how often agents follow such rules.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>
