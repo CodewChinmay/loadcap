@@ -120,7 +120,7 @@ FAIL	x/a	0.059s</code></pre>
 <p>Two terminals can each run <code>go test -p 1</code> at the same time. If that is too much, run the commands one after another or use <a href="/loadcap/">loadcap</a> to wait for enough free cores and memory across <a href="/loadcap/git-worktrees-parallel-agents/">worktrees</a>. Replace 4 GB with an estimate for the whole command.</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 2 --ram 4 -- \
   go test -p 2 -parallel 1 ./...</code></pre></div>
-<p>The reservation cannot make a single link smaller or keep two tests from writing to the same database. Use separate databases or <a href="/loadcap/mac-slow-parallel-coding-agents/#lock">a shared lock</a> if they must take turns.</p>
+<p>This cannot make a single link smaller. If the runs share a database, add <code class="flag">--slot test-db</code> to both commands: they then take turns. <a href="/loadcap/mac-slow-parallel-coding-agents/#lock">A shared lock</a> does that without loadcap.</p>
 </section>
 <p class="meta">Commands checked with Go 1.27.5 on macOS 27.2.1, 26 to 30 December 2026.</p>
 </div>

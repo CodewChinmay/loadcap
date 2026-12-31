@@ -1,0 +1,123 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/Ibrahem-al/loadcap/main/docs/loadcap.schema.json",
+  "title": "loadcap project file",
+  "description": "What the commands of a project need when loadcap queues them\nhttps://github.com/Ibrahem-al/loadcap/blob/main/docs/run.md#the-project-file-loadcapjson",
+  "type": "object",
+  "required": ["commands"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "For editors only. loadcap doesn't open it."
+    },
+    "commands": {
+      "type": "object",
+      "description": "For every command that begins with these words. The longest entry counts.\nhttps://github.com/Ibrahem-al/loadcap/blob/main/docs/run.md#which-commands-an-entry-is-for",
+      "maxProperties": 200,
+      "propertyNames": {
+        "pattern": "\\S",
+        "maxLength": 200
+      },
+      "additionalProperties": {
+        "$ref": "#/definitions/entry"
+      },
+      "examples": [
+        {
+          "npm run build": {
+            "cpu": 4,
+            "ram": "8GB"
+          },
+          "npm run e2e": {
+            "slot": "port-3000"
+          }
+        }
+      ]
+    }
+  },
+  "definitions": {
+    "entry": {
+      "oneOf": [
+        {
+          "const": "heavy",
+          "description": "Queue this command, with the sizes that loadcap works out"
+        },
+        {
+          "const": "never",
+          "description": "The agents' hook leaves this command alone. Counts only after `loadcap project trust`."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1024,
+              "description": "Cores to reserve in the queue\nhttps://github.com/Ibrahem-al/loadcap/blob/main/docs/run.md#sizes",
+              "examples": [4]
+            },
+            "ram": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 16384
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\s*[0-9]{1,9}(\\.[0-9]{1,9})?\\s*([gGmM][bB]?)?\\s*$"
+                }
+              ],
+              "description": "Memory to reserve in the queue: GB, or a text with GB or MB\nhttps://github.com/Ibrahem-al/loadcap/blob/main/docs/run.md#sizes",
+              "examples": [6, "6GB", "512MB"]
+            },
+            "max_cpu": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1024,
+              "description": "Slow the command above this many cores. Counts only after `loadcap project trust`.\nhttps://github.com/Ibrahem-al/loadcap/blob/main/docs/run.md#limits",
+              "examples": [6]
+            },
+            "max_ram": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 16384
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\s*[0-9]{1,9}(\\.[0-9]{1,9})?\\s*([gGmM][bB]?)?\\s*$"
+                }
+              ],
+              "description": "End the command above this much memory: GB, or a text with GB or MB. Counts only after `loadcap project trust`.\nhttps://github.com/Ibrahem-al/loadcap/blob/main/docs/run.md#limits",
+              "examples": [10, "10GB"]
+            },
+            "disk": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 16384
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\s*[0-9]{1,9}(\\.[0-9]{1,9})?\\s*([gGmM][bB]?)?\\s*$"
+                }
+              ],
+              "description": "Wait until this much disk space is free: GB, or a text with GB or MB\nhttps://github.com/Ibrahem-al/loadcap/blob/main/docs/run.md#free-disk-space",
+              "examples": [20, "20GB"]
+            },
+            "slot": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+              "description": "Only one command at a time has this slot, for example a port or a test database\nhttps://github.com/Ibrahem-al/loadcap/blob/main/docs/run.md#things-only-one-job-may-use---slot",
+              "examples": ["simulator", "port-3000", "test-db"]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

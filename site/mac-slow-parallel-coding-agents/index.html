@@ -119,7 +119,9 @@ Pass this rule to subagents.</code></pre></div>
 <h2 id="where-loadcap-fits">Where loadcap fits</h2>
 <p>A lock allows one job at a time, even when three small ones would fit. <a href="/loadcap/">loadcap</a> does the same thing with numbers: each command says how many cores and how much memory it needs, and it runs as soon as that is free.</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 --label "build" -- npm run build</code></pre></div>
-<p>It also adds the rule to your agents’ instructions for you, and stops the least important job if memory still runs short. It does nothing about an agent process that has grown too large.</p>
+<p>To let everything the agents start through loadcap together ask for only half of the Mac while you use it (<code>loadcap limits when active off</code> undoes it):</p>
+<div class="code"><pre tabindex="0"><code>loadcap limits when active 50%</code></pre></div>
+<p><code>loadcap agents install --codex --claude --hooks</code> tells the agents, and puts <code>loadcap run</code> in front of heavy commands when they forget. If memory still runs short, loadcap stops one of its jobs. It does nothing about an agent process that has grown too large.</p>
 </section>
 <p class="meta">Commands checked on macOS 27.2.1 with Apple silicon on 25 and 29 December 2026, the lock script in Codex’s sandbox on 28 December. Agent commands are from the linked documentation.</p>
 </div>

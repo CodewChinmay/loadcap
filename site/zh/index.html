@@ -93,9 +93,9 @@
 <p>macOS，用 Homebrew：</p>
 <div class="code"><pre tabindex="0"><code>brew install ibrahem-al/tap/loadcap</code></pre></div>
 <p>Linux，用 pipx 或 uv，需要 Python 3.9 或更高版本：</p>
-<div class="code"><pre tabindex="0"><code>pipx install git+https://github.com/Ibrahem-al/loadcap
-# 或者
-uv tool install git+https://github.com/Ibrahem-al/loadcap</code></pre></div>
+<div class="code"><pre tabindex="0"><code>pipx install git+https://github.com/Ibrahem-al/loadcap</code></pre></div>
+<p>或者：</p>
+<div class="code"><pre tabindex="0"><code>uv tool install git+https://github.com/Ibrahem-al/loadcap</code></pre></div>
 <p>Windows 也用 pipx 或 uv 安装，但目前只是<a href="#limits">实验性支持</a>。</p>
 <p>安装和上面的试用都要从 GitHub 和 PyPI 下载。如果连接不稳定，可以先在同一个终端里设置代理，把 7890 换成你的代理端口（macOS 和 Linux 的写法）：</p>
 <div class="code"><pre tabindex="0"><code>export https_proxy=http://127.0.0.1:7890</code></pre></div>
@@ -112,6 +112,7 @@ loadcap doctor</code></pre></div>
 <li><code>--cpu</code> 是预计使用的核心数，<code>--ram</code> 是预计的内存峰值，单位 GB。不写也可以：loadcap 会参考以前的运行记录或常见工具的一般用量，都没有时按 2 核、2 GB 计算。</li>
 <li>原命令的退出码会保留。按 Ctrl-C 可以退出排队。</li>
 <li><code>loadcap status</code> 列出正在运行和等待的任务，<code>loadcap pause</code>、<code>resume</code> 和 <code>stop</code> 加上任务 ID 可以暂停、继续和停止任务。</li>
+<li><code>loadcap limits 50%</code> 让所有任务合起来最多申请一半的核心和内存，CPU 用量超过一半时会放慢它们。命令会显示怎样撤销。</li>
 </ul>
 <p>只想试试的话，用 <code>loadcap shutdown</code> 关掉即可。打算长期使用，就运行 <code>loadcap init</code>，以后登录时会自动启动。</p>
 
@@ -122,19 +123,19 @@ loadcap agents install --claude
 loadcap agents install --gemini
 loadcap agents install --cursor .</code></pre></div>
 <p>这会在 Agent 的说明文件（如 <code>~/.codex/AGENTS.md</code>、<code>~/.claude/CLAUDE.md</code>）里加一段规则，修改前会先备份。<code>--cursor .</code> 只对当前项目有效。其他 Agent 只要会读取说明文件，就可以把 <code>loadcap agents show</code> 输出的规则粘贴进去。</p>
-<p>规则有时会被忘记。在 macOS 和 Linux 上，Codex 和 Claude Code 还可以装一个 hook，自动给它能识别的高负载命令加上 <code>loadcap run</code>：</p>
+<p>规则有时会被忘记。Codex 和 Claude Code 还可以装一个 hook（Windows 上是实验性的），自动给它能识别的高负载命令加上 <code>loadcap run</code>：</p>
 <div class="code"><pre tabindex="0"><code>loadcap agents install --codex --claude --hooks</code></pre></div>
-<p>装完后，Codex 下次启动时会请你确认是否信任这个 hook。使用 hook 时请同时运行 <code>loadcap init</code>：协调进程没有启动时，hook 会直接放行命令，不会提示。</p>
+<p>装完后，Codex 下次启动时会请你确认是否信任这个 hook。最好也运行一次 <code>loadcap init</code>。没有它，重启电脑后要等 hook 遇到第一个高负载命令，才会启动协调进程。运行过 <code>loadcap shutdown</code> 之后，hook 不会再启动它，命令会不排队直接运行，直到你运行 <code>loadcap start</code>。</p>
 
 <h2 id="limits">局限</h2>
 <ul>
 <li><strong>它不会让构建变快。</strong>本来就能同时跑完的任务，排队反而更慢。只有内存不够用时，轮流运行才可能更早全部完成。</li>
-<li><strong><code>--cpu</code> 和 <code>--ram</code> 是估计值，不是硬限制。</strong>命令可能用得更多，电脑仍然可能用到交换空间。想在超出时终止命令，请加 <code>--max-ram 8</code>（仅限 macOS 和 Linux）。</li>
+<li><strong><code>--cpu</code> 和 <code>--ram</code> 是估计值，不是硬限制。</strong>命令可能用得更多，电脑仍然可能用到交换空间。想在超出时终止命令，请加 <code>--max-ram 8</code>。</li>
 <li><strong>没有经过 loadcap 的命令不会排队。</strong>规则可能被忘记，hook 也会跳过它没有把握的命令，以及你在 Agent 的权限规则里写明的命令。</li>
 <li><strong>内存紧张时，它可能停止正在运行的任务。</strong>先停止内存用量远超估计值的任务，再停止优先级最低的。被停止的构建需要重新运行。</li>
 <li><strong>排队时间算在 Agent 自己的命令超时里。</strong>等得太久，Agent 可能会放弃这条命令。</li>
 <li><strong>Agent 本身占用太多内存时，它帮不上忙。</strong>先<a href="/loadcap/mac-slow-parallel-coding-agents/" hreflang="en">查清是谁在占用</a>（英文）。</li>
-<li><strong>Windows 是实验性支持。</strong>可以排队、暂停和限制 CPU，但还没有 hook 和 <code>--max-ram</code>。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md#does-it-run-on-windows" hreflang="en">详细情况</a>（英文）。</li>
+<li><strong>Windows 是实验性支持。</strong>可以排队、暂停，也可以限制 CPU 和内存。hook 只处理简单的 PowerShell 命令，有些功能还没有。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md#does-it-run-on-windows" hreflang="en">详细情况</a>（英文）。</li>
 <li><strong>项目还很新。</strong>2026 年 12 月首次发布，只有一位维护者。命令输出和文档目前都是英文。</li>
 </ul>
 
@@ -156,7 +157,7 @@ loadcap uninstall
 brew uninstall loadcap</code></pre></div>
 <p>第一行删除写进 Codex、Claude Code 和 Gemini CLI 的规则和 hook，第二行删除登录时自动启动的服务。Cursor 的规则要在每个项目里用 <code>loadcap agents uninstall --cursor .</code> 删除。不是用 Homebrew 安装的，最后一行换成 <code>pipx uninstall loadcap</code> 或 <code>uv tool uninstall loadcap</code>。</p>
 
-<p class="meta">本页对应 loadcap 0.5.1，由 AI 协助撰写。发现错误或不通顺的地方，请<a href="https://github.com/Ibrahem-al/loadcap/issues">告诉我们</a>。更多内容见<a href="/loadcap/" hreflang="en">英文网站</a>。</p>
+<p class="meta">本页对应 loadcap 0.6.0，由 AI 协助撰写。发现错误或不通顺的地方，请<a href="https://github.com/Ibrahem-al/loadcap/issues">告诉我们</a>。更多内容见<a href="/loadcap/" hreflang="en">英文网站</a>。</p>
 </div>
 </div>
 </article></main>

@@ -27,10 +27,12 @@ def test_the_picture_is_what_the_recording_gives(name, colours):
 
 def test_every_line_of_a_terminal_was_printed():
     svg = demo.render(REC, demo.LIGHT)
-    printed = " ".join(" ".join("$ " + p["command"] + " " + "".join(t for _, t in p["output"]) for p in REC["panes"]).split())
+    printed = " ".join(" ".join("$ " + p["command"] + " " + "".join(t for _, t in p["output"]) for p in [REC["you"]] + REC["panes"]).split())
     lines = [html.unescape(re.sub("<[^>]+>", "", x)) for x in re.findall(r'<text class="(?:cmd|wait|own|out)".*?</text>', svg)]
     assert len(lines) > 8
-    for line in lines:
+    waits = " ".join(html.unescape(re.sub("<[^>]+>", "", x)) for x in re.findall(r'<text class="wait".*?</text>', svg))
+    assert waits.count(" ... ") == 1        # (the middle of this message is left out)
+    for line in [x for x in lines if x not in waits] + waits.split(" ... "):
         assert " ".join(line.split()) in printed
 
 
@@ -43,7 +45,26 @@ def test_a_job_waits_and_then_runs_on_cores_that_were_given_back():
         assert p["queued"] < min(q["released"] for q in REC["panes"]) <= p["granted"]
 
 
+def test_three_agents_and_the_whole_story_within_ten_seconds():
+    panes = demo.from_the_first_agent(REC)["panes"]
+    third = panes[2]
+    assert len(panes) == 3 and [p["queued"] is None for p in panes] == [True, True, False]
+    assert third["queued"] < 3 and third["granted"] - third["queued"] > 3 and third["ended"] < 10
+
+
 def test_the_website_leaves_the_right_room_for_it():
     size = 'width="%s" height="%s"' % re.search(r'viewBox="0 0 (\d+) (\d+)"', demo.render(REC, demo.LIGHT)).groups()
     page = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
     assert 'src="/loadcap/assets/readme-demo-light.svg" ' + size in page
+
+
+def test_both_pictures_link_to_the_recorded_commands_and_wait_message():
+    target = "docs/worktrees.md#the-build-in-the-demo"
+    for page in (ROOT / "README.md", ROOT / "site" / "index.html"):
+        assert target in page.read_text(encoding="utf-8")
+    text = (ROOT / "docs" / "worktrees.md").read_text(encoding="utf-8")
+    for pane in [REC["you"]] + REC["panes"]:
+        assert pane["command"] in text
+        if pane.get("queued") is not None:
+            message = next(line for _, output in pane["output"] for line in output.splitlines() if "loadcap run: queued" in line)
+            assert message in " ".join(text.split())

@@ -143,7 +143,8 @@ npx next dev</code></pre></div>
 <p>The same folder always gets the same number between 3000 and 3999. Two folders can end up with the same one, but then <code>next dev</code> stops with an error instead of moving. For Vite, use <code>npx vite --port $PORT --strictPort</code>. Next.js <a href="https://nextjs.org/docs/app/api-reference/cli/next">does not read <code>PORT</code> from <code>.env</code></a>, so set it in the shell.</p>
 <p>To see which worktree owns a port, ask for the process and then for its folder:</p>
 <div class="code"><pre tabindex="0"><code>lsof -nP -iTCP:3000 -sTCP:LISTEN
-lsof -a -d cwd -p 12345   # with the PID from the first command</code></pre></div>
+lsof -a -d cwd -p 12345</code></pre></div>
+<p>Put the PID from the first line in place of <code>12345</code>.</p>
 
 <h3>Docker Compose and databases</h3>
 <p>Compose names a project after <a href="https://docs.docker.com/compose/how-tos/project-name/">the folder of its file</a>. Worktrees with different folder names therefore get separate containers, but a fixed port still collides: <code>port is already allocated</code>. Make the port a variable in <code>compose.yml</code>:</p>
@@ -163,15 +164,16 @@ lsof -a -d cwd -p 12345   # with the PID from the first command</code></pre></di
 <h2 id="clean-up">Clean up</h2>
 <p>Worktrees with their packages and build output add up. Remove them with Git, not with <code>rm</code>:</p>
 <div class="code"><pre tabindex="0"><code>git worktree remove ../app-login
-git branch -d login      # the branch stays until you delete it
-git worktree prune       # forgets folders that were deleted by hand</code></pre></div>
+git branch -d login
+git worktree prune</code></pre></div>
+<p>The branch stays until you delete it, as the second line does. The third makes Git forget folders that were deleted by hand.</p>
 <p><code>remove</code> refuses if there are changed or untracked files. Look at them first, because adding <code class="flag">--force</code> deletes them. It does not warn about <em>ignored</em> files: a <code>.env</code> you edited there is deleted without a question. Copy it out first. <a href="/loadcap/git-worktrees-disk-space/">What you can safely delete when the disk is full</a>. On Ubuntu 26.04 and other new Linux systems, do not put worktrees in <code>/tmp</code>: <a href="/loadcap/tmp-in-ram-ubuntu-coding-agents/">it is in RAM and emptied at a restart</a>.</p>
 
 <section class="with">
 <h2 id="where-loadcap-fits">Where loadcap fits</h2>
-<p>It covers one row of the first table: CPU and memory. With <a href="/loadcap/">loadcap</a>, a build in any worktree waits until the cores and memory it asks for are free, and small jobs can still run side by side:</p>
+<p>With <a href="/loadcap/">loadcap</a>, a build in any worktree waits until the cores and memory it asks for are free, and small jobs can still run side by side:</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 --label "login" -- npm run build</code></pre></div>
-<p>It does not create worktrees or manage ports, packages or databases. With two agents and light builds, a lower worker count is enough.</p>
+<p>For a port, simulator or database that the worktrees must share, <code>loadcap run --slot test-db -- npm test</code> lets one run use it at a time. It does not create worktrees or install packages. With two agents and light builds, a lower worker count is enough.</p>
 </section>
 <p class="meta">Commands checked on 25 December 2026 with Git 2.56, Next.js 16.5, Vite 8.4, pnpm 12.30 and Docker 29.4 on Ubuntu. Git, npm, Next.js and Vite checked again on macOS 27.2 on 30 December. The notes on Claude Code, Codex and the Compose project name come from their documentation.</p>
 </div>

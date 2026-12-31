@@ -26,6 +26,7 @@ fan monitor and never asks a peer throttler. The runner also clears the job vari
 | `harness/test_relay_compat.py` | the real client against the relay code in `relay/`, served locally (needs node) |
 | `harness/harness_smoke_leak.py` | the smoke test never prints a token when a check fails |
 | `unit/` | CLI, agent rules installer, service files, start/stop safety, the sandbox queue and attacks on it, and `test_liveness.py`: the queue, the guard, pauses and stops on a simulated machine |
+| `order_sim.py` | by hand: the order of the queue, by age against agents that take turns, on many made-up mixes of jobs (`unit/test_order.py` runs a few) |
 | `codex_sandbox.py` | by hand only: `loadcap run` in the real sandbox of Codex CLI (needs `codex`; no login, no model) |
 
 `unit/liveness_sim.py` simulates a whole machine (processes, memory, clock) around the real coordinator and
@@ -35,6 +36,7 @@ one to its smallest case:
 ```bash
 python tests/unit/liveness_sim.py --seeds 0:200 --ticks 250
 python tests/unit/liveness_sim.py --seeds 17 --ticks 250 --shrink --log
+python tests/unit/liveness_sim.py --queue --seeds 0:200 --ticks 150      # who is next: slots, priorities, turns, rules
 ```
 
 Every suite runs on macOS and Linux. Checks of macOS-only mechanisms (background priority through

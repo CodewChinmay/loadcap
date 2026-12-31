@@ -1,733 +1,566 @@
 # loadcap architecture
 
-This document describes how loadcap is put together and how its parts behave. Every statement here is
-meant to be checkable in the code; file and function names are given so you can.
+For you if you want to change loadcap, or know what it does to your processes. Names of files and functions are given, so that you can check each statement in
+the code. How to use loadcap is in [run.md](run.md) and [control.md](control.md).
+
+**What it does to your processes, in short:**
+
+- `loadcap run` starts your command in a process group of its own, when there is room for it.
+- [Pause](#the-job-state-machine) stops that group where it is (SIGSTOP). Stop and Cancel end it: SIGTERM, 30 seconds later SIGKILL.
+- When memory runs short, the [guard](#the-swapram-guard) ends jobs, one after the other.
+- Under a CPU target or a fan limit (`loadcap cap`, `loadcap fan`), jobs [run in slices](#throttling-tiers): they stand still for up to half a second at a
+  time.
+- When `loadcap run` is killed, its command [is ended too](#when-loadcap-run-is-killed).
+- Programs that weren't started through loadcap get no signal from it. Two exceptions, both off until you use them: `loadcap leftovers --stop` and the setting
+  [`throttle_agent_duty`](#tier-3-children-of-coding-agent-clis). On macOS, busy commands of your agents move to background priority while jobs are slowed.
 
 ## Components
 
 ```
-                    you, your agents, Makefiles, npm scripts
-                                     |
-                 loadcap run / status / cap / fan / pause ...       training loops
-                         (loadcap/cli.py)                         (loadcap/client.py)
-                                     |                                   |
-                                     v      HTTP on 127.0.0.1:7777       v
-   +--------------------------------------------------------------------------------------+
-   | coordinator process  (loadcap/server.py -> loadcap/app.py, FastAPI + uvicorn)         |
-   |                                                                                      |
-   |   HTTP API + SSE (/stream)      background loops (fast 1-2 s, slow 5 s, relay 0.5 s)  |
-   |                \                     /                                               |
-   |                 Core  (loadcap/core/: scheduler, guard, throttle, fans, jobs, ...)     |
-   |                   |                                                                  |
-   |            SQLite WAL  ~/.loadcap/state.db                                           |
-   +------|-----------------|-----------------|-------------------------|-----------------+
-          |                 |                 |                         |
-   process groups     sleepwatch,        run/external_cap.json     optional relay
-   it launched        fanwatch (macOS)   (Tier 2, for other tools)  (relay/, off by default)
-   (signals)          Swift helpers                                 for cloud jobs and a
-                                                                    public snapshot
+   you, your agents, Makefiles                        training loops
+   loadcap run / status / limits / pause ...          loadcap/client.py
+                 |                                          |
+                 +---------- HTTP, 127.0.0.1:7777 ----------+
+                                    |
+   coordinator   server.py -> app.py (API, dashboard, loops) -> core/ (all decisions)
+                                    |
+        +---------------+-----------+-----------+-------------------+
+     signals to      state.db              sleepwatch, fanwatch   relay (optional,
+     its jobs        (SQLite)              (macOS helpers)        off by default)
 ```
 
-### CLI (`loadcap/cli.py`)
+There is one coordinator per port. It decides; `loadcap run` starts the command and stays its parent. Both are Python, the coordinator with FastAPI, uvicorn
+and psutil.
 
-The `loadcap` command. `loadcap run` registers a session, a job and a lease, waits while the lease is
-queued, starts the command with `start_new_session=True` (so the command is the leader of its own
-process group), reports that pid to the coordinator with `self_pid` and `self_pgid`, forwards SIGTERM,
-SIGINT and SIGHUP to the group (not SIGHUP if it is ignored, as with `nohup`), and releases the lease and ends its session when the command exits. It
-returns the command's exit code, or 122 when it ended the command [for its memory](#the-memory-limit-of-one-job). If the
-coordinator cannot be started, it runs the command directly (not with `--strict`: `loadcap/run_max_wait.py`, which also has
-`--max-wait`). Inside a command of
-another `loadcap run` it registers nothing and runs the command in the lease of that one (`loadcap/run_nested.py`).
-On macOS it also starts `caffeinate -i -w <pid>` so the machine does not idle-sleep while the command
-runs.
-
-Other commands: `status`, `sizes`, `cap`, `fan`, `pause`, `resume`, `stop`, `cancel`, `stop-after-save`, `leftovers`, `awake`,
-`doctor`, `init`, `install`, `uninstall`, `agents`, `mcp`, `start`, `shutdown`, `serve`. Run `loadcap <command> --help`.
-
-### Sandbox queue (`loadcap/sandbox_queue.py`)
-
-Used by `loadcap run` only, and only inside an agent's sandbox that blocks `127.0.0.1`. `Client.api` takes the place
-of the HTTP calls, so `cmd_run` is the same code in both cases. The coordinator owns an empty file,
-`run/sandbox-<port>/box`, which the sandbox can open for reading. The client sends a message by taking one-byte read
-locks on it, far beyond its end: the offsets are the bytes of the message. The coordinator lists them with `F_GETLK`,
-which also gives the pid of the process that holds each lock, from the kernel. It answers with a small file in the same
-folder. A client is there as long as its process is (pid and start time). With no client the coordinator asks the
-kernel one question every 0.5 s, which costs about a microsecond; an idle coordinator with and without it uses the same
-CPU time within the precision of the measurement (0.15 % of a core).
-
-`loadcap status` in there reads `status.json` in the same folder (`loadcap/sandbox_status.py`). The coordinator writes
-it when something in it has changed, at most once a second, and otherwise every 20 s, and removes it when it stops.
-The reader first checks the coordinator's lock on `box`, and shows nothing that is older than 60 s. Only when the
-request to `127.0.0.1` has failed inside a sandbox is the file read at all.
-
-### Leftovers
-
-`loadcap leftovers` (`loadcap/leftovers.py`; the programs it knows are in `loadcap/leftover_kinds.py`) runs in the CLI alone. It
-asks a running coordinator only which processes are its jobs.
-
-**Listed** is a process of this user whose parent has ended, so that launchd, process 1 or the user's systemd has it, and that is a
-known dev server, build watcher, headless browser, test run, type checker or MCP server, directly or below programs that only
-start others (`sh -c`, `npm run`, `npx`, `make`). An unknown program is not listed, whoever started it.
-
-**Never listed**: what launchd, systemd or `brew services` runs; what is in a terminal that is still open, or in tmux, screen or
-zellij; anything with an agent, a multiplexer or loadcap in its process tree; loadcap jobs (`LOADCAP_JOB_ID`); and
-children of a live agent session, also when their direct parent has ended: `CLAUDE_PID` in their environment still runs, or
-another process has the same session open.
-
-**Certain** (what `--stop` without an id takes) needs proof that the agent ended, and no sign against it:
-
-| Proof | |
-|---|---|
-| `CLAUDE_PID` in its environment | that process is gone, or the pid now belongs to a younger one |
-| another agent's variable (`CODEX_THREAD_ID`, `GEMINI_CLI`, ...) | no such agent that is older than the process still runs (for Cursor: neither the app nor its command) |
-| an MCP server | the pipe it reads from is closed at the other end (`lsof` on macOS, `/proc` and `ss` on Linux) |
-
-| Sign that makes it a "maybe" | |
-|---|---|
-| it ignores SIGHUP | started with `nohup` |
-| its output goes to a file or `/dev/null` | someone sent it to the background on purpose (Node undoes `nohup`, so this shows it). Not for browsers and MCP servers |
-| someone is connected to its port | an open browser tab, for example |
-| an agent is open in the same folder, above or below it | it may have taken over |
-| a script file runs it, or the browser has a window | |
-| it holds a program loadcap doesn't know, beside a known one or as what `npm start` runs (without a port) | it would be ended too, so it is named |
-| it is younger than 10 minutes | |
-| any of this can't be read | |
-
-Limits: a process whose agent app still runs but has closed the session (Codex keeps MCP servers of closed threads as its own
-children) is not listed, because from outside it looks like one in use. `disown` leaves no trace, so a dev server the user
-disowned in a terminal that was itself opened by an agent can look certain. What a loadcap job left behind is not listed.
-
-**Stopping.** An id is the pid and a hash of the process's birth. After the question everything is looked up and judged again;
-what is not the same any more is left alone. SIGTERM goes to a process group only if every member belongs to the leftover,
-otherwise to its processes one by one, each compared by pid and birth right before. After 8 seconds SIGKILL follows the same
-way. The report says what ended, what had to be forced and what still runs. Credentials in command lines are replaced with the rules
-of `core/scrub.py`; paths are shown, since nothing leaves the machine.
-
-### Doctor (`loadcap/doctor.py`, `loadcap/check.py`)
-
-`loadcap doctor` first looks at what is installed (`doctor.py`): it reads files and asks the coordinator, launchd or systemd.
-`check.py` then starts each agent's hook command and reads the agents' settings files, and starts two real `loadcap run`
-processes. `loadcap init` ends with that second half. Neither writes to a settings file. See [Check that it works](agent-integration.md#check-that-it-works).
-
-### Service (`loadcap/service.py`, `loadcap/install.py`)
-
-`loadcap install` creates the loadcap home folder (`logs/`, `run/`, `bin/`), compiles the macOS helpers
-with `swiftc` if it is available, and installs a background service without root:
-
-- macOS: a launchd user agent, `~/Library/LaunchAgents/dev.loadcap.coordinator.plist`, with
-  `KeepAlive`, `RunAtLoad` and `AbandonProcessGroup` (jobs the coordinator launched survive a
-  coordinator restart).
-- Linux: a systemd user unit, `~/.config/systemd/user/loadcap.service` (or under `$XDG_CONFIG_HOME`),
-  with `Restart=always` and `KillMode=process` for the same reason.
-
-- Windows: no service, but an entry in the user's `Run` registry key (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`)
-  that runs `bin/login.pyw` at login, which starts the coordinator as a detached process.
-
-The service is only installed for the default instance (port 7777, home `~/.loadcap`), and on Linux only when there
-is a systemd user session. Running `loadcap install` (or `init`) again restarts the coordinator, also when nothing in
-the service file changed: that is how an upgrade takes effect. Without a service, `loadcap start` (and `loadcap run`) start the coordinator as a detached process and record its
-pid in `run/coordinator.pid`. `loadcap shutdown` only signals a process it can identify as a loadcap
-coordinator owned by the same user.
-
-### Coordinator (`loadcap/server.py`, `loadcap/app.py`)
-
-One uvicorn process bound to `127.0.0.1` only, on `LOADCAP_PORT` (default 7777). `app.py` holds the
-HTTP routes (see [API.md](API.md)), the Server-Sent Events stream for the dashboard, the security
-middleware and the background loops:
-
-| Loop | Interval | What it does |
+| <a id="cli-loadcapclipy"></a>Part | Files in `loadcap/` | What it does |
 |---|---|---|
-| `loop_fast` | 1 s while a CPU cap or the fan limit is active, else 2 s | samples the machine (`sysmon.sample`), runs the guard, the fan limit and CPU cap, the scheduler; every 3rd round checks job processes, every 5th reaps leases, every 30th runs anomaly checks; detects wake by a wall-clock vs monotonic-clock gap |
-| `loop_broadcast` | 0.25 s | sends a fresh `state` event to connected dashboards when something changed |
-| `loop_slow` | 5 s | hourly housekeeping, relay control pushes and drains (only if a relay is configured), Kaggle re-pushes |
-| `loop_relay` | 0.5 s | pushes changed cloud-job control documents to the relay (only if configured) |
-| `loop_sleepwatch` | - | runs the sleep watcher, the `sleepwatch` helper (macOS) or `loadcap/sleepwatch.py` (Linux, with systemd-logind) |
-| `loop_fanwatch` | - | runs the fan monitor, the `fanwatch` helper (macOS) or `loadcap/hwmon.py` (Linux, if there is a sensor), and feeds its readings to the core |
+| Commands | `__main__.py`, `cli.py` | Larger ones have a file each: `limits_cmd.py`, `top.py`, `report.py`, `disk_cmd.py`, `slots_cmd.py`, `project_file.py`, `mcp_server.py` ... `loadcap status --line` is `status_line.py`, which loads nothing else, because shell prompts run it all the time. |
+| `loadcap run` | `run_cmd.py`, `run_*.py`, `job_memory.py`, `job_cgroup.py` | [The life of a job](#sessions-jobs-and-leases). |
+| <a id="coordinator-loadcapserverpy-loadcapapppy"></a>Coordinator | `server.py`, `app.py` | `server.py` takes the port first, so a second coordinator changes nothing. `app.py` has the [HTTP API](API.md), the live stream for the dashboard, and the loops. |
+| <a id="core-loadcapcore"></a>Decisions | `core/` | One class, `Core`, put together from one file per subject ([list](#where-to-change-what)). |
+| <a id="system-sampling-loadcapsysmonpy"></a>Measuring | `sysmon.py`, `hwmon.py` | [What is measured](#what-is-measured). |
+| Database | `db.py` | [Data storage](#data-storage). |
+| <a id="dashboard-web"></a>Dashboard | `web/`, built into `loadcap/dashboard/` | React. It uses the same API as everybody and gets the state over `/stream`. |
+| <a id="macos-helpers-loadcaphelpersswift"></a>macOS helpers | `helpers/*.swift` | `sleepwatch` tells the coordinator before sleep and after waking, `fanwatch` reads the fans. `loadcap install` builds them with `swiftc`; without it there is no warning before sleep and no fan limit. On Linux `sleepwatch.py` and `hwmon.py` do this. |
+| <a id="service-loadcapservicepy-loadcapinstallpy"></a>Service | `service.py`, `install.py` | Starts the coordinator at login and again after a crash: launchd on macOS, a systemd user unit on Linux. On Windows it only starts at login. Without a service, `loadcap start`, the first `loadcap run` or the agents' hook starts it; after `loadcap shutdown` the hook doesn't. |
+| <a id="doctor-loadcapdoctorpy-loadcapcheckpy"></a>Doctor | `doctor.py`, `check.py` | Checks the installation and shows two small jobs waiting for each other. |
+| <a id="training-client-loadcapclientpy"></a>Training client | `client.py` | One file for training loops: saves, pauses and resumes at a step ([guide](training-client.md)). |
+| <a id="agent-rules-loadcapagentspy-loadcapagents"></a>Agents | `agents.py`, `agent_hooks.py`, `agents/` | Rules and [hooks](#the-agents-hook) for coding agents ([guide](agent-integration.md)). |
+| <a id="relay-relay"></a>Relay | `relay/`, `core/relay.py` | A server that you may deploy to steer cloud jobs and publish a page ([guide](relay.md)). |
 
-The fan limit's SIGSTOP/SIGCONT slices run in a separate thread (`_throttle_run`), so a busy event loop
-can never leave a job stopped mid-slice.
+### Where to change what
 
-### Core (`loadcap/core/`)
-
-`Core` is assembled from one mixin per concern (see `loadcap/core/__init__.py`):
-
-| Module | Concern |
+| Subject | In `loadcap/core/` |
 |---|---|
-| `config.py` | paths, port, instance isolation, default settings, timing constants |
-| `scrub.py` | scrubbing of anything that may leave the machine |
-| `procs.py` | process identity (pid plus creation time), process groups, priority, memory footprint, peer throttler, agent-child discovery, external cap file |
-| `validate.py` | input validation for API records |
-| `base.py` | `CoreBase`: database handle, in-memory state, settings, events, outbox |
-| `sessions.py` | sessions, heartbeats, inbox |
-| `records.py` | tabs, ideas, plans, metrics and other records shown on the dashboard |
-| `jobs.py` | jobs, liveness, signal authority, pause / stop / resume, cancel |
-| `relaunch.py` | relaunching jobs, Kaggle re-pushes, startup adoption |
-| `progress.py` | state and progress reports, resume checks, relay drains, silent jobs |
-| `sleep.py` | sleep and wake |
-| `scheduler.py` | leases, admission, queue, reaping, housekeeping |
-| `learned.py` | sizes learned from a command's earlier runs, and fitting a guessed lease to the machine |
-| `waiting.py` | what a queued lease waits for (`GET /leases`) |
-| `places.py` | places in the queue kept for `loadcap run --max-wait` |
-| `alone.py` | starting a job that fits only without the RAM headroom, when nothing of loadcap's runs |
-| `over_use.py` | whom the guard asks to stop first |
-| `guard.py` | swap/RAM guard and stop escalation (the SIGTERM/SIGKILL gate) |
-| `fans.py` | fan limit and live CPU cap |
-| `throttle.py` | freezing, background priority, SIGSTOP/SIGCONT slices (the SIGSTOP/SIGCONT gate), watchdog |
-| `anomalies.py` | anomaly flags on metrics |
-| `snapshot.py` | dashboard state and the public snapshot |
-| `relay.py` | the optional relay |
+| Who starts, and when | `scheduler.py`, `waiting.py` (the reasons shown), `order.py`, `places.py`, `slots.py`, `disk.py`, `alone.py`, `when.py` (limits by situation) |
+| Jobs and their states | `jobs.py`, `records.py`, `sessions.py`, `paused.py`, `held.py` (paused before it started), `relaunch.py`, `progress.py`, `sleep.py`, `nested.py`, `unwaited.py` |
+| Memory | `guard.py`, `over_use.py` (which job to stop), `real_use.py`, `learned.py` (sizes from earlier runs) |
+| Slowing | `throttle.py`, `fans.py`, `job_limits.py` (the CPU limit of one job) |
+| Settings | `settings_table.py` (every setting), `config.py` (paths and times), `limits_lock.py` |
+| What is shown | `snapshot.py`, `anomalies.py`, `scrub.py` (takes secrets out) |
+| Processes and input | `procs.py`, `validate.py` |
 
-### System sampling (`loadcap/sysmon.py`)
+`run_*.py` beside it, by name: sizes, memory, limits, waiting, `--max-wait` and `--strict`, nested runs, CI, a coordinator that goes away, ends that couldn't
+be told, and the guard process.
 
-CPU and RAM come from psutil everywhere. Swap: `sysctlbyname("vm.swapusage")` on macOS, psutil on Linux.
-Memory pressure: `kern.memorystatus_vm_pressure_level` on macOS, PSI (`/proc/pressure/memory`) on Linux
-when the kernel provides it. GPU utilisation: Apple GPUs via `ioreg` on macOS, the highest AMD GPU busy percentage
-from sysfs or NVIDIA utilisation from `nvidia-smi` on Linux, and `None` if unavailable.
-On macOS the sample also says how memory is divided up (`host_statistics64`: free, file cache, programs), for admission.
+**The loops** (`app.py`). The fast loop goes round every 2 seconds, every second while a CPU target, the fan limit or a job's own CPU limit has work: it
+measures, runs the guard, sets the slices and starts what fits. Every third round it looks whether the jobs' processes still live. While commands run,
+another loop looks twice a second whether a `loadcap run` was killed and all of its command has ended too: its place goes to the next one then. Others send
+the state to an open dashboard (at most four times a second), do housekeeping, follow the helpers, and answer the [sandbox queue](#sandbox-queue).
 
-### Dashboard (`web/`)
+### The agents' hook
 
-A React app built with Vite into `loadcap/dashboard/` (it ships inside the wheel) and served by the
-coordinator at `/`. It loads `GET /state` and then follows `GET /stream` (SSE): a full `state` event on
-connect and after changes, and a `sys` event with machine, guard, fan and CPU-cap numbers every loop.
-A second build (`npm run build:public`) produces the read-only page for the optional relay; a check
-script (`npm run check:public`) fails if any control endpoint or local-only setting leaks into it.
+An agent runs the hook before each shell command. The hook puts `loadcap run -- ` in front of heavy ones, with the full path, and leaves the rest alone
+([examples and exceptions](agent-integration.md#what-the-hook-does)). A variable moves behind it: `PYTHONPATH=src pytest` becomes
+`loadcap run -- env PYTHONPATH=src pytest`.
 
-### macOS helpers (`loadcap/helpers/*.swift`)
+There are no sizes in the line, so a permission rule can name it exactly. `loadcap run` finds sizes and label itself, with the hook's own code (`heavy()` in
+`project_file.py`). Two cases still get the line with `--cpu`, `--ram` and `--label` in it: a coordinator from 0.5.1 or older that hasn't been restarted since
+the upgrade, and an ask or deny rule of yours that fits only that line.
 
-Compiled by `loadcap install` into `~/.loadcap/bin`. Both exit when the coordinator exits. Without them
-(no `swiftc`) the coordinator runs without sleep notifications and fan readings.
+In `loadcap/agents/hooks/`: `run.sh` finds a Python for `pre_tool_use.py` (Codex, Claude Code); `gemini.py` is for Gemini CLI, `other_agents.py` for the
+others. They share `shell_line.py` and `powershell_line.py` (reading a line), `heavy_programs.py` and `heavy_commands.py` (what is heavy),
+`permission_rules.py` (your rules) and `project_commands.py` (`.loadcap.json`). The hooks can't import loadcap: the agent may run them with any Python.
 
-- `sleepwatch` registers for system power notifications. On "will sleep" it calls `POST /system/sleep`
-  (which pauses Mac jobs and waits up to about 20 s for them to checkpoint), then allows sleep. On wake
-  it calls `POST /system/wake`.
-- `fanwatch` reads fan speeds from the SMC (read-only, no root) and the thermal state, and prints one
-  JSON line per interval (the coordinator starts it with `--interval 2`).
+<a id="shims-loadcapshimspy-loadcapshimsh-loadcapagentshooksshimpy"></a>
+**Shims** (`shims.py`, `shim.sh`) do the same for a program by its name in `PATH` ([guide](agent-integration.md#shims-for-everything-without-a-hook)). The
+shell script decides light calls itself and asks `agents/hooks/shim.py` about the rest. Then it becomes the real program or `loadcap run`.
 
-On Linux nothing is compiled. `loadcap/sleepwatch.py` does what `sleepwatch` does, through systemd-logind: `gdbus monitor` tells it
-of `PrepareForSleep`, and `systemd-inhibit` holds a `delay` lock until `POST /system/sleep` has answered. `loadcap/hwmon.py` prints the lines of `fanwatch` from `/sys/class/hwmon`, read only and
-without root; [the FAQ](faq.md) has its table of thermal states. It skips a device that sleeps, such as a graphics card:
-its fan stands still, and a read could wake it.
+### Sandbox queue
+<a id="sandbox-queue-loadcapsandbox_queuepy-sandbox_serverpy"></a>
 
-### Training client (`loadcap/client.py`)
+Codex's sandbox blocks `127.0.0.1`. There `loadcap run` talks to the coordinator through files (`sandbox_queue.py`, `sandbox_server.py`; not on Windows):
 
-A standard-library module (it uses `requests` if installed) that training loops call once per step. It
-checkpoints by compute time, restores exact state, and honours pause, stop and cancel. It works on the
-local machine and, through the optional relay, in Google Colab and Kaggle. See
-[training-client.md](training-client.md).
+1. The coordinator owns an empty file, `run/sandbox-<port>/box`, that the sandbox may open for reading.
+2. `loadcap run` takes one-byte read locks far beyond its end. The places of the locks are the message.
+3. The coordinator looks twice a second, and for a moment after each of a client's first ten messages up to a hundred times a second. The kernel tells it the locks and which process holds them, so no client can speak for another process.
+4. The answer is a small file in the same folder.
 
-### Agent rules (`loadcap/agents.py`, `loadcap/agents/`)
-
-`loadcap agents install` adds a short rules block (and, for Claude Code, a skill folder) to agent
-instruction files, so coding agents wrap heavy commands in `loadcap run` on their own. Opt-in. See
-[agent-integration.md](agent-integration.md).
-
-### Relay (`relay/`)
-
-Optional, self-hosted, off by default: serverless functions plus a Redis store. Cloud jobs read their
-control state from it and buffer their progress there; the coordinator pushes control documents and
-drains progress. It can also hold a read-only public snapshot that you publish by hand. See
-[relay.md](relay.md).
+Only what `loadcap run` needs can be asked this way (`FIELDS`), by at most 64 clients at once. `loadcap status` and `loadcap limits` read `status.json` there,
+and show nothing older than 60 seconds. `"sandbox_queue": false` in `config.json` turns it off. [What a sandboxed command can and can't do with
+it](SECURITY_REVIEW.md#the-sandbox-queue).
 
 ## Sessions, jobs and leases
 
-- A **session** is one agent or tool that uses the coordinator (`POST /sessions`). It has a priority
-  (1 = someone is waiting, 2 = normal, 3 = background) and must send heartbeats; after 120 s without one
-  it is marked `stale`. Commands, notes and changes for it wait in an outbox and are delivered with its
-  next heartbeat.
-- A **job** is one unit of work (`POST /jobs`) on a backend: `mac` (any local job, also on Linux),
-  `colab` or `kaggle`.
-- A **lease** is a reservation of CPU cores, RAM, a GPU slot and an estimated duration
-  (`POST /leases`). It is `granted`, `queued` or `refused`, and later `released`.
+- A **session** is somebody who asks: one `loadcap run`, an agent, a training loop. It sends a heartbeat.
+- A **job** is one command or training.
+- A **lease** is the cores, memory, GPU and slots that the job has, or waits for.
 
-`loadcap run` creates all three for you.
+**The life of `loadcap run -- npm run build`** (class `Run` in `run_cmd.py`):
 
-## The job state machine
+1. It registers a session and a job.
+2. It asks for a lease. The sizes come from the command line, `.loadcap.json`, [earlier runs](#sizes-nobody-declared-the-queue-and-release), or a first
+   guess. The lease is granted, queued or refused.
+3. While it is queued, `loadcap run` asks again and again, and prints the reason.
+4. Granted: it claims the job and starts the command as the leader of its own process group. On macOS `caffeinate` keeps the computer from going to sleep by
+   itself meanwhile.
+5. It tells the coordinator the process, and sends a heartbeat every 20 seconds. SIGTERM, SIGINT, SIGQUIT, SIGHUP and the size of the terminal go on to the
+   command.
+6. The command ends. `loadcap run` reports that, gives the lease back and returns the command's exit code, or 122 if it ended the command [for its
+   memory](#the-memory-limit-of-one-job).
 
-Each job has one state (`JOB_STATES` in `core/config.py`) and a `desired` state (`running` or `paused`)
-that clients read from their control document.
+What differs:
 
-| State | Meaning |
+- **Without a coordinator** `loadcap run` starts one. If that fails, the command runs without the queue; with `--strict` it doesn't run (exit code 69).
+- **Inside another job** the command runs in the lease of the outer one and is no job of its own (`run_nested.py`).
+- **Tests and linters whose last runs all took less than 10 seconds** start at once without a lease. Not with `--cpu`, `--ram`, `--gpu`, a slot, a wish for
+  disk space or a limit of their own.
+- **`client.py` in a training loop** does the same steps from inside the process. Pause and Stop then save a checkpoint first.
+
+### The job state machine
+
+A job is `running` (also while it waits in the queue), `pausing`, `paused`, `resuming`, `needs_relaunch` or `finished`.
+
+| What happens | Then |
 |---|---|
-| `running` | working |
-| `pausing` | asked to pause; waiting for the job to confirm (the training client saves first) |
-| `paused` | not running; `reason` says why; `exited` says whether its process is gone |
-| `resuming` | asked to resume; waiting for the job to confirm, or (Mac relaunch) waiting for admission with reason `waiting for resources` |
-| `needs_relaunch` | its process or runtime is gone and Resume must start it again |
-| `finished` | done for good; `end_reason` is `done`, `failed`, `cancelled`, `stopped`, `refused`, `not_started` or `unknown` |
+| Pause, sleep or the fan limit, on a `loadcap run` command | Its processes are frozen at once and stay in memory: `paused`. |
+| The same, on a job with `client.py` | `pausing`: it saves at its next step, then `paused`. If it doesn't confirm in 90 seconds, it is frozen, provided that loadcap [may signal it](#signal-authority-and-the-two-signal-gates). |
+| Pause while it waits | It is passed over until Resume, and then has its old place. |
+| Resume | Frozen processes go on. A job that has exited is [started again](#relaunch) or its session is told to do it. |
+| Stop | SIGTERM, SIGKILL 30 seconds later. A `loadcap run` command is then `finished` (`paused` if [relaunch](#relaunch) is on). A training is `paused`, to go on later from its last save. While it waits: it gives up its place. |
+| Cancel | The same, and `finished` in every case. |
+| `loadcap run` says how the command ended | `finished`: `done`, `failed`, `stopped`, `cancelled` ... |
+| The process has gone and nobody says how it ended | A `loadcap run` command: `finished`, "Result unknown". A training: `needs_relaunch`. |
 
-Main transitions (`core/jobs.py`, `core/progress.py`, `core/guard.py`):
+A paused job says who paused it, and that decides who lets it go on:
 
-| From | Event | To |
-|---|---|---|
-| `running` | Pause, and the job has a process that can confirm | `pausing`, then `paused` when it reports |
-| `running` | Pause of a process group the coordinator launched (reason `user` or `heat`) | `paused` at once: the group is frozen with SIGSTOP (no work lost; RAM stays held) |
-| `running` | Pause of a job with no process on record that never reported | `paused` at once; its session is told through the outbox |
-| `running` | Stop while its lease is still queued (its command has not started) | `paused` (reason `user`, `exited`): it gives up its place in the queue |
-| `pausing` | no confirmation after 90 s, and the coordinator may signal the process | `paused`, frozen in place |
-| `running` | Stop (`POST /jobs/{id}/stop`) | `pausing` with `exit_after_save`; if the coordinator may signal the job: SIGTERM at once, SIGKILL 30 s later if needed, then `paused` (reason `user`, `exited`, RAM and leases freed). Otherwise its session gets a `stop_job` command |
-| `running` | the process dies without saying so | `needs_relaunch` |
-| `running` | the command of a plain `loadcap run` ends and its `loadcap run` cannot say how | `finished` (`unknown`): it may have done its work, so nothing starts it again |
-| `paused` | Resume of a frozen job | `running` (SIGCONT) |
-| `paused` | Resume of a job whose process is still there | `resuming`, then `running` when it reports |
-| `paused` or `needs_relaunch` | Resume of an exited Mac job with a `resume_cmd` | `resuming` until admitted, then the coordinator launches `resume_cmd` as a new process group |
-| `paused` or `needs_relaunch` | Resume of a Colab job, or a job without `resume_cmd` | `needs_relaunch`, and a `relaunch` command to its session |
-| any but `finished` | the job reports `finished`, or Cancel completes | `finished` |
+| Reason | Goes on |
+|---|---|
+| `user` | only when you resume it |
+| `sleep` | after waking |
+| `heat` (fan limit) | when the fans have been quiet for 2 minutes, one job after the other |
+| `guard` | when you resume it. Pressed while memory is still short, Resume counts as soon as there is room. But a plain command that [the guard](#the-swapram-guard) has ended by then is over, unless [relaunch](#relaunch) is on: run it again |
+| `quota` (cloud) | when you resume it |
 
-**Ends while the coordinator is away.** `loadcap run` reports the end of its command. If nobody answers, it writes the
-result to `run/endings-<port>/<job_id>.json` (`run_endings.py`). The coordinator reads and removes these files at its start
-and before each look at the jobs. In a sandbox that cannot write to the loadcap home there is no such file, and the job
-ends as `unknown`.
+Your Pause goes before all others: a job that you paused stays paused after the computer wakes.
 
-Pause reasons (`PAUSE_REASONS`):
+**A paused job keeps its cores, memory and slots.** `loadcap status` says who waits for it. Pause doesn't free memory; Stop does. Neither reaches [work in a
+daemon](faq.md#what-do-pause-stop-and-cancel-reach) such as Docker's.
 
-| Reason | Set by | Resumed by |
-|---|---|---|
-| `user` | you (dashboard, CLI, API) | only you |
-| `sleep` | the machine going to sleep | the coordinator, on wake |
-| `guard` | the swap/RAM guard | you; a Resume pressed during a guard trip is kept and carried out when memory is free |
-| `quota` | a cloud job that ran out of quota | you |
-| `heat` | the fan limit, after slowing was not enough | the coordinator, when the fans are quiet again |
+<a id="relaunch"></a>
+**Relaunch.** The coordinator starts a job on this computer again (`resume_cmd`) only if you have set
+[`allow_relaunch`](configuration.md#relaunch-allow_relaunch), which is off by default. The job then waits in the queue like any other, with its old sizes and
+memory limit. For a Kaggle job, Resume pushes the notebook to your Kaggle account; that needs no setting.
 
-A user pause always wins: a user pause on a job paused for sleep or the guard changes its reason to
-`user`, so nothing resumes it automatically.
+### When `loadcap run` is killed
+
+An agent's time limit, `kill -9` or a closed app ends `loadcap run`, but not the command: that is in another process group. So a small `/bin/sh` waits beside
+each command, in a session of its own, on a pipe from `loadcap run` (`run_guard.py`). When the pipe closes without a word, the command's group gets SIGTERM,
+and SIGKILL 5 seconds later. The lease is given back, and the history says "its loadcap run was killed". On Windows the system does this.
+
+| Case | The command |
+|---|---|
+| `loadcap run` was killed, also while the job was paused or the coordinator away | ends |
+| `loadcap run ... &`, and the shell has ended | goes on: its `loadcap run` is still there |
+| After `nohup`, and a training with `client.py` | goes on, except in [a CI step](#in-a-step-of-a-ci-runner) |
+| A job that the coordinator has started again | goes on: it has no such process beside it |
+| No coordinator, or inside another job | is in the group of its `loadcap run`. It ends when the whole group is killed, not when only `loadcap run` is |
+
+### Jobs that nobody waits for
+
+After `nohup`, or when only the agent has ended, a command goes on and keeps its cores. Nothing ends it by itself, but `loadcap status`, `top` and
+`leftovers`, the dashboard and whoever waits behind it say so (`core/unwaited.py`):
+
+| Case | What is said |
+|---|---|
+| `loadcap run` was killed after `nohup`, the command goes on | its loadcap run is gone, so nobody gets its result |
+| The agent has ended, its `loadcap run` goes on | the agent that started it has ended |
+| It was sent to the background on purpose (`&`, `nohup`, `setsid`), runs in a terminal, or no agent started it | nothing, while its `loadcap run` is there |
+
+`loadcap cancel ID` ends it. An agent that ended by itself and left the command running looks the same as one that was killed: ask before you cancel. On
+Windows nothing is said.
+
+### In a step of a CI runner
+
+`run_ci.py` acts when a variable names the CI system, such as `GITHUB_ACTIONS` or `GITLAB_CI`. `CI` alone doesn't count.
+
+- A killed `loadcap run` ends its command also after `nohup`, and also a training.
+- `loadcap run` starts no coordinator, unless a service owns it: one started from a step would have the secrets of the step, and the runner would end it with
+  the step. `loadcap start` in a step does start one, with a cleaned environment.
+
+[How to set up several runners](ci-runners.md).
 
 ## Leases and admission
 
-`request_lease` and `_admit_` in `core/scheduler.py`, `_never_fits` in `core/relaunch.py`.
+`request_lease` and `schedule` in `core/scheduler.py` decide.
 
-A Mac lease is **refused** at once when the Mac backend is switched off, when `ram_gb` plus the RAM
-headroom is more than the machine's total RAM, when it asks for more cores than the machine has, or
-when it can never fit one of your caps (`max_cpu_cores`, `max_ram_gb`, `mac_gpu_slots` 0). A lease
-that is already queued is refused when a cap is lowered, or the headroom raised, so that it can never fit.
+The **headroom** is memory that loadcap keeps free (`ram_headroom_gb`; 15% of the memory by default, from 1.5 to 8 GB).
 
-Otherwise it is **queued** and granted when all of these hold:
+**Refused** is what can never start here: more cores than the machine has or `max_cpu_cores` allows, more memory than the machine has without the headroom or
+than `max_ram_gb` allows, a GPU when `mac_gpu_slots` is 0. The command isn't started, and `loadcap run` ends with exit code 1. This also happens to a job that
+waits already, when you lower a limit or raise the headroom so far that it can never start.
 
-- the guard is not tripped;
-- the fans are not over your limit;
-- fewer than `max_mac_jobs` Mac leases are granted (0 = no limit);
-- granted cores plus this lease stay within `max_cpu_cores` (0 = no limit) and within the machine's core count;
-- leased RAM plus this lease stays within `max_ram_gb` (0 = no limit);
-- `free RAM - RAM still promised to granted leases - ram_gb >= ram_headroom_gb` (15 % of the machine's RAM, 1.5 to 8 GB, by
-  default), or it [starts alone](#a-job-that-fits-only-without-the-headroom);
-- for a GPU lease, fewer than `mac_gpu_slots` granted Mac leases use the GPU.
+**Granted** when all of this holds, otherwise queued:
 
-**Free RAM** (`_ram_free`). On Linux it is `MemAvailable`. macOS has no such number. What is called "available" there is
-free plus inactive memory, and macOS keeps about half of all memory inactive, also memory that a running job uses. On a
-7 GB Mac, two jobs that held 3 GB lowered it by only 1.8 GB, and a third job was let in. So while jobs of ours run, free
-RAM is worked out from what the memory is used for:
+- the [guard](#the-swapram-guard) isn't stopping jobs, and the fans aren't over their limit;
+- fewer than `max_mac_jobs` jobs run;
+- the cores of all granted leases stay within the machine and `max_cpu_cores`, their memory within `max_ram_gb`;
+- **free memory − memory promised to running jobs − what this one asks ≥ headroom**;
+- a GPU, the [slots](#named-slots) and the disk space it asked for are free;
+- no [limit by situation](configuration.md#limits-by-situation) in force is stricter;
+- nobody with a better place [waits for the same](#held-back-taking-turns).
 
-```
-free pages + file cache + half of (memory of programs - footprint of our jobs)
-```
+Memory is measured again at the moment of the grant. *Promised* is what a running job asked for and doesn't use yet. *Free* is `MemAvailable` on Linux. macOS
+calls memory "available" that running programs still need, so while jobs run loadcap counts less there: free pages, file cache, and half of what programs
+other than its jobs hold.
 
-The file cache can always be given back, however big it is. What our jobs hold cannot. Of what other programs hold,
-about half is idle and gets compressed when memory is needed, which is also what "available" assumes. The result is never
-above "available" and never below "available" minus the footprint of our jobs. With no job of ours running it is
-"available" itself, so an idle Mac is judged as before. Measured on GitHub's `macos-26` runners (3 cores, 7 GB; GB):
+A lease reserves; it doesn't hold a command to its size. For that there are [limits of one job](#the-cpu-limit-of-one-job).
 
-| Our jobs hold | "available" | free RAM as used here | "available" before the jobs, minus what they hold |
-|---|---|---|---|
-| 1.5 | 3.0 | 3.0 | 3.2 |
-| 3.1 | 3.0 | 1.8 | 1.7 |
-| 4.6 | 2.6 | 0.8 | 0.2 |
-| 1.5, with 3 GB of file cache | 2.8 | 2.8 | 2.7 |
-| 3.1, with 3 GB of file cache | 2.8 | 1.9 | 1.2 |
-| 3.0 (one job) | 2.8 | 1.7 | 1.8 |
-| 3.7 (one job) | 2.6 | 1.2 | 1.1 |
+Colab and Kaggle leases without a GPU are granted. Those with a GPU wait for the reported number of GPUs and, on Kaggle, the reported weekly quota.
 
-The guard and the dashboard still use "available": with the lower number the guard would stop jobs it leaves alone now.
+### Held back, taking turns
 
-**RAM still promised:** free memory does not show RAM that a granted job has not allocated yet. So a
-granted lease keeps counting `ram_gb` minus what its processes already use, never below 0. What is
-measured is each process's private memory footprint (`proc_pid_rusage` on macOS, what Activity Monitor
-shows) or, where that cannot be read, its unique set size (USS); RSS is not used because shared pages
-would be counted once per worker. A lease whose job has nothing to measure (no pid, or no `job_id`)
-counts its full `ram_gb` until it is released.
+The order of the queue (`core/order.py`):
 
-**Guessed sizes** (`guessed` in the request; `fit_guess` in `core/learned.py`). `loadcap run` marks sizes it chose
-itself. They are cut to the machine and the caps instead of being refused. While such a lease waits,
-its `ram_gb` counts as no more than the memory there would be if all loadcap jobs ended (at least 2 GB; 1 GB if none runs), worked out
-again in every round and stored when the lease is granted. After 30 minutes at the front of the queue it asks for
-what is free then. Declared sizes are never changed.
+1. **Priority** of the session: 1 is for what somebody waits for, 2 is normal, 3 is background.
+2. Within a priority, **agents take turns**. First comes the agent that has waited longest since its last start, with its oldest job. So a newcomer waits for
+   what runs and at most one more of another agent's ten builds, not for all ten. `take_turns: false` turns this off.
+3. **Age.**
+
+**Nobody overtakes.** If the first one waits for 8 cores, a small job behind it waits too, even if it would fit. Otherwise a big job might never start.
+
+Passed over, until what they wait for is there, are only jobs that wait for something other than cores and memory: their own Resume, a slot, the GPU, disk
+space, or the end of a limit by situation. For the last, the others may go first for 10 minutes; after that, room is kept for it, unless it is by itself bigger than that
+limit allows. While no job of loadcap's runs, also one whose size is too much next to your other programs: the end of no job makes room for it.
+
+An agent is known by its conversation, by `--session`, or by its process. A job whose agent isn't known goes by age. `python tests/order_sim.py` plays mixes
+of jobs through the real scheduler.
+
+### Places that are kept
+
+A `loadcap run --max-wait` that gives up leaves the queue, but its place is kept for 10 minutes (`core/places.py`). When the same agent runs the same command
+in the same folder again, the request keeps its original arrival time. If another command from that agent started in the meantime,
+that start still counts as a turn within the same priority and backend. A kept place holds up nobody and survives a coordinator restart.
+
+### Named slots
+
+A slot is a name for something that only one job may use, or as many as you say: `--slot simulator`, `--slot db:2`
+([guide](run.md#slots-things-only-one-job-may-use)). A job gets all its slots together with its lease or none, so two jobs can't each hold half of what the
+other needs. A job waiting for a simulator can let a build that needs no simulator go first. The queue shows who is ahead for
+each slot right now. Another start can change whose turn it is. Slots are only names. Loadcap doesn't check whether a port is free.
 
 ### A job that fits only without the headroom
 
-`core/alone.py`. The headroom is there for what the machine and other jobs may need. But when no job of loadcap's is
-running, nothing will end and make room, and a job that needs nearly all free memory would wait forever. So the first
-Mac lease in the queue is granted below the headroom when all of this has been so for 30 s without a break:
+With 8 GB kept free, a job of 12 GB doesn't start on a computer that has 18 GB free. It would wait for ever if nothing else ran. So the first in the queue may
+use part of the headroom (`core/alone.py`), when
 
-- everything else in the list above holds: the caps, the cores, the fans, the guard;
-- no Mac lease is granted and no job of loadcap's has a process here (those that wait in the queue do not count);
-- free RAM covers `ram_gb`, and a reserve stays free next to it: a fifth of the headroom, and all of what you set it above
-  the default (a raised headroom is a wish, not a precaution);
-- memory pressure is normal, and the guard has not stopped a job within the last 10 minutes.
+- no job of loadcap's runs, and that for 30 seconds;
+- a fifth of the headroom stays free, plus what you have set above the default;
+- the system reports normal memory pressure, and the guard hasn't stopped a job in the last 10 minutes.
 
-The 30 s count again for every such job, and are measured with nothing of loadcap's running. So jobs do not start this
-way one after another while other programs use up the memory. `leases.alone` keeps how much is expected to stay free. While
-the job runs:
+`loadcap status` says `runs below the RAM headroom`. Nothing else starts beside it, and the guard acts for it at half of what stays free.
 
-- nothing else is let in until there is room for it next to the headroom (the ordinary rule);
-- the guard's limit for free RAM is half of `alone` instead of the headroom, so that the job is not stopped for being
-  there. Swap growth and critical pressure trip the guard as always;
-- `loadcap run` says so in one line.
-
-When free RAM does not cover the job either, the queue's reason says that waiting is unlikely to help, and what to change.
-A guessed size that was cut to fit next to the headroom is granted at once, with `alone` set to what the size before the
-cut would leave, but at least the reserve, unless earlier runs of the command are known to have used more than there is. A size that can never fit (more than the machine's RAM
-minus the headroom) is still refused.
+A command with a [guessed size](#sizes-nobody-declared-the-queue-and-release) that is cut to what is free starts without these conditions. If it
+then needs more than it got, it may use the headroom in the same way, unless earlier runs used more than there is.
 
 ### Sizes nobody declared, the queue, and release
 
-**Learned sizes.** The fast loop reads the footprint of each `loadcap run` job at most every 5 s, and less often when
-reading is slow (at most 0.5 % of the time per job). Samples stay in memory; the table `command_sizes` is written once,
-when the job finishes. A coordinator restart during a run loses that run's measurement.
+**Learned sizes** (`core/learned.py`). When a job ends, loadcap stores how much memory it used at most and how many cores on average, under a hash of the
+project and the command. [Which runs count, and what the next one asks for](run.md#sizes-learned-from-earlier-runs).
 
-The queue is ordered by session priority, then age, per backend, with no overtaking: a queued lease that
-does not fit holds up the leases behind it on the same backend.
+A size that loadcap guessed or learned gives way: it is cut to what the machine and your limits allow, and after 30 minutes at the head of the queue to what
+is free. **A size that you declared is never changed.**
 
-#### Places that are kept
+**A lease ends** when
 
-`core/places.py`. A `loadcap run --max-wait` that gives up calls `POST /leases/{id}/leave`. If the lease was granted just
-then, the command runs. Otherwise its lease and its job end, and a note stays behind for 10 minutes (`PLACE_KEEP_S`):
-which command it was, and since when it had waited. When the same command asks for a lease again, the note is used up and
-the new lease gets the old `created_at`, which is what the queue is sorted by. A note is not a lease: it holds up nobody.
-Notes are in the database (`kv`), at most 100, so they survive a restart.
+- its job ends, is stopped or cancelled;
+- its session has sent no heartbeat for 120 seconds and the process has gone. This waits for 3 minutes after the computer woke;
+- its `loadcap run` was killed before it started the command: after about 15 seconds.
 
-Two agents may run the same command in the same folder. `loadcap run` sends a hash of the command, the folder and the
-agent's session id. Where the environment has no such id, and for every client of the sandbox queue, the hash is not
-enough: the nearest ancestor of the process that gave up that still lives must also be an ancestor of the one that comes
-back.
+It stays while a `loadcap run` inside the job goes on in the background. A job in a container whose processes the coordinator can't see is over after 10
+minutes without a word.
 
-Colab and Kaggle leases without a GPU are granted. GPU leases respect a reported `gpu_count` (0 = no GPU,
-not reported = no limit) and, on Kaggle, the reported weekly quota minus what granted GPU leases still
-expect to use.
+## What is measured
 
-**Release.** A lease is released by `DELETE /leases/{id}`, when its job finishes, exits, is stopped or
-cancelled, or by the reaper: a session that sent no heartbeat for 120 s loses its leases, except a
-granted lease whose job is still alive (it reported within 120 s, or its process verifiably exists). The
-reaper does nothing for `wake_grace_s` (default 180 s) after a wake. A `loadcap run` that was killed before it had
-started its command loses its lease within about 15 s, also in a session that lives on: `POST /jobs` says which process
-waits (`loadcap/process_id.py`), and `_reap_waiters` in `core/jobs.py` looks whether it has verifiably ended. One that
-is stopped (Ctrl-Z) or slept through the night has not, and a clock change makes no difference.
+`sysmon.py` for the machine, `core/real_use.py`, `core/over_use.py` and `core/procs.py` for the jobs.
+
+| What | From |
+|---|---|
+| CPU and memory | psutil. In a Linux container its own memory limit counts. |
+| Memory pressure | the kernel's level on macOS, PSI on Linux, the low-memory notice on Windows |
+| Swap | the system's count |
+| Fans | `fanwatch` on macOS, hwmon on Linux |
+| GPU | the I/O registry for Apple GPUs. On Linux the busiest AMD (sysfs) or NVIDIA card (`nvidia-smi`), asked in a thread of its own because that can take seconds. Cards that sleep are left asleep. |
+| Battery, and whether somebody is there | only when a limit by situation asks for it |
+
+### What running jobs really use
+
+Memory is measured per job, at most every 5 seconds: the footprint on macOS, which has GPU memory in it, and the memory a process has for itself (USS)
+elsewhere. CPU is the average of the last 30 seconds, with the time of short processes that have ended.
+
+A job is its process group and what that started in other groups. **Not seen** is work that a daemon does for it: `docker build`, Gradle, Bazel. The queue
+then goes by what the job asked for.
+
+A job that uses more than twice what it asked for, and at least 4 GB more, is flagged once. `loadcap run` and its agent get the message; nothing is stopped
+for that.
 
 ## The swap/RAM guard
 
-`guard_tick` in `core/guard.py`, called on every fast-loop sample.
+The scheduler can be wrong: a job may take more than it asked for, or another program may grow. `guard_tick` in `core/guard.py` looks at each measurement. The
+guard acts after 2 bad ones in a row:
 
-**Trip conditions** (any of):
+- free memory is below the headroom, or
+- the system reports critical memory pressure, or
+- swap has grown by more than 64 MB (`swap_growth_mb`) **and** memory is short: raised pressure, or free memory hardly above the headroom.
 
-- available RAM below `ram_headroom_gb` (below half of `alone` while a job [runs alone](#a-job-that-fits-only-without-the-headroom));
-- `guard_mode: growth` (default): swap grew more than `swap_growth_mb` (default 64 MB) above a
-  baseline, and memory is short: the system reports raised pressure (`warn` or `critical`), or available RAM is below
-  the headroom plus the margin (a quarter of the headroom, at most 1 GB);
-- `guard_mode: strict`: any swap in use;
-- memory pressure `critical`.
+With `guard_mode: strict` any swap in use is enough. On Windows swap doesn't count. On a Linux without PSI, heavy swapping isn't noticed while `MemAvailable`
+stays high.
 
-On Windows, swap use doesn't trip it (`SWAP_GROWS_WHEN_SHORT` in `windows.py`): Windows always has something in its page
-file, and moves more there with plenty of RAM free. Free RAM and critical pressure decide.
+**Then nothing new starts, and jobs are stopped one at a time:**
 
-**Why growth alone doesn't count.** macOS and Linux move memory that nobody uses into swap with many GB free. Stopping
-a job then helps nobody. When memory really runs out, one of the two signs is there as well:
+1. The job is asked to save and stop. A training does that. A plain command doesn't notice.
+2. After 45 seconds, if memory is still short: SIGTERM.
+3. 60 seconds later: SIGKILL.
+4. The next job is asked only when this one has gone, or is still there 10 seconds after SIGKILL.
 
-- *Pressure*, also when "available" looks high: on macOS that number can include memory of running programs, and the
-  compressor may be busy; on Linux it includes file cache that programs may need all the time.
-- *Little RAM*, where nothing reports pressure: Linux without PSI. There, a machine that swaps heavily while `MemAvailable`
-  stays high is not noticed. With `ram_headroom_gb` 0, only pressure makes swap growth count.
+A plain command is over then: [run it again later](run.md#how-a-run-can-end). A job that loadcap
+[may not signal](#signal-authority-and-the-two-signal-gates) gets no signal: its session is told to stop it.
 
-**The baseline** is the lowest swap use seen since the coordinator started, and it follows the swap use one to two minutes later while memory
-isn't short. So memory put away hours ago isn't taken for growth when RAM gets little. While memory is short it stays, and slow growth adds up.
+The queue opens again when three measurements in a row show free memory a little above the headroom (a quarter of it more, at most 1 GB), or when the pressure
+or swap that caused it is over. If other programs use the memory and no job of loadcap's has run for a minute, there is nothing to stop. The guard then only
+watches, and a job starts if it fits.
 
-It trips after 2 bad samples in a row. Samples in which swap has grown count from the first on, so when RAM runs out or pressure
-rises after that, one more is enough. A trip that involved free RAM ends only after 3 samples in a row with free RAM at least headroom +
-margin; so does one while swap is above the baseline, which then moves up. Any other trip ends with its cause.
-
-The margin was 1 GB for every machine until 0.5.0. One of 8 GB keeps 1.5 GB free, and with a browser open it may never have 2.5 GB free
-again: its queue could stay closed. Now it opens at 1.9 GB, one of 16 GB at 3 GB, and from 27 GB of RAM on nothing has changed.
-
-When free RAM is the only trouble and no job of loadcap's has been there for 60 s, other programs hold the memory and
-there is nothing to stop. The guard then only watches (`watch`) instead of keeping the queue closed for as long as they
-run; admission looks at the free RAM itself. Not within 10 minutes after the guard last stopped a job.
-
-**While tripped:** no Mac lease is granted. On each bad sample, if no job is currently being waited on,
-the guard picks one job among Mac jobs with a live process, and Mac jobs that may be running without a
-verified process, that has not been asked yet in this trip ([whom it asks first](#whom-the-guard-asks-first)).
-It asks that job to save and stop (`request_pause(reason="guard", exit_after_save=True)`) and waits for it
-before choosing another.
-
-**Escalation**, one stop request per job, bound to a generation number and to the exact process
-(pid and creation time) the coordinator may signal at that moment:
-
-1. 45 s (`GUARD_GRACE_S`) for the job to save and exit (the training client saves at its next step);
-2. then SIGTERM, but only through the signal gate described below;
-3. 60 s (`GUARD_TERM_GRACE_S`) later, SIGKILL through the same gate;
-4. a process still there 10 s after SIGKILL is given up on.
-
-A job the coordinator has no authority to signal is never signalled: its session gets a `stop_job`
-command through the outbox instead (at once if the job has no process on record). If that session has
-gone quiet for 10 minutes, the job is flagged `unconfirmed` and the guard stops waiting for it.
-
-While memory stays short in growth mode, the swap baseline is moved up to the current value only once the job it acted on is
-really gone, or when there is no Mac job left that could be stopped (otherwise the guard would stay
-tripped, because swap rarely shrinks).
+**When memory runs out faster than that,** Linux itself kills a process, without swap often within seconds. `loadcap run` gives its command an `oom_score_adj` of
+500, so that it is mostly one of the job's and not your editor or the coordinator, and says so when it was the command. macOS and Windows have no such setting.
 
 ### Whom the guard asks first
 
 `guard_choice` in `core/over_use.py`:
 
-1. Jobs that use far more memory than they asked for: half as much again, and at least a sixteenth of the machine's memory
-   more (4 GB of 64 GB, never under 1 GB). The biggest excess first, whatever the priority. The guard's event names the reason:
-   `it asked for 4 GB, uses 65 GB`.
-2. Then the lowest priority, newest first.
+1. **Whoever uses far more than it asked for:** half as much again, and at least a sixteenth of the computer's memory more (4 GB of 64). The biggest excess
+   first, whatever its priority.
+2. **Then the lowest priority, the newest first.** Jobs that hold next to nothing are passed over while one holds much.
 
-What a job uses is measured at that moment. On macOS that is the footprint, which has GPU memory in it (`ps` doesn't show that)
-but counts memory that processes share once in each of them. So there a job is in 1 only when one of its processes alone uses
-that much. What it asked for is its lease, also when loadcap guessed or learned the size; without one, the leases of its session
-that name no job, then what it said when it was registered, else nothing. A job that can't be measured is never in 1, and memory
-that a daemon uses for a job (`docker build`) isn't seen.
+`loadcap status` gives the reason: `it asked for 4 GB, uses 65 GB`. So a true `--ram` protects your job, and one that is too low makes it the first to go.
+
+- A job whose work a daemon does, or that can't be measured, is never in 1 and never passed over in 2.
+- A paused job holds its memory, so it can be asked and ended too, also one that you paused. Only a frozen job without a command to start it again isn't
+  stopped, but flagged. (A `loadcap run` job always has one, also with [relaunch](#relaunch) off.)
+
+## The CPU limit of one job
+
+`--max-cpu` ([guide](run.md#a-cpu-limit)). Who holds it:
+
+| Where | How |
+|---|---|
+| Linux with a systemd scope of the job's own and the cgroup controller `cpu` | the kernel (`cpu.max`), also without the coordinator |
+| Windows | the kernel, from the first moment (`loadcap run` sets it) and as long as the coordinator runs |
+| macOS, and Linux without those | the coordinator stops and continues the job (`core/job_limits.py`) |
+
+With stops, the job runs for up to 0.1 seconds and then stands still until its average is back at the limit, never for more than half a second. What it used
+too much is made up for, up to one second's worth. A job below its limit is never stopped. When a limit can't be held, `loadcap status` says why.
 
 ## The memory limit of one job
 
-`loadcap run --max-ram` ([what it does for the user](agent-integration.md#a-hard-memory-limit)). The coordinator has no part in it: it samples every
-few seconds, and may be down, slow or restarting just when memory runs out. It is only told the result (`memory_limit_gb`).
+`--max-ram` ([guide](run.md#a-hard-memory-limit)) works without the coordinator, because that may be slow just when memory runs out. Above the limit the job
+is ended with all its processes, at once and with SIGKILL.
 
-**The watcher** (`loadcap/job_memory.py`, started by `Watch` in `loadcap/run_memory.py`) is a small process in a session of its own, so
-Ctrl-Z, Ctrl-C or a kill of `loadcap run` do not reach it. It must say that it can measure before the command starts. If somebody kills
-it, `loadcap run` starts another one. About 11 MB, 0.1 s at the start, and 2 to 7 % of one core beside a job with nine processes.
+| Where | How |
+|---|---|
+| Linux with cgroup v2 and a systemd scope of the job's own | the kernel, without swap (`run_memory.py`) |
+| Windows | the kernel, through the job object |
+| macOS, and Linux without those | a small watcher process (`job_memory.py`) looks every 5 to 250 milliseconds, more often near the limit. A job may be above it for that long. |
 
-- *When it looks.* After the time a job that grows by 40 GB/s would need to the limit, between 5 and 250 ms, and at least 8 times as
-  long as the last look took.
-- *Who is in the job.* A process whose parent is in it, or that is in a process group or session a process of the job began. Once
-  in, always in, whoever its parent is later. A group or session whose last process has ended is forgotten: its number may
-  come back as somebody else's. It works without the process table of `sysctl`, which Codex's sandbox on macOS does not allow.
-- *What they use.* On macOS the footprint the rest of loadcap uses. It counts a page that several processes share once in each of them, so
-  when the sum is over the limit and no process is by itself, the shared objects are looked up (`PROC_PIDREGIONPATHINFO`) and
-  counted once. On Linux `RssAnon + RssShmem + VmSwap`, and when that is over the limit, the proportional share (`smaps_rollup`). The unique set
-  size loadcap shows on Linux would miss what a job's own processes share, and swap.
-- *When a count is trusted.* Processes come and go while they are counted, and a worker that ends at the wrong moment has its full
-  footprint but no shared objects any more. So what has ended, has become another program or has another start time at the end
-  of a count is left out, and a job is ended only when a second count, made at once, finds it over the limit too. (One process
-  that is over the limit by itself needs no such count: its own number is read twice.)
-- *How it ends the job.* SIGSTOP to every process until no new one turns up, then SIGKILL, each only to the same process (pid and start
-  time) that was seen in the job. A coordinator that was started from inside the job is left out.
+Processes that moved to another group or session count too. If the watcher is killed, `loadcap run` starts another one.
 
-**The kernel** (`Scope` in `loadcap/run_memory.py`) does it on Linux when there is cgroup v2 and a systemd user session. The command's
-process waits at a gate, before it becomes the command, until systemd has put it into a transient scope (`StartTransientUnit` with
-`Delegate`, over `busctl`) and `memory.max`, `memory.swap.max` = 0 and `memory.oom.group` = 1 are set and read back on a cgroup in it. The gate is
-the same process, so pid, terminal, environment and error messages stay as they are. A second cgroup in the scope holds a process that
-does nothing, so that `memory.events` can still be read when the job is gone. If anything of this does not work, the watcher is used.
-Inside another job with such a scope it always is: a new scope would leave the outer limit. A cgroup that was delegated without
-systemd is not used. Like everything in a systemd user session, the scope ends when you log out, unless lingering is on (`loginctl enable-linger`).
+On Linux, `loadcap run` asks the user's systemd for a scope only if moving the command there would keep the CPU and memory limits
+around it (`job_cgroup.py`). Otherwise the watcher holds the memory limit and the coordinator holds the CPU limit.
 
-## Signal authority and the two signal gates
+**After you log out**, systemd ends what it runs for you: loadcap's service, and the scopes. But it waits until nothing of your login runs any more, and a
+`loadcap run` in tmux or behind `nohup` counts (read in the source of systemd 249, 255 and 257). Where `KillUserProcesses=yes` is set for logind, tmux and its commands
+end too. `loginctl enable-linger` keeps the service.
 
-The coordinator sends signals from exactly two functions. (`loadcap leftovers --stop` is not part of it: see [Leftovers](#leftovers).)
-
-**Authority** (`_authority` in `core/jobs.py`) exists in two cases only:
-
-- `("group", pgid, start time)`: a process group this coordinator created for the job (a relaunch via
-  `launch_mac_job`, or a `loadcap run` child that reported itself with `self_pid` and `self_pgid` and is
-  verifiably the leader of its own group), and has tracked since. From inside a sandbox only a child of the
-  reporting process counts, by the kernel's word (see [SECURITY_REVIEW.md](SECURITY_REVIEW.md#the-sandbox-queue)).
-  Once the group was frozen or had its SIGTERM this also holds without the leader, for as long as a process that was in the
-  group at that moment (same pid and creation time) is still in it: the SIGKILL then reaches a worker that ignored
-  the SIGTERM;
-- `("pid", pid, start time)`: a pid the training client reported as its own (`self_pid: true`), still
-  matching the pid and creation time on record.
-
-Any other pid (registered by hand, reported by a session) is cooperative only.
-
-After a coordinator restart, `_adopt_running_jobs` re-adopts such groups and client pids from the
-database, but only when the pid still exists with exactly the recorded creation time, so a reused pid is
-never adopted. Stop requests go on after a restart too (`_stops_restore`): a Stop you pressed is carried
-out from its SIGTERM, one the guard had made is withdrawn if memory is fine, and is asked for again if not.
-
-**`_signal_job` (core/guard.py): SIGTERM and SIGKILL.** It re-reads the job and sends nothing unless the
-job is still asked to save and stop by this very request (same generation), the coordinator still has
-authority, and that authority is the same process the request was made for (same pid, same creation
-time). A group is signalled as a group; a client pid is signalled alone, never its group. It never
-signals pid 1 or lower, the coordinator itself, its parent or its own process group, and it refuses when
-no creation time was recorded. A process that was frozen gets SIGCONT right after SIGTERM so it can run
-its TERM handler.
-
-**`_throttle_signal` (core/throttle.py): SIGSTOP and SIGCONT only.** SIGSTOP goes out only if the pid
-is still the same process (creation time within 1 ms) or, for a group, if its leader is still the same
-process and members are left. SIGCONT is not checked that way: it goes to exactly what was stopped, so
-nothing stays stopped, unless another process has that pid by now. Only a paused job keeps processes frozen: whatever
-else happens to it, they are ended or continued. The same pid, parent and process-group exclusions apply. In addition:
-
-- a client-reported process, or a descendant of one, that has a controlling terminal (started by hand
-  in a shell) is never stopped: stopping it would hand the terminal back to the shell. It stays at
-  background priority instead. (A `loadcap run` command has no controlling terminal: it runs in a new
-  session.)
-- a process, or a group with a member, that somebody else has stopped is never sliced or continued;
-- processes in groups listed by a peer throttler (`LOADCAP_PEER_PIDS_CMD`) are left alone, and slicing
-  is suspended while that list is older than 60 s or could not be read;
-- the coordinator only continues processes it stopped itself, and only undoes background priority it
-  applied itself, or that a process inherited from one it applied it to (next section).
+`loadcap limits --job ID` changes both limits while the job runs. `loadcap run` gets a new memory limit through `run/limits-<port>/` (not on Windows).
 
 ## Throttling tiers
 
+What slows running jobs. Three controllers (`core/fans.py`); the strictest counts:
+
+| Controller | Aims at | Speed |
+|---|---|---|
+| `loadcap cap 40` | 40% for the whole computer: jobs get what other programs leave | down at once, up by 10% a second |
+| `loadcap cap 40 --jobs-only` | 40% for the jobs together | down at once, up by 10% a second |
+| `loadcap fan quiet` | fans below a speed | half speed after 6 seconds over it, then a step slower every 12 seconds. A step faster after 30 seconds well below it, or a minute just under it |
+
+**No job goes below a fifth of its time**, so a target may not be reached; `loadcap cap` says so. If the fans are still too fast after a minute at a fifth,
+the newest job of the lowest priority is paused, then one more every minute. No job starts while they are too fast. The fan limit doesn't control the fans,
+and is suspended after 30 minutes without readings.
+
 ### Tier 1: jobs started through loadcap
 
-Jobs the coordinator has authority over (process groups it launched, `loadcap run` commands, training
-client processes plus their descendants) can be:
+- **Slices:** in each 0.6 seconds the job runs for a part (75, 50, 35 or 20% under the fan limit) and is stopped for the rest.
+- **Background priority** (macOS, `taskpolicy -b`): the first step of the fan limit, before slices. `cap 40` uses it only for what is never stopped. The coordinator
+  remembers what it moved, and moves it back.
+- **On Windows** there are no slices: the system limits the CPU rate of each job.
 
-- **frozen** on Pause (SIGSTOP; coordinator-launched groups only, and the 90 s fallback for a job stuck
-  in `pausing`);
-- **moved to background priority** (level 1): `taskpolicy -b` on macOS, undone with `-B`. On Linux
-  `taskpolicy` does not exist, so level 1 does nothing there and slowing is done by the slices alone
-  ([why there is no replacement](#background-priority-on-linux));
-- **sliced** (levels 2 to 5): stopped and continued in 2 s slices so they run a share of the time.
-
-On macOS a process started by one at background priority is there too, and stays there when its parent is
-put back. So the coordinator keeps a list of what is in the background because of it (`_bg_mine` in
-`core/throttle.py`, by pid and start time), adds what those processes start, and on release looks again until
-nothing new turns up. A process that was in the background before, and what it starts, is left alone. Missed:
-a process whose parent has exited *and* that has moved to a process group of its own.
-
-Two controllers set the level, and the stricter one wins (`_effective_throttle` in `core/fans.py`):
-
-- **Fan limit** (`fan_limit` setting; needs fan readings). It does not control the fans; it
-  slows jobs so the fans stay under the limit. When the fastest fan has been over the limit for 6 s,
-  jobs go straight to level 3 (50 % duty), then one level up every 12 s to level 5 (75/50/35/20 % duty
-  for levels 2-5). After 60 s at level 5 still over the limit, the newest Mac job of the lowest-priority
-  session is paused with reason `heat`, then another every 60 s. Recovery is slower: one level down per
-  30 s below the release threshold (300 RPM under the limit, but at least 150 RPM above the fans'
-  minimum speed), or per 60 s at or under the limit; jobs paused for heat resume one per 120 s of quiet
-  fans. While the fans are over the limit, new Mac leases queue. Without readings for 30 minutes the
-  limit is suspended and heat pauses are resumed.
-- **Live CPU cap** (`cpu_cap_pct`, 10-95, `loadcap cap`). Every second it compares total CPU use with the
-  cap and sets the duty of the jobs it controls so that their CPU plus everything else fits: it cuts at
-  once (at least 10 % per step while over), never below a 20 % duty floor, and recovers by 10 % every 5 s
-  once CPU has been under the cap for 3 s. Background priority starts already at 85 % of the cap. When
-  the CPU over the cap comes from processes loadcap does not control, the state says the cap is not
-  reachable.
+It reaches what the job started in other groups, but not a daemon that has detached itself.
 
 ### Background priority on Linux
 
-Level 1 has no Linux backend, because a job must never be left in the background after the cap is lifted, and
-loadcap does not run as root. What was measured as an ordinary user on GitHub's Ubuntu 22.04 and 24.04 runners
-(kernels 6.8 and 7.0, `RLIMIT_NICE` 0):
-
-| Mechanism | Can it be undone? | Why not |
-|---|---|---|
-| nice 19 | no (EACCES) | the job would stay slow |
-| `SCHED_IDLE` | no (EPERM), unless `RLIMIT_NICE` allows it | the job would stay slow |
-| I/O class idle (`ionice -c 3`) | yes | it does not slow CPU work, and children that leave the job keep it |
-| CPU affinity | yes | children that leave the job keep it |
-| nice value of the session's [autogroup](https://man7.org/linux/man-pages/man7/sched.7.html) | yes | no effect in a systemd login session: the kernel looks at autogroups only in the root CPU cgroup |
-| cgroup `cpu.weight` | not available | the user scopes on these runners had no `cpu` controller |
-
-The autogroup was the closest: with the processes moved to the root CPU cgroup, a job's share of a contended core
-fell from 50 % to 2 % and came back. A backend built on it worked and was tested, but would do nothing on the systems
-most people use, so it was left out (commit 36fe0de in [#37](https://github.com/Ibrahem-al/loadcap/pull/37) has the
-code). A cgroup backend is the more promising way, see [#3](https://github.com/Ibrahem-al/loadcap/issues/3).
+There is none. An ordinary user may lower a process with `nice` or `SCHED_IDLE`, but not raise it again, so the job would stay slow after the target is
+lifted. `ionice` and CPU affinity can be undone, but children that leave the job keep them. The nice value of autogroups has no effect in a systemd login
+session. The way that is left is a cgroup backend ([#3](https://github.com/Ibrahem-al/loadcap/issues/3); what was tried:
+[#37](https://github.com/Ibrahem-al/loadcap/pull/37)).
 
 ### Tier 2: the external cap file
 
-While anything is throttled, the coordinator writes `~/.loadcap/run/external_cap.json` (refreshed with
-every loop round, expiring after 15 s, removed when nothing is throttled):
-
-```json
-{"duty": 0.35, "bg": true, "expires": 1797138628.9, "source": "loadcap"}
-```
-
-Tools that run their own workers can read it and slow down cooperatively. `loadcap/external_cap.py` is a
-dependency-free reference reader that can be copied into such a tool. Test instances do not write it.
+While jobs are slowed for the whole computer, the coordinator writes [`run/external_cap.json`](configuration.md#runexternal_capjson), so that other tools can
+slow down with them. `loadcap/external_cap.py` reads it and may be copied.
 
 ### Tier 3: children of coding-agent CLIs
 
-`_tier3_sync` in `core/throttle.py`, `discover_agent_children` in `core/procs.py`. It acts only while
-Tier 1 is active (a CPU cap or the fan limit is throttling) and only in the real coordinator. It looks
-for descendants of processes named `claude`, `claude-code`, `codex`, `gemini` or `antigravity`, and
-skips the agent binaries themselves, shells and lock-sensitive tools (`git`, `npm`, `pnpm`, `yarn`,
-`pip`, `uv`, `brew`, `ssh`, `sqlite3`, ...), MCP and language servers, processes Tier 1 already handles
-and groups a peer throttler controls.
+Commands that Claude Code, Codex, Gemini CLI or Antigravity started outside the queue. Only while the fan limit or `loadcap cap 40` slows
+jobs, with `cap 40` also for the 30 seconds after, not with `--jobs-only`:
 
-- `throttle_agent_children` (default **true**): such a child that used at least 15 % of one core within
-  the last 30 s is moved to background priority with `taskpolicy -b` (macOS only; nothing happens on
-  Linux). No signals are sent.
-- `throttle_agent_duty` (default **false**, opt-in): additionally, a child above 200 % CPU for at least
-  30 s is sliced with SIGSTOP/SIGCONT, never below 50 % duty, never if it has an interactive terminal
-  or somebody else has stopped it.
+- `throttle_agent_children` (on): those that used at least 15% of a core in the last 30 seconds move to background priority. macOS only, no signals.
+- `throttle_agent_duty` (off; needs the first one): those that use more than two cores for 30 seconds are also sliced, never below half of the time.
 
-## The watchdog
+Left alone: the agents themselves, shells, `git`, package managers, `ssh`, MCP and language servers, and for slices whatever has a terminal.
 
-Signal authority lives in the coordinator's memory. If the coordinator died (kill -9, a crash) while it
-had processes stopped, nobody would continue them. So while anything is frozen, sliced or at background
-priority, the coordinator keeps a small `/bin/sh` watchdog (`_watchdog_spawn` in `core/throttle.py`)
-reading a pipe. Before every SIGSTOP the coordinator writes `s <kind> <pid>`, and `c <kind> <pid>` once it
-has continued the process. When the pipe closes without the word `x` (the coordinator is gone), the
-watchdog sends SIGCONT to what is stopped at that moment and undoes the background priority it applied,
-checking every process by pid and start time (`ps -o lstart=`) so a reused pid is not touched. Children those
-processes started since the watchdog's list was made are found by their parent and brought back as well.
+## Signal authority and the two signal gates
 
-Slicing is only enabled once a watchdog that knows exactly those processes is running; if one cannot be
-started, nothing is sliced. On a normal shutdown (SIGTERM, SIGINT, `loadcap shutdown`) the coordinator
-continues everything it stopped, frozen jobs included, and restores priorities before it exits. A job that is still
-paused (by you or for the fan limit) is frozen again within seconds of the next start, if it can be re-adopted.
+**Who sends signals:**
 
-## Windows
+| Who | Which | To what |
+|---|---|---|
+| Coordinator, `_signal_job` (`core/guard.py`) | SIGTERM, SIGKILL | a job that you or the guard stop |
+| Coordinator, `_throttle_signal` (`core/throttle.py`) | SIGSTOP, SIGCONT | jobs that are paused or slowed |
+| `loadcap run` | those it gets | its command |
+| The process beside it (`run_guard.py`) | SIGTERM, SIGKILL | the command of a killed `loadcap run` |
+| The memory watcher (`job_memory.py`) | SIGSTOP, SIGKILL | a job above its `--max-ram` |
+| [The watchdog](#the-watchdog) | SIGCONT | what a dead coordinator had stopped |
+| `loadcap leftovers --stop` | SIGTERM, SIGKILL | what you agreed to end |
+| `loadcap shutdown`, `uninstall` | SIGTERM, SIGKILL | the coordinator |
 
-Support is experimental ([what works](faq.md#does-it-run-on-windows)). What differs is in two modules: `system.py` holds the
-functions that need another implementation there (on macOS and Linux: plain calls), `windows.py` that implementation, with
-ctypes and no dependency. The coordinator's code still speaks of process groups and signals and imports `os` and `signal`
-from `system.py`; on Windows these have the missing names added.
+**The coordinator sends signals only from those two functions**, and only with authority (`_authority` in `core/jobs.py`). It has that over
 
-- **A group is a named Job Object**, `Global\loadcap-<pid of its first process>`. `loadcap run` creates the command suspended,
-  puts it into the job and lets it run, so that nothing it starts can be outside. Only `loadcap run` holds the job open, and
-  it is set to end its processes when it is closed; the coordinator opens it by name for each call.
-- **Stop** is `TerminateJobObject`. There is no first step that asks: `STOPS_AT_ONCE`.
-- **Pause** suspends every process in the job with `NtSuspendProcess`, and looks again until all have come to a halt and no
-  new one has appeared. Windows counts suspensions, so each process is resumed exactly once. While a job is paused, a thread of
-  the coordinator keeps looking (`_keep_paused`): Windows adds threads to the thread pool of a suspended process when work
-  waits there, and they would do it.
-- **The CPU cap** uses no slices. Each second `_cap_by_rate` divides what other programs leave of the cap among the jobs, and
-  sets it as their hard limit (`JOBOBJECT_CPU_RATE_CONTROL_INFORMATION`).
-- **The watchdog** is a small Python process with the same pipe protocol. When the coordinator is gone it resumes what was
-  suspended and lifts the CPU limits. `loadcap shutdown` relies on it too: it ends the coordinator with
-  `TerminateProcess`, which leaves no time to clean up.
-- **What is missing** is in `windows.UNSUPPORTED`, with the message that whoever offers the feature refuses with.
+- a process group that it started, or that `loadcap run` started and reported, and whose leader it has seen;
+- a single process in which `client.py` runs, which reported itself.
+
+A process number that somebody typed in or reported for another gives none. Then loadcap can only ask the session.
+
+**Before each SIGTERM, SIGKILL and SIGSTOP** the pid and the birth (start time) of the process are compared, so a number that the system gave to another
+process is never hit. Never signalled are pid 1, the coordinator, its parent and its own group. A job that is frozen gets SIGCONT after SIGTERM, so that it can clean up.
+
+**Never stopped** (SIGSTOP), only slowed by priority or not at all:
+
+- a training that you started by hand in a terminal: the shell would take the terminal back;
+- what somebody else has stopped; loadcap doesn't continue it either;
+- groups that another throttler lists (`LOADCAP_PEER_PIDS_CMD`).
+
+## What survives a crash
+
+| What ends | What happens |
+|---|---|
+| The coordinator, normally (`loadcap shutdown`) | Everything it had stopped goes on. Commands run on. A job that you paused is frozen again within seconds of the next start. |
+| The coordinator, by a crash or `kill -9` | The same, through [the watchdog](#the-watchdog). A service starts it again. |
+| `loadcap run` while the coordinator is away | The command runs on or ends as [above](#when-loadcap-run-is-killed). |
+| The computer | Jobs are gone. A training is `needs_relaunch`, with its last checkpoint. History and settings are in the database; the last moments may be missing. |
+
+While the coordinator is away, `loadcap run` tries to reach it again for about a minute. A waiting command keeps its place that long; then it runs without the
+queue, or not at all with `--strict`. An end that couldn't be told is left in `run/endings-<port>/`, and the coordinator reads it at the next start.
+
+After a restart, a job is taken up again only if its process still has exactly the birth on record. A Stop that you pressed is carried out; one that the guard
+had begun is dropped if there is memory again. The memory limits go on without the coordinator. CPU limits do too on Linux where the kernel holds them;
+elsewhere they pause until it is back.
+
+### The watchdog
+
+If the coordinator died while a job is stopped, nobody would continue it. So before it stops anything it starts a small `/bin/sh` that knows these processes
+and waits on a pipe (`_watchdog_spawn` in `core/throttle.py`). When the pipe closes without a word, the watchdog continues what is stopped and takes back
+background priority. **Without a running watchdog, nothing is stopped.** On Windows it is a small Python process.
 
 ## Sleep and wake
 
-The sleep watcher calls `POST /system/sleep` before sleep. The coordinator releases all throttling,
-asks running Mac jobs to pause with reason `sleep` (and cloud jobs too if `pause_cloud_on_sleep` is set),
-and waits up to about 20 s for jobs with a process to confirm. A plain `loadcap run` command has nothing to save: it is stopped
-in place (SIGSTOP) at once. On wake (`POST /system/wake`, or a gap of
-more than 20 s between the wall clock and the monotonic clock seen by the fast loop, or 60 s after a
-missed wake notification) it resumes what sleep paused. Jobs you paused stay paused. The fan limit's
-timers and the guard's deadlines start again after a wake.
+Before sleep the coordinator lifts all slowing and pauses the jobs. Plain commands are frozen; trainings get up to 20 seconds to save. On Linux the system
+waits only 5 seconds unless `InhibitDelayMaxSec` says more. After waking, what sleep had paused goes on; what you had paused stays paused.
+A Mac with its lid closed gets up by itself for some seconds many times a night. The jobs stay paused then, unless it stays up for a minute.
 
-On Linux, logind waits no longer than its `InhibitDelayMaxSec`, 5 s by default. A job that has not saved by then
-sleeps with the machine and goes on after the wake. Without a sleep watcher jobs are not paused before sleep, but a wake is
-still detected from the clock gap.
+It needs the sleep helper on macOS, and `gdbus` and `systemd-inhibit` on Linux. Without them, and on Windows, jobs aren't paused before sleep, but the
+coordinator notices the wake from the clock. After waking the timers start again, so nobody loses a lease because the computer slept.
+
+## Leftovers
+
+`loadcap leftovers` looks for what agents left running outside the queue; the coordinator only says which processes are its jobs. macOS and Linux.
+
+**Listed** is a process of yours whose parent has ended, and that is a dev server, build watcher, headless browser, test run, type checker, MCP server, build
+helper or language server that loadcap knows (`leftover_kinds.py`). **Not listed** are services, what is in an open terminal, tmux or screen, children of an
+agent that still runs, loadcap's jobs, and unknown programs.
+
+**`--stop` takes only the certain ones.** For that there must be proof that the agent has ended (`CLAUDE_PID`, another agent's variable and no such agent
+running, or the closed pipe of an MCP server), and no doubt. Each of these is a doubt:
+
+- it was started with `nohup`, or its output goes to a file or `/dev/null`;
+- somebody is connected to its port, or it has a window;
+- an agent is open in the same folder, above or below it;
+- a script file runs it, or a program loadcap doesn't know would end with it;
+- it is younger than 10 minutes, or any of this can't be read.
+
+What is in doubt you end with its id. `--stop` asks first, then looks at everything again, sends SIGTERM and 8 seconds later SIGKILL. The exit code is 1 if
+something still runs or has started again. What a loop, `nodemon` or a service starts again is listed apart, with whoever starts it: end that instead.
+
+**It can be wrong:** a dev server that you started and `disown`ed in a terminal opened by an agent can look certain. And it misses the MCP servers that Codex
+keeps for closed conversations, and what a loadcap job left behind.
+
+## Windows
+
+Experimental ([what works](faq.md#does-it-run-on-windows)). `system.py` has the functions that differ, `windows.py` their Windows form. The rest of the code
+speaks of groups and signals there too.
+
+- A job is a **Job Object** named after its first process. Nothing that the command starts can leave it, and it ends when `loadcap run` does.
+- **Stop ends the job at once.** There is no SIGTERM, so nothing is cleaned up.
+- **Pause** suspends each process of the job. While it is paused, a thread of the coordinator keeps looking (`_keep_paused`): Windows adds threads to a
+  suspended program when work waits in its thread pool, and they would do it.
+- What is missing is in `windows.UNSUPPORTED`: the fan limit, `loadcap awake`, relaunch, leftovers, shims and more. Each says so when you use it.
 
 ## Data storage
 
-Everything lives in the loadcap home folder (`~/.loadcap`, or `LOADCAP_HOME`):
+Everything is in `~/.loadcap`, which only you can open, or in `LOADCAP_HOME`, which keeps its rights if it was there before.
+[The list of files](configuration.md#files-and-folders).
 
-- `state.db`: SQLite in WAL mode with `synchronous=NORMAL` (`loadcap/db.py`). One writer connection
-  behind a lock, plus a read-only connection for building the dashboard state in a worker thread.
-  Tables: sessions, tabs, recaps, decisions, jobs, leases, events, metrics, versions, baselines, panels,
-  flags, outbox, settings, capacity, kv, command_sizes and quarantine. Schema changes are additive migrations.
-  `synchronous=NORMAL` means an operating system crash can lose the last moments of commits.
-- Housekeeping runs at startup and then hourly: learned sizes not used for 60 days, delivered outbox rows older than 14 days, released or
-  refused leases older than 30 days, resolved flags older than 90 days and quarantined relay items
-  older than 30 days are deleted. Events and metrics are kept.
-- `logs/`, `run/` and `bin/` are described in [configuration.md](configuration.md#files-and-folders).
+**`state.db`** is SQLite in WAL mode (`db.py`): sessions, jobs, leases, events, metrics, settings, learned sizes. New versions only add tables and columns.
 
-Signal authority and throttle state are never read from the database alone; they are re-established
-only for processes whose pid and creation time still match.
+- **Damaged:** it is renamed to `state.db.damaged-<date>`, and loadcap starts with an empty one.
+- **Disk full:** loadcap goes on in a copy in memory (up to 256 MB) and writes it back when there is room. If the coordinator ends before that, the changes
+  are lost.
+- **Deleted by itself:** released leases after 30 days, learned sizes after 60 days without a run, resolved flags after 90 days. Jobs, sessions, events and
+  metrics stay.
+
+**`run/`** has what counts only while something runs:
+
+| Path | What |
+|---|---|
+| `coordinator.pid` | the coordinator's process |
+| `stopped` | you used `loadcap shutdown`, so the agents' hook doesn't start the coordinator |
+| `sandbox-<port>/` | the [sandbox queue](#sandbox-queue) |
+| `endings-<port>/` | how commands ended while the coordinator was away |
+| `limits-<port>/` | changed memory limits of running jobs |
+| `external_cap.json` | the [slowing, for other tools](#tier-2-the-external-cap-file) |
+
+The database alone never gives the right to signal a process: pid and birth must match a process that runs.
 
 ## Security model in one paragraph
 
-The API has no authentication because it accepts only local requests: it binds `127.0.0.1`, refuses
-requests whose `Host` header is not `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding), refuses a
-foreign `Origin` and requests browsers mark `Sec-Fetch-Site: cross-site` (except a plain top-level page
-load), and sends `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'` and
-`X-Content-Type-Options: nosniff`. Any process running as a user on the machine can still call it. The
-only data that can leave the machine goes to a relay you deployed yourself, and only cloud-job control
-documents plus a snapshot you publish by hand. See [SECURITY_REVIEW.md](SECURITY_REVIEW.md) and
-[../SECURITY.md](../SECURITY.md).
+The API has no password. It listens on `127.0.0.1` only and refuses requests from web pages of others. **Every program and every user on the computer can use
+it**; what only you may decide is in [`config.json`](configuration.md#the-file-configjson).
+[What loadcap protects against, and what it doesn't](SECURITY_REVIEW.md) · [Report a problem](../SECURITY.md)

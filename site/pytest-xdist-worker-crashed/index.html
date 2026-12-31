@@ -117,9 +117,9 @@ pytest -n 2 --max-worker-restart=0</code></pre></div>
 
 <h2 id="how-many-workers-fit">How many workers fit in memory?</h2>
 <p><code>-n auto</code> counts CPU cores, not memory. Measure the suite in one process first:</p>
-<div class="code"><pre tabindex="0"><code>/usr/bin/time -l pytest -n 0   # macOS, in bytes
-/usr/bin/time -v pytest -n 0   # Linux with GNU time, in kilobytes</code></pre></div>
-<p>Look for “maximum resident set size”. Each worker can come close to that number, so divide the memory you have free by it. It covers only the largest single process, so add browsers, databases and other programs that the tests start.</p>
+<div class="code"><pre tabindex="0"><code>/usr/bin/time -l pytest -n 0
+/usr/bin/time -v pytest -n 0</code></pre></div>
+<p>The first line is for macOS and counts in bytes, the second for Linux with GNU time, in kilobytes. Look for “maximum resident set size”. Each worker can come close to that number, so divide the memory you have free by it. It covers only the largest single process, so add browsers, databases and other programs that the tests start.</p>
 
 <h2 id="if-two-runs-overlap">If two runs overlap</h2>
 <p>For a project that uses <code>-n auto</code>, try a smaller <a href="https://pytest-xdist.readthedocs.io/en/stable/distribution.html">worker count</a> for this invocation:</p>

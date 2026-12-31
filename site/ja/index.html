@@ -102,33 +102,34 @@ loadcap doctor</code></pre></div>
 <p>いつものビルドの前に付けるだけです。</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 --label "next build" -- npm run build</code></pre></div>
 <p><code>--cpu</code>は使うコア数、<code>--ram</code>は最大メモリ使用量（GB）の見積もりです。省略すると、過去の実行の記録、よく使われるコマンドの目安、2コア・2 GBの順で決まります。</p>
-<p>空きが足りなければ、次のように表示して待ち、空きしだい自動で始まります。始まるときには、待った時間も表示します。18コアのMacで、別のジョブが17コアを確保しているときの実際の出力です（読みやすいように改行しています）。</p>
+<p>空きが足りなければ、次のように表示して待ち、空きしだい自動で始まります。始まるときには、待った時間も表示します。18コアのMacで、別のジョブが16コアを確保しているときの実際の出力です（読みやすいように改行しています）。</p>
 <pre tabindex="0"><code>loadcap run: queued, number 1 in the queue
-  (waiting for CPU cores (17 of 18 in use));
+  (waiting for CPU cores (16 of 18 asked for));
   needs 4 cores and 6 GB,
-  free for jobs: 1 core and 22.8 GB;
-  held by 'api tests' (running 6 s)</code></pre>
+  free for jobs: 2 cores and 19.4 GB;
+  held by 'api tests' (running 5 s)</code></pre>
 <p>別のターミナルで<code>loadcap status</code>を実行すると、実行中と待機中のジョブが見えます。コマンドの終了コードはそのまま返ります。</p>
+<p><code>loadcap limits 50%</code>を実行すると、すべてのジョブが合計で確保できるのはコアとメモリの半分までになり、CPU使用率が半分を超えると減速されます。元に戻すコマンドも表示されます。</p>
 
 <h2 id="part-3">エージェントに使わせる</h2>
 <p>使うエージェントの行だけを実行し、そのあと新しいセッションを始めてください。</p>
 <div class="code"><pre tabindex="0"><code>loadcap agents install --codex
 loadcap agents install --claude</code></pre></div>
 <p><code>~/.codex/AGENTS.md</code>や<code>~/.claude/CLAUDE.md</code>に「重いコマンドは<code>loadcap run</code>を通す」というルールを書き加えます。既存のファイルはバックアップされ、<code>loadcap agents uninstall --all</code>で元の指示を残したままルールだけを取り除けます。</p>
-<p>macOSとLinuxでは、エージェントがルールを忘れたときのために、<code>cargo test</code>や<code>next build</code>などの前に自動で<code>loadcap run</code>を付けるフックも使えます。</p>
+<p>エージェントがルールを忘れたときのために、<code>cargo test</code>や<code>next build</code>などの前に自動で<code>loadcap run</code>を付けるフックも使えます（Windowsでは実験的）。</p>
 <div class="code"><pre tabindex="0"><code>loadcap agents install --codex --claude --hooks
 loadcap init</code></pre></div>
-<p><code>loadcap init</code>は、ログイン時にloadcapを自動で起動する設定です（解除は<code>loadcap uninstall</code>）。フックやCodexのサンドボックスはloadcapを起動できないため、止まっているとコマンドはキューを通らずに実行されます。Codexでは、次の起動時にフックの内容を確認して許可してください。詳しくは<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/agent-integration.md" hreflang="en">エージェント連携の説明（英語）</a>にあります。</p>
+<p><code>loadcap init</code>は、ログイン時にloadcapを自動で起動する設定です（解除は<code>loadcap uninstall</code>）。フックも、止まっているloadcapを最初の重いコマンドのときに起動しますが、<code>loadcap shutdown</code>のあとは起動しません。Codexのサンドボックス内の<code>loadcap run</code>はloadcapを起動できず、止まっているとコマンドはキューを通らずに実行されます。Codexでは、次の起動時にフックの内容を確認して許可してください。詳しくは<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/agent-integration.md" hreflang="en">エージェント連携の説明（英語）</a>にあります。</p>
 
 <h2 id="limits">できないこと</h2>
 <ul>
-<li><strong><code>--cpu</code>と<code>--ram</code>は見積もりで、上限ではありません。</strong>コマンドが見積もりを超えることも、マシンがスワップすることもあります。macOSとLinuxでは、<code>--max-ram 8</code>を付けると、8 GBを超えたと検出した時点でそのコマンドを終了させます。</li>
+<li><strong><code>--cpu</code>と<code>--ram</code>は見積もりで、上限ではありません。</strong>コマンドが見積もりを超えることも、マシンがスワップすることもあります。<code>--max-ram 8</code>を付けると、8 GBを超えたと検出した時点でそのコマンドを終了させます。</li>
 <li><strong>キューを通らないコマンドは待たせられません。</strong>ルールは指示にすぎません。フックが対象にするのは決まった種類のコマンドだけで、エージェントの権限設定で個別に指定したコマンドにも手を加えません。</li>
 <li><strong>メモリが足りなくなると、実行中のジョブを止めることがあります。</strong>見積もりを大きく超えたジョブが先で、その次が優先度の低いジョブです。止められたコマンドは、もう一度実行する必要があります。</li>
 <li><strong>ビルドそのものは速くなりません。</strong>メモリ不足による失敗を減らせることはありますが、同時に動かせたはずのジョブまで待たせると、かえって時間がかかります。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/benchmark.md" hreflang="en">測定結果（英語）</a>には、遅くなった例も載せています。</li>
 <li><strong>エージェント自体のメモリは減りません。</strong>大きくなっているのが<code>claude</code>や<code>codex</code>のプロセスなら、<a href="/loadcap/mac-slow-parallel-coding-agents/" hreflang="en">見分け方と対処（英語）</a>を見てください。</li>
 <li><strong>待ち時間も、エージェント側のタイムアウトに数えられます。</strong>長く待つと、始まる前にエージェントがコマンドを打ち切ることがあります。</li>
-<li><strong>Windowsでは一部の機能が使えません。</strong>フック、<code>--max-ram</code>、<code>127.0.0.1</code>への接続を禁じるサンドボックス内での順番待ちなどです。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md#does-it-run-on-windows" hreflang="en">対応状況（英語）</a></li>
+<li><strong>Windowsでは一部の機能が使えません。</strong>フックが対象にするのは単純なPowerShellのコマンドだけで、<code>127.0.0.1</code>への接続を禁じるサンドボックスの中では順番待ちができません。<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md#does-it-run-on-windows" hreflang="en">対応状況（英語）</a></li>
 </ul>
 <p>2026年12月に公開したばかりで、メンテナーは1人です。</p>
 
@@ -136,7 +137,7 @@ loadcap init</code></pre></div>
 <h2 id="part-4">さらに詳しく</h2>
 <p>コマンドの出力とドキュメントは英語です。使い方の全体は<a href="https://github.com/Ibrahem-al/loadcap#readme" hreflang="en">README</a>、困ったときは<a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md" hreflang="en">FAQ</a>、loadcapなしでもできる対処は<a href="/loadcap/#guides" hreflang="en">ガイド一覧</a>にあります。</p>
 </section>
-<p class="meta">loadcap 0.5.1の内容です。このページはClaude Codeで書いたもので、日本語を母語とする人の確認はまだ受けていません。不自然な表現や誤りは<a href="https://github.com/Ibrahem-al/loadcap/issues" hreflang="en">Issue</a>で教えてください。</p>
+<p class="meta">loadcap 0.6.0の内容です。このページはClaude Codeで書いたもので、日本語を母語とする人の確認はまだ受けていません。不自然な表現や誤りは<a href="https://github.com/Ibrahem-al/loadcap/issues" hreflang="en">Issue</a>で教えてください。</p>
 </div>
 </div>
 </article></main>

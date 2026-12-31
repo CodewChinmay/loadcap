@@ -1,96 +1,61 @@
 # The optional relay
 
-The relay in `relay/` is a small set of serverless functions in front of a Redis store, which you deploy
-yourself. **It is off by default.** loadcap's core (leases, queueing, throttling, the guard, the CLI, the
-dashboard, local training jobs) needs no relay, no account and no network access beyond `127.0.0.1`.
-Until you set `public_site_url`, the coordinator never contacts a relay.
+**You need this only for training jobs on Colab or Kaggle, or to show your dashboard to others.** Everything else in loadcap works
+without it and without an account.
 
-## What it is for
+The relay is a small web service that you deploy yourself: serverless functions in `relay/` and a Redis store. It is off until you
+set its address (`public_site_url`).
 
-1. **Cloud training jobs.** A Colab or Kaggle notebook cannot reach the coordinator on your machine. With
-   a relay, the coordinator pushes each cloud job's control document (desired state, pause reason,
-   keep-warm time, whether your machine is awake) to it, and the notebook's training client reads it and
-   buffers its progress, metrics and events there. The coordinator drains those buffers about once a
-   minute while a cloud job is live, and acknowledges what it has stored only after storing it.
-2. **A read-only public snapshot (optional).** The relay can serve a read-only page of your dashboard to
-   anyone with its URL. A snapshot is sent only when you press Publish (`POST /publish`); there is no
-   automatic publishing. What goes into it is described in
-   [API.md](API.md#state-shape) (allowlisted fields, nothing private, scrubbed text).
+<a id="what-it-is-for"></a>It does two things:
 
-## What it stores
+1. **Cloud training jobs.** A notebook can't reach your computer. With a relay loadcap puts there what each cloud job should do (run, pause, stop), and
+   the notebook's [training client](training-client.md) reads it and leaves its progress. loadcap collects that about once a minute.
+2. **A public page.** Anyone with its address can read a copy of your dashboard, but only after you press **Publish**. Nothing is
+   published by itself.
 
-| Redis key | Content | Expires |
-|---|---|---|
-| `snapshot`, `snapshot_rev` | the last published snapshot and its revision | never |
-| `ctl:<sha256(job token)>` | one cloud job's control document | 30 days (refreshed every 12 h while the job is live) |
-| `mac` | when your machine was last seen, and whether it is asleep | never |
-| `prog:<h>`, `evt:<h>`, `met:<h>` | a cloud job's buffered progress (newest 50 kept), events and state reports (at most 2000), metrics (at most 20 MB) | 7 days |
-| `seq:<h>`, `metb:<h>`, `mark:<h>` | bookkeeping for those buffers | 30 days, 7 days, 1 day |
+## What the relay can see
 
-Job tokens are never stored: keys use their SHA-256. Events, state reports and metrics are never evicted
-to make room; when a buffer is full the relay answers 429 and the training client keeps the items in a
-spool file until there is room.
+It runs on somebody else's computers, so know what goes there:
 
-## Routes
+- **For every cloud job:** its id, wanted state and reason, step and throttle level, for Kaggle the notebook's name, and everything the notebook
+  reports (progress, metrics, events).
+- **While cloud jobs run:** when your computer was last seen, and whether it is asleep.
+- **When you publish:** your sessions, jobs and records that are not private, with labels, states, progress and metrics. **Anyone with the address
+  can read it.** [What it contains](API.md#public-snapshot)
 
-| Route | Auth | Used by | What |
-|---|---|---|---|
-| `GET /api/snapshot` | none | anyone with the URL | the last published snapshot (cached for 60 s at the edge; a query string gets 400) |
-| `POST /api/snapshot` | `Authorization: Bearer <PUBLISH_TOKEN>` | the coordinator | store a snapshot (only if its `rev` is higher than the stored one, else 409) and/or control documents |
-| `POST /api/progress-drain` | `Authorization: Bearer <PUBLISH_TOKEN>` | the coordinator | read buffered cloud-job items without deleting them, then acknowledge what was stored |
-| `GET /api/job/control` | `Authorization: Bearer <job token>` | the training client | the job's control document plus when the machine was last seen |
-| `POST /api/job/progress` | `Authorization: Bearer <job token>` | the training client | buffer up to 20 items (64 KB each) and get the control document back; 410 for a finished job |
-| `GET /api/control/<token>`, `POST /api/progress/<token>` | - | old clients | retired: always 410, nothing is read or stored |
-
-The page at `/` is the read-only dashboard, built from `web/` with `npm run build:public`. It fetches
-`/api/snapshot` at most once a minute while it is visible.
+Folder paths, resume commands and process ids are never sent, and nothing about local jobs except what you publish. What is marked private is never on the
+public page, but a private cloud job still goes through the relay. Of your settings, a cloud job gets the two about it: `keep_warm_minutes` and `pause_cloud_on_sleep`.
 
 ## Deploying it
 
-The functions in `relay/api/` use the Vercel serverless function interface (`relay/vercel.json`) and the
-Upstash Redis REST API (`relay/lib/kv.js`). They need Node 20 or later and have no npm dependencies.
+You need Node 20 or later, a Vercel account and an Upstash Redis database.
 
-### 1. Create a Redis database
+<a id="1-create-a-redis-database"></a><a id="2-choose-a-relay-token"></a>
 
-Create an Upstash Redis database. The relay reads its REST credentials from either pair of environment
-variables (the names used by Vercel's Upstash integration, or Upstash's own):
+**1. Collect three values.** The first two come from your Redis database, the third you make up:
 
-| Variable | Alternative |
+| Variable | Value |
 |---|---|
-| `KV_REST_API_URL` | `UPSTASH_REDIS_REST_URL` |
-| `KV_REST_API_TOKEN` | `UPSTASH_REDIS_REST_TOKEN` |
-
-Without them every route answers 503 `storage not configured`.
-
-### 2. Choose a relay token
-
-The coordinator authenticates with a shared secret, which the relay reads from `PUBLISH_TOKEN`. Generate
-a long random value, for example:
+| `KV_REST_API_URL` or `UPSTASH_REDIS_REST_URL` | the address of its REST API |
+| `KV_REST_API_TOKEN` or `UPSTASH_REDIS_REST_TOKEN` | its token |
+| `PUBLISH_TOKEN` | a long random text, the secret between loadcap and the relay |
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-The relay compares SHA-256 digests of the expected and the presented token in constant time. Without
-`PUBLISH_TOKEN`, every authenticated route answers 401.
-
-### 3. Build the read-only page
-
-`vercel.json` does not build anything on the server (`buildCommand` only prints a message) and serves
-`relay/dist`, which is not in git. Build it locally first:
+<a id="3-build-the-read-only-page"></a>**2. Build the page.** Vercel doesn't build it, and it is not in git:
 
 ```bash
 cd web
 npm ci
-npm run build:public      # writes ../relay/dist
-npm run check:public      # fails if a control endpoint or local-only setting leaked into the bundle
+npm run build:public
+npm run check:public
 ```
 
-### 4. Deploy
+The result is in `relay/dist`. The check fails if something that belongs only on your own computer got into it.
 
-Create a Vercel project whose root directory is `relay/`, set the environment variables from steps 1
-and 2 on it (`KV_REST_API_URL`, `KV_REST_API_TOKEN` or the Upstash pair, and `PUBLISH_TOKEN`), and
-deploy from your machine so the locally built `dist/` is included:
+<a id="4-deploy"></a>**3. Deploy.** Create a Vercel project with the root directory `relay/`, and set the three variables in it. Then:
 
 ```bash
 cd relay
@@ -98,56 +63,78 @@ vercel link
 vercel deploy --prod
 ```
 
-`vercel.json` adds `X-Content-Type-Options`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`
-and a restrictive `Content-Security-Policy` to every response.
-
-Check it: `curl https://<your-relay>/api/snapshot` should answer 404 `{"error": "nothing published yet"}`
-before your first publish.
+**4. Check it.** `curl https://<your-relay>/api/snapshot` answers `{"error":"nothing published yet"}`. With `storage not configured` the
+Redis variables are missing.
 
 ## Configuring loadcap
 
-1. Set the relay URL. It must be `https://` (the token is sent to it); anything else is refused:
+Give loadcap the address. It must begin with `https://`:
 
-   ```bash
-   curl -s -X PUT http://127.0.0.1:7777/settings -H 'Content-Type: application/json' \
-     -d '{"public_site_url": "https://<your-relay>"}'
-   ```
+```bash
+curl -s -X PUT http://127.0.0.1:7777/settings -H 'Content-Type: application/json' \
+  -d '{"public_site_url": "https://<your-relay>"}'
+```
 
-2. Give the coordinator the same token as `PUBLISH_TOKEN`, either in the file `relay.token` in the
-   loadcap home, readable only by you:
+And the same token as `PUBLISH_TOKEN`, in a file that only you can read:
 
-   ```bash
-   (umask 077; printf '%s' '<token>' > ~/.loadcap/relay.token)
-   ```
+```bash
+(umask 077; printf '%s' '<token>' > ~/.loadcap/relay.token)
+```
 
-   or in the environment variable `LOADCAP_RELAY_TOKEN`, which takes precedence. The background service
-   written by `loadcap install` passes only `PATH`, `PYTHONUNBUFFERED`, `PYTHONPATH`, `LOADCAP_HOME`,
-   `LOADCAP_PORT` and `LOADCAP_ALLOW_RELAUNCH` to the coordinator, so with the service the file is the simpler choice.
+The variable `LOADCAP_RELAY_TOKEN` works too and wins over the file, but the background service doesn't pass it on.
+A changed token is read within 10 minutes, or as soon as the relay refuses the old one.
 
-The coordinator reads the token at most every 10 minutes, and again at once after the relay answers 401
-(a rotated token). It never sends the token to a non-`https` address and never follows a redirect with
-it. The token is also added to the strings the scrubber removes from public text. A test instance never
-reads it (see `LOADCAP_ALLOW_RELAY_TOKEN` in [configuration.md](configuration.md)).
+## Publish the page
 
-To publish, press Publish on the dashboard or call `POST /publish`. To check first what would be sent,
-open `GET /publish/preview`.
+Look first at what would be sent: `http://127.0.0.1:7777/publish/preview`. Then press **Publish** on the dashboard, or:
 
-The page shows the name of each project folder (the session's name) and the `--label` of each job. A job without one
-is shown by what loadcap knows its command as, such as "cargo build", or as "a job without a label", never with its command line.
-Paths, credentials and addresses in a label or a message are replaced where they have a usual shape, which is no guarantee.
+```bash
+curl -s -X POST http://127.0.0.1:7777/publish
+```
 
-To turn the relay off, set `public_site_url` back to `""`. Nothing is pushed or drained after that.
+The page at `https://<your-relay>/` shows the name of each project folder and the `--label` of each job. A job without one appears as what loadcap
+knows its command as, such as "cargo build", or as "a job without a label", never with the command line.
 
-## What the relay can see
+**Look at your labels.** Paths, credentials and addresses in a label or message are replaced where they have a usual shape, which is no guarantee.
 
-Be clear about what you send to a service you run on someone else's infrastructure:
+**To keep jobs off the page,** make a private session once and run them in it:
 
-- for every cloud job: its control document (job id, desired state and reason, step, keep-warm time,
-  throttle level, and for Kaggle the notebook slug) and everything the notebook reports (progress,
-  metrics, events);
-- whether your machine is awake and when it was last seen, while cloud jobs are active;
-- the snapshot, but only when you publish one. It shows your sessions, jobs and records that are not
-  private (labels, states, progress, metrics), and it is readable by anyone who has the URL.
+```bash
+curl -s -X POST http://127.0.0.1:7777/sessions -H 'Content-Type: application/json' \
+  -d '{"name": "private work", "private": true}'
+export LOADCAP_SESSION_ID=s_...
+```
 
-Outside a snapshot you publish, nothing about local jobs is sent. Settings, the fan limit, CPU caps,
-working folders, resume commands, pids and anything marked private are never sent.
+The first command prints the `session_id` for the second. For one command: `loadcap run --session s_... -- <command>`.
+
+## Turn it off
+
+Set `public_site_url` back to `""`. Nothing is sent or collected after that, **but the last page stays online.** To take it down, also delete the
+key `snapshot` in the Redis store (`DEL snapshot`). Copies can be served for about ten more minutes. If a password was on the page, change it.
+
+While the relay is on, publishing again brings the page back, with finished jobs of the last 7 days.
+
+## For reference
+
+<a id="what-it-stores"></a>**What it stores.** `<h>` is the SHA-256 of a job's token; the token itself is never stored.
+
+| Redis key | Content | Expires |
+|---|---|---|
+| `snapshot`, `snapshot_rev` | the last published page and its number | never |
+| `ctl:<h>` | what a cloud job should do | 30 days, renewed while the job is live |
+| `mac` | when your computer was last seen, and whether it is asleep | never |
+| `prog:<h>`, `evt:<h>`, `met:<h>` | progress (the newest 50), events and states (at most 2000), metrics (at most 20 MB), until loadcap has collected them | 7 days |
+| `seq:<h>`, `metb:<h>`, `mark:<h>` | bookkeeping for those | 30 days, 7 days, 1 day |
+
+When events or metrics are full, the relay answers 429 and the training client keeps them in a file until there is room.
+
+<a id="routes"></a>**Routes.** loadcap and the training client send their token as `Authorization: Bearer <token>`.
+
+| Route | Token | What |
+|---|---|---|
+| `GET /api/snapshot` | none | the last published page as JSON (cached for 60 s; a query string gets 400) |
+| `POST /api/snapshot` | `PUBLISH_TOKEN` | store a page (409 if a newer one is there) or what cloud jobs should do |
+| `POST /api/progress-drain` | `PUBLISH_TOKEN` | collect what cloud jobs left, and confirm what was stored |
+| `GET /api/job/control` | the job's | what this job should do, and when your computer was last seen |
+| `POST /api/job/progress` | the job's | leave up to 20 items of 64 KB each; answers like the one above. 410 for a finished job |
+| `/api/control/<token>`, `/api/progress/<token>` | - | for old clients: always 410 |

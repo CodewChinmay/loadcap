@@ -1,315 +1,356 @@
 # loadcap FAQ and troubleshooting
 
-### Does loadcap throttle applications it did not launch?
+- **Trouble:** [command not found](#loadcap-command-not-found) · [old version after upgrading](#the-version-did-not-change-after-an-upgrade) · [go back](#how-do-i-go-back-to-an-earlier-version) · [it does not start](#it-does-not-start-or-loadcap-run-says-coordinator-unavailable) ·
+  [my agent's builds don't show up](#my-agents-builds-dont-show-up-in-the-queue) · [why did it wait](#why-did-my-command-wait) ·
+  [refused](#why-was-my-command-refused) · [exit code 122, 75 or 69](#my-command-ended-with-exit-code-122-75-or-69-why)
+- **What it does to my computer:** [other programs](#does-loadcap-throttle-applications-it-did-not-launch) · [telemetry](#does-it-send-telemetry) ·
+  [what it stores](#what-does-it-store-about-my-commands) · [limits and agents](#can-an-agent-change-my-limits) · [a crash](#what-happens-if-the-coordinator-crashes) · [sleep](#what-happens-to-my-job-when-the-laptop-sleeps)
+- **Where it runs:** [Linux](#does-it-run-on-linux) · [Windows](#does-it-run-on-windows) · [CI runners](#can-several-ci-runners-on-one-machine-share-it) ·
+  [several people](#can-several-people-use-loadcap-on-one-mac-or-server)
+- **Is it for me:** [a lock file, `make -j4`, containers and others](#why-not-make--j4-nice-systemd-run-gnu-parallel-or-a-semaphore) ·
+  [can I trust the hook](#can-i-trust-the-hook) · [who makes it, and with AI?](#who-makes-it-and-is-it-written-by-ai)
 
-On macOS, an active CPU cap or fan limit can lower the priority of busy agent child processes by default.
-The queue and per-job controls apply to these jobs:
-
-- commands started with `loadcap run`;
-- commands the coordinator itself relaunched from a job's `resume_cmd`;
-- training processes that use the loadcap training client, which reports its own pid.
-
-Other apps count toward memory use because loadcap checks free RAM. Only you can have it end one of them:
-[`loadcap leftovers --stop`](architecture.md#leftovers) ends what agents left running, after a question.
-
-The **Tier 3** setting for agent child processes (`_tier3_sync` in `loadcap/core/throttle.py`)
-applies only while a CPU cap or fan limit is slowing jobs.
-It looks at descendants of processes named `claude`, `claude-code`, `codex`,
-`gemini` or `antigravity`, and skips the agents themselves, shells, `git`, package managers, `ssh`,
-`sqlite3`, MCP and language servers.
-
-- `throttle_agent_children` is **on by default**. It moves such a child that used at least 15 % of one
-  core in the last 30 s to background priority with macOS `taskpolicy -b`, and undoes that when the cap
-  is lifted. It sends no signals. On Linux it does nothing.
-- `throttle_agent_duty` is **off by default**. If you turn it on, a child using at least 200 % CPU for at least
-  30 s is also paused and continued in 2 s slices (never below 50 % of the time), unless it has an
-  interactive terminal or something else has stopped it.
-
-Turn Tier 3 off completely with `PUT /settings {"throttle_agent_children": false}`.
-
-### Does it need root?
-
-No. The service is a launchd user agent on macOS, a systemd user unit on Linux or a startup entry on Windows. The macOS helpers read
-the power state and the fan sensors without privileges. loadcap only signals processes running as your
-user, and only the ones listed above or ended by you with `loadcap leftovers --stop`.
-
-### How do I stop loadcap from starting at login?
-
-Run `loadcap uninstall` on the default instance. It removes the login service and stops the
-coordinator. The CLI, history, settings and agent rules stay in place. Use `--purge` only to delete local data.
-
-A later `loadcap run` in a regular terminal can start the coordinator again on demand.
-Use `loadcap shutdown` to stop that instance, or `loadcap init` to restore the login service.
-
-### Why is my fan still loud after `loadcap fan quiet`?
-
-loadcap slows jobs when the fastest fan stays above 2,000 RPM for six seconds.
-The system controls fan speed. Other programs can still keep the machine busy.
-
-Run `loadcap status` and check again after a few seconds.
-
-- **`Fans: n/a` and `status=no_readings`** mean loadcap has no usable reading. On Linux that is a
-  machine whose fans [the kernel does not show](#does-it-run-on-linux). On a Mac with fans, check for `~/.loadcap/bin/fanwatch`. If it is missing, install the
-  Xcode Command Line Tools and rerun `loadcap init` to build it. This also installs the login service.
-  [Isolated instances](configuration.md#another-port) skip fan monitoring by default.
-- **`level=0`** means the fan limit is not slowing jobs. A higher level means it is.
-  `loadcap fan full` turns the limit off.
-
-### Does it send telemetry?
-
-No. The coordinator makes no outbound network requests unless you configure a relay that you deploy
-yourself (`public_site_url`), and then only to that relay: control documents for cloud jobs, progress
-drains, and a snapshot when you press Publish. Running Kaggle jobs also calls the `kaggle` CLI. The
-dashboard loads nothing from other sites.
-
-### Does it run on Linux?
-
-Linux supports `loadcap run`, leases and admission against free RAM, the queue,
-pause/resume/stop through process groups, CPU-cap slicing with SIGSTOP/SIGCONT, the swap/RAM guard
-(psutil for swap, PSI from `/proc/pressure/memory` for memory pressure when the kernel has it), the CLI,
-the dashboard, the training client and a systemd user service.
-
-The fan limit works where the kernel shows fan speeds under `/sys/class/hwmon`. Many desktop boards need their driver
-loaded first (`sensors-detect` from lm-sensors finds it). The pump of a water cooler doesn't count as a fan if its label
-says pump. Without readings a fan limit has no effect. `loadcap fan quiet` warns you when you set it.
-
-The thermal state comes from the CPU's own sensors, by how close one of them is to the critical temperature that it
-reports. Many AMD chips report none; there the thermal state is unknown.
-
-| Degrees below critical | Thermal state |
-|---|---|
-| more than 20 | `nominal` |
-| 20 or less | `fair` |
-| 10 or less | `serious` |
-| 0, or above it | `critical` |
-
-Jobs are paused [before the machine sleeps](#what-happens-to-my-job-when-the-laptop-sleeps) where systemd-logind runs and `gdbus`
-(part of GLib) and `systemd-inhibit` are installed. `loadcap awake` uses `systemd-inhibit` instead of `caffeinate`.
-
-macOS-only parts are disabled on Linux:
-
-- **Background priority.** `taskpolicy` does not exist, so throttle level 1 does nothing and Tier 3
-  background priority does nothing. Slowing is done by the slices alone
-  ([why](architecture.md#background-priority-on-linux)).
-- **Memory footprint** of a job is measured with USS instead of the macOS footprint.
-
-GPU utilisation is reported for AMD cards that expose `gpu_busy_percent` in sysfs; with several cards the highest value
-is shown. NVIDIA cards are read with `nvidia-smi`, unless all of them sleep. If no card can be read, `gpu_pct` is null.
-GPU leases still count against `mac_gpu_slots`.
-
-Linux support is early; see [ROADMAP.md](ROADMAP.md) for the planned Linux backends.
-
-### Does it run on Windows?
-
-Yes, but that is new and **experimental**. It is tested on GitHub's Windows Server runners with Python 3.9 and 3.12, with
-short commands; nobody has worked with it for long yet. Install it with pipx or uv, then run `loadcap init`.
-
-What works:
-
-- **`loadcap run`**: the queue, CPU and RAM leases, the caps, the exit code, input and output, and Ctrl-C. Programs that are
-  `.cmd` or `.bat` files, such as npm, are found and started; their arguments arrive unchanged.
-- **The whole process tree belongs to the job** (a Windows Job Object): CPU and memory are read for all of it, and Stop and
-  Cancel end all of it.
-- **Pause and Resume**: every process of the job is suspended, and continues where it was.
-- **The CPU cap** (`loadcap cap 50`): Windows itself holds each job to its share of the machine. The cap applies to the
-  commands behind `loadcap run`, and never to other programs.
-- `loadcap status`, `start`, `shutdown`, the dashboard, the MCP server and agent rules.
-- **Start at login**: `loadcap init` adds an entry under Settings > Apps > Startup, without administrator rights.
-
-What is different from macOS and Linux:
-
-- **A command's processes end with it.** Whatever it leaves running in the background is ended when the command exits, and
-  so is everything when `loadcap run` itself is killed.
-  - Visual C++ and MSBuild leave helpers running that other builds use too. So each command gets helpers of its own
-    (`_MSPDBSRV_ENDPOINT_`, and `MSBUILDDISABLENODEREUSE=1`; what you have set yourself counts). A C# build may start its
-    compiler server again and take a few seconds longer.
-  - Not tried: a build with `sccache` may fail when the job that started its server ends. Start the server outside loadcap
-    first (`sccache --start-server`), or set `SCCACHE_IGNORE_SERVER_IO_ERROR=1`. An idle Gradle daemon that two jobs use could
-    end the same way; `--no-daemon` avoids it.
-- **Stop ends a job at once**, with exit code 143. Windows has no signal that asks a program to save and quit first. The
-  memory guard stops a job the same way.
-- **The memory guard looks at free RAM and memory pressure, not at swap**, because Windows always uses its page file a
-  little. `guard_mode: strict` is refused. The guard has not been tried under real memory pressure on Windows yet.
-- If Windows does not allow a Job Object for a command, the command still runs, and `loadcap run` says that it cannot be
-  stopped, paused or limited.
-- `loadcap shutdown` lets paused jobs run on, and they are paused again when the coordinator is back, as after a crash.
-- The coordinator is not restarted by the system if it crashes; the next `loadcap run` starts it.
-- A command that you start as administrator can only be paused or stopped by a coordinator that runs as administrator too.
-- If the coordinator is started from a program that ends everything it has started (some agents and CI runners do), it ends
-  with that program. Starting at login avoids this.
-
-What does not work yet. Each of these is refused with a message, except where noted:
-
-- the hook that wraps heavy commands for Codex and Claude Code (`loadcap agents install --codex --hooks`),
-- the memory limit (`--max-ram`) and `loadcap leftovers`,
-- `loadcap awake`, the fan limit, and starting a job again from the coordinator (`LOADCAP_ALLOW_RELAUNCH`),
-- the training client (`loadcap.client`),
-- `loadcap run` inside an agent's sandbox that blocks `127.0.0.1`: the command runs without the queue, and says so,
-- pausing jobs before sleep, slowing agent processes that are not behind `loadcap run`, and GPU utilisation: these do not
-  happen, without a message.
-
-`loadcap init` does not ask about agents there. Choose [the install command for your agent](../README.md#how-agents-use-it).
-
-### What happens if the coordinator crashes?
-
-- **Jobs keep running.** Commands it launched run in their own process groups, and the services are set
-  up so that stopping or restarting the coordinator does not kill them (`AbandonProcessGroup` for
-  launchd, `KillMode=process` for systemd).
-- **Nothing stays stopped.** While the coordinator has anything frozen, sliced or at background
-  priority, a small `/bin/sh` watchdog holds a pipe to it. If the coordinator dies without retiring the
-  watchdog, the watchdog sends SIGCONT to exactly the processes that were stopped at that moment
-  (checked by pid and start time) and restores their priority. A paused (frozen) job therefore runs
-  again after a crash.
-- **Restart.** If you installed the service, launchd or systemd restarts it. Otherwise use `loadcap start`. On startup it
-  re-adopts process groups and training-client pids whose pid and start time still match the database,
-  gives sessions a fresh heartbeat window, and continues from `state.db`.
-- **Finished commands keep their result.** If a command ends during the outage, the history shows how once the
-  coordinator is back. From an agent's sandbox it can't, and the history says “Result unknown”: check the output.
-  loadcap never runs such a command again.
-- **New commands** run directly if `loadcap run` cannot reach or start the coordinator.
-  **Queued commands** keep their place if it comes back within about a minute. Otherwise they run
-  outside the queue. The same applies in [Codex’s sandbox](agent-integration.md#codex-and-its-sandbox).
-  With [`--strict`](agent-integration.md#never-without-the-queue---strict) they don't run at all.
-
-On a normal stop (`loadcap shutdown`, SIGTERM) the coordinator continues everything it stopped and
-restores priorities before it exits.
-
-### Why not `make -j4`, `nice`, `systemd-run`, GNU parallel or a semaphore?
-
-Often one of them is enough. Take loadcap when builds of different sizes come from several agents or terminals that don't know
-of each other, and you want the next one to wait instead of being slowed or killed.
-
-| Tool | Enough when | What it leaves open |
-|---|---|---|
-| `make -j4`, `cargo -j4` | one build at a time is too much | Three agents start three of them: 12 workers, and nobody adds up the memory. |
-| `nice` | the machine is slow, but has memory to spare | Every build still starts at once. |
-| `systemd-run --user --scope --slice=builds.slice make`, with `MemoryMax=` set on the slice (Linux) | the desktop has to survive, whatever a build does. This is a real limit; loadcap's `--cpu` and `--ram` are only estimates | Nothing waits: over the limit the kernel ends processes in the slice. |
-| `parallel --memfree 4G`, `--memsuspend 4G` | one command starts all the jobs | It watches the free memory, but starts and holds only the jobs of its own list, not those of another agent. |
-| `sem --fg --id build -j 2` | all jobs are about the same size | It counts jobs, not cores or memory. |
-
-They combine well: `loadcap run -- make -j4`, or loadcap for the turns and a slice for the limit. `loadcap run --max-ram 8`
-ends one command that takes more than 8 GB. The commands in the table come from the tools' own manuals; we didn't measure them against loadcap.
-
-### How is this different from `nice`, `taskpolicy` or cgroups?
-
-Those set how the kernel schedules processes you point them at. loadcap works one level up:
-
-- **Admission.** Before a command starts, loadcap checks whether it fits (cores, RAM minus a headroom,
-  GPU slots, your caps) and queues it if it does not. `nice` lowers priority but still lets five builds
-  start at once and push the machine into swap.
-- **Memory pressure.** The guard checks free RAM and memory pressure, and swap growth while one of them is bad. It can stop a
-  low-priority job to free memory. [Swap can still grow](benchmark.md#what-this-shows-and-what-it-does-not).
-- **Coordination across tools.** Several agents and scripts share one view of the machine and one queue,
-  ordered by priority and age.
-- **Pause, resume and checkpoints.** Jobs can be frozen, stopped with their memory freed and relaunched,
-  and training jobs save and restore their exact state.
-- **Live caps.** `loadcap cap 30` holds the CPU use of loadcap jobs near a target; `loadcap fan quiet`
-  slows them to keep the fans down (macOS, and Linux where the kernel shows the fans).
-
-loadcap uses `taskpolicy` itself on macOS for background priority. cgroups v2 would be a better backend
-on Linux than signal slicing and is on the roadmap.
+## Trouble
 
 ### `loadcap: command not found`
 
-- **Installed with pipx or uv**: run `pipx ensurepath` or `uv tool update-shell`, then open a new terminal.
-- **Installed from a clone**: run `source .venv/bin/activate` in its folder first, in every new terminal.
-- **pipx says "requires a different Python"**: loadcap needs 3.9 or newer. Name one with `pipx install --python python3.12 ...`,
-  or use `uv tool install --python 3.12 git+https://github.com/Ibrahem-al/loadcap`, which fetches Python if it is missing.
-- **Only the agent can't find it**: start the agent from a terminal where `loadcap --version` works.
+In PowerShell: `The term 'loadcap' is not recognized ...`
+
+- **Installed with pipx or uv:** run `pipx ensurepath` or `uv tool update-shell`, then open a new terminal.
+- **Installed from a clone:** run `source .venv/bin/activate` in its folder, in every new terminal. On Windows call `.venv\Scripts\loadcap.exe`.
+- **pipx says "requires a different Python":** loadcap needs 3.9 or newer. Name one with `pipx install --python python3.12 ...`, or let
+  `uv tool install --python 3.12 git+https://github.com/Ibrahem-al/loadcap` fetch it.
+- **Only the agent can't find it:** start the agent from a terminal where `loadcap --version` works.
+
+### The version did not change after an upgrade
+
+Run `loadcap --version` first. If the command and the coordinator are both old, `loadcap doctor` can report that they agree.
+
+- In Bash or zsh, run `type -a loadcap`. If it lists several copies, check the one you upgraded by its full path,
+  for example `"$HOME/.local/bin/loadcap" --version`. If that is the right one, put its directory first for this terminal
+  with `export PATH="$HOME/.local/bin:$PATH"`, using the directory you checked. Confirm with `command -v loadcap`.
+- On Windows, `where.exe loadcap` lists the copies. The first one counts.
+- If you installed a Git tag such as `@v0.4.0`, pipx and uv keep that version when you ask them to upgrade.
+  To follow the default branch, use the command for your installer.
+  To pin a newer release instead, add its tag at the end of the URL, for example `@v0.6.0`.
+
+  - pipx — `pipx install --force git+https://github.com/Ibrahem-al/loadcap`
+  - uv — `uv tool install --force git+https://github.com/Ibrahem-al/loadcap`
+
+Check `loadcap --version` again. Then run `loadcap doctor` and follow its instructions.
+
+### How do I go back to an earlier version?
+
+Your history, learned sizes and older settings stay, and running commands go on. An earlier version lacks later security repairs
+([changelog](../CHANGELOG.md)). Best do it while no command waits (`loadcap status`): after a minute without loadcap, waiting commands start
+without the queue, and one with `--slot` (with Homebrew also `--max-ram`) isn't started (exit code 69). From 0.6.0 to 0.5.1 on macOS or Linux:
+
+1. While 0.6.0 is still installed, take out what 0.5.1 can't change, then stop loadcap:
+
+   ```bash
+   loadcap agents uninstall --all
+   loadcap shims remove
+   loadcap shutdown
+   ```
+
+2. Install 0.5.1: `pipx install --force git+https://github.com/Ibrahem-al/loadcap@v0.5.1` or
+   `uv tool install --force git+https://github.com/Ibrahem-al/loadcap@v0.5.1`. With Homebrew, first `brew uninstall loadcap`.
+3. Run `loadcap init`, then `loadcap doctor` and the lines it names. Start new agent sessions.
+
+0.5.1 doesn't know these, and 0.6.0 finds them again: limits by situation, `--jobs-only` (also the live part of `loadcap limits 50%`), `--keep-disk`,
+`.loadcap.json`, and in `config.json` `limits_locked` and `job_max_cpu_cores` (`loadcap run` names both as unknown). A script with `loadcap run --slot`, `--disk` or `--max-cpu` ends with exit code 2 there.
+A hook from `loadcap hook NAME --write` no longer queues anything.
+
+Already back, without step 1? 0.5.1 doesn't replace 0.6.0's skill for Claude Code, which names commands it doesn't have. Delete the folder
+`~/.claude/skills/loadcap`, then run `loadcap agents install --claude --hooks`.
 
 ### It does not start, or `loadcap run` says "coordinator unavailable"
 
-By default the command runs without a lease. With `--strict` it stays unstarted (exit 69).
-Run `loadcap start` to see why the coordinator is unavailable.
+The command then ran without the queue. With `--strict` it isn't started (exit code 69). Run `loadcap start` in a terminal to see the reason:
 
-- **"port 7777 is in use by something that is not a loadcap coordinator"**: stop that program, or move loadcap with
-  `export LOADCAP_PORT=7778 LOADCAP_HOME=~/.loadcap-7778` in your shell profile
-  ([both, not only the port](configuration.md#another-port)).
-- **"LOADCAP_PORT=... needs its own data folder"**: the same line fixes it.
-- **"cannot write to loadcap's data folder"**: the disk is full or the folder is not yours.
-- **"cannot be started from inside this agent's sandbox"**: start it in a terminal. `loadcap run` then queues inside the
-  sandbox of Codex or Claude Code too, and `loadcap status` gives a short view; the other commands work
-  in a terminal only ([details](agent-integration.md#codex-and-its-sandbox)).
-- **"it stopped right after starting: ..."**: the text after the colon is the coordinator's own last message; the log is in
-  `~/.loadcap/logs/coordinator.log`.
-
-In a container, or in WSL without systemd, `loadcap init` installs no service and `loadcap run` starts the coordinator when
-it is needed. On a server you reach by SSH, systemd ends your user services when you log out; `loginctl enable-linger` keeps
-them.
-
-### My command ended with exit code 143, 137, 122, 75 or 69. Why?
-
-loadcap ended it at its memory limit (122), gave up waiting (75) or did not run it without the queue or the memory limit
-you asked for (69). The message on stderr says which. 143 means SIGTERM ended the command: you stopped or cancelled it, the memory guard
-did, or something outside loadcap. 137 means SIGKILL: often the system, [because memory ran out](https://ibrahem-al.github.io/loadcap/exit-code-137-killed/),
-or loadcap, when a command it stopped was still running after 30 seconds (60 for the guard).
-[How a run can end](agent-integration.md#how-a-run-can-end) lists every case.
+| Message | What to do |
+|---|---|
+| `port 7777 is in use by something that is not a loadcap coordinator` | Stop that program, or put `export LOADCAP_PORT=7778 LOADCAP_HOME=~/.loadcap-7778` in your shell profile ([both](configuration.md#another-port)). On Windows type the two `setx` lines of the message, then open a new terminal. That loadcap doesn't start at login and has no fan limit. |
+| `LOADCAP_PORT=... needs its own data folder` | The same. |
+| `cannot write to loadcap's data folder` | Check free disk space and whether you can write to the folder named in the message. If running loadcap with `sudo` left your `~/.loadcap` owned by root, run `sudo chown -R "$USER" ~/.loadcap`. |
+| `cannot be started from inside this agent's sandbox` | Start it in a terminal, or once for good with `loadcap init`. Then [the sandbox can queue](agent-integration.md#codex-and-its-sandbox). |
+| `none is started from a ... job` | A CI runner would end it with the job. [Set it up once](ci-runners.md#set-up). |
+| `it stopped right after starting: ...` | The text behind it is the reason. The log is `~/.loadcap/logs/coordinator.log`. |
 
 ### My agent's builds don't show up in the queue
 
-Run `loadcap doctor`. It tries the queue and the hooks installed with `loadcap agents install`. The usual reasons:
+Run `loadcap doctor`. It tries the queue and the hooks of Codex, Claude Code and Gemini CLI, and says what is missing. The usual reasons:
 
-- The coordinator isn't running. The hook then leaves every command alone. `loadcap init` starts it at every login.
-- Codex has not been told to trust the hook. It skips it without a message.
-- The session was open before the rules or the hook were installed. Start a new one.
-- You always allow the command in the agent's permissions. The hook leaves it alone, and doctor doesn't notice.
-  [Replace the rule](agent-integration.md#what-it-leaves-alone).
-- The command is not one that the [hook recognizes](agent-integration.md#what-counts-as-heavy).
+- Codex skips the hook until you trust it, without a message.
+- The session was open before you installed the rules or the hook.
+- On Windows, Claude Code [runs its commands in Git Bash](agent-integration.md#on-windows), or the line isn't a simple one.
+- One of your permission rules [names the command](agent-integration.md#a-rule-that-keeps-a-command-out).
+- The hook [doesn't know the command](agent-integration.md#what-counts-as-heavy).
+
+For other agents, see [Works with](works-with.md).
 
 ### Why did my command wait?
 
-`loadcap run` reports your place in the queue, available resources and which jobs hold the rest on
-stderr about every 30 seconds. Check `loadcap status` or the dashboard. Press Ctrl-C to leave the queue
-without starting the command. Retry with a smaller `--ram` only if the estimate was too high. If it
-was a guess, use `--approx-ram` instead: loadcap cuts it to what fits. If no loadcap job is running and
-waiting is unlikely to help, close other programs to free memory.
+The command prints its place in the queue, what it needs and which jobs hold it up about every 30 seconds.
+`loadcap status` shows its place and why it waits, `loadcap top --once` also the sizes and the jobs holding it up.
+If no loadcap job runs and it waits for memory, other programs hold that: close some. Use a smaller `--ram` only if your estimate was too high.
+Ctrl-C leaves the queue.
 
 ### Why was my command refused?
 
-It can never fit: it asks for more RAM than the machine has after the headroom, more cores than the
-machine has, or more than one of your caps (`max_cpu_cores`, `max_ram_gb`, `mac_gpu_slots` 0).
-`loadcap run` then exits with status 1 without running the command.
+It asks for more cores or memory than this computer or one of your limits allows, so it could never start. The exit code is 1.
+`loadcap limits` shows what may be asked for. Under a rule such as `when active` a job waits instead.
+
+<a id="my-command-ended-with-exit-code-143-137-122-75-or-69-why"></a>
+
+### My command ended with exit code 122, 75 or 69. Why?
+
+- **122:** it went over its memory limit (`--max-ram`).
+- **75:** it gave up waiting (`--max-wait`) and never started.
+- **69:** it was not started, because the queue or a limit you asked for wasn't available.
+- **143, 137:** the memory guard or `loadcap stop` ended it. Without a message from loadcap it was something else, often the system, [because memory ran out](https://ibrahem-al.github.io/loadcap/exit-code-137-killed/).
+
+The message on stderr has the details. [All the ways a run can end](run.md#how-a-run-can-end)
+
+### Why is my fan still loud after `loadcap fan quiet`?
+
+loadcap can't set the fans. It slows its jobs once the fastest fan has been above 2,000 RPM for six seconds (or 300 RPM above its slowest speed, if
+that is more). After a minute at the slowest speed it also pauses them, one by one. Other programs can still keep the computer busy. The line `Fan limit` in `loadcap status` says what the limit does now.
+
+If it says `no fan readings`, the limit does nothing. On a Mac, install the Xcode Command Line Tools and run
+`loadcap init` again. For Linux [see below](#does-it-run-on-linux). `loadcap cap 30 --jobs-only` works without readings.
+
+### Which tools need something special behind `loadcap run`?
+
+- **`php artisan test`** in a terminal fails with "Failed to open stream: Device not configured", because a job has no terminal of its own. Add `--without-tty`.
+- **Composer** ends a script's command after 300 seconds, and `timeout` after its own time; waiting would count. Put loadcap outside:
+  `loadcap run -- composer test`, `loadcap run -- timeout 300 npm test`. (Not in PowerShell and cmd: Windows' own `timeout` only waits.)
+  A pause counts for Composer too: `COMPOSER_PROCESS_TIMEOUT=0 loadcap run -- composer test` runs without that limit.
+- **tmux:** put loadcap inside, `tmux new -d 'loadcap run -- npm test'`. The other way round the command runs without a place in the queue.
+
+### What do Pause, Stop and Cancel reach?
+
+The command and everything it has started. They don't reach:
+
+- **Work in a daemon or server**, such as Docker, Podman, Bazel, a Gradle daemon or sbt server that was there before, or a database. It goes on, and
+  `loadcap pause` says so. A build with Docker or `mvnd` may fail after a pause, because the daemon misses its client.
+- **A container that ignores the signal.** Start it with `docker run --init --rm`, and look with `docker ps` after a cancel.
+- **The .NET compile server**, which other builds use. `dotnet build-server shutdown` ends it.
+
+A paused job's time limits run on, so a test may fail afterwards. A paused database migration keeps its locks.
+
+## What it does to my computer
+
+### Does loadcap throttle applications it did not launch?
+
+Only on macOS, and only busy commands of coding agents. While `loadcap cap 40` or a fan limit slows jobs, commands that Claude Code, Codex, Gemini CLI or
+Antigravity have started go to background priority, and back afterwards. `loadcap cap 40 --jobs-only` doesn't do that. To turn it off for good:
+
+```bash
+curl -X PUT http://127.0.0.1:7777/settings -H 'Content-Type: application/json' -d '{"throttle_agent_children": false}'
+```
+
+A second setting, [`throttle_agent_duty`](configuration.md#settings), also pauses such commands for moments, and is off unless you turn it on.
+loadcap ends a program outside the queue only with [`loadcap leftovers --stop`](look.md#what-agents-left-running-loadcap-leftovers), after a question
+(none with `--yes`).
+
+### Does it need root?
+
+No. It runs as you, and can only signal your own processes.
+
+### Does it send telemetry?
+
+No. The coordinator contacts other computers only if you set up a [relay](relay.md) of your own, or run jobs on Kaggle (through the `kaggle` command).
+The dashboard loads nothing from other sites.
+
+So we don't know that you use loadcap, or what for, unless you [tell us](https://github.com/Ibrahem-al/loadcap/discussions/103).
+
+### What does it store about my commands?
+
+For each `loadcap run` the whole command line, its folder, the label, when it ran, how long and how it ended, in `~/.loadcap/state.db`. It stays
+there until you delete it. Environment variables are not stored, and output only of a job that [Resume started again](configuration.md#relaunch-allow_relaunch).
+
+- **Who can read it:** the folder is closed to other users of the computer, but the API has no password: while loadcap runs, any program on the
+  computer can ask it, also one of another user.
+- **Passwords and tokens** belong in an environment variable or a file, not in the command. In the label that loadcap makes of a command
+  those in a usual shape are replaced by `[secret]`. That is no guarantee (it doesn't know `mysql -pPASSWORD`), and the stored command line keeps them.
+- **To erase the history:** `loadcap shutdown`, then `rm ~/.loadcap/state.db*`, then `loadcap start`. Your limits and learned sizes go too.
+  Output of jobs that Resume started is in `~/.loadcap/logs`.
+
+### Can an agent change my limits?
+
+Yes, any program on your computer can run `loadcap limits --cpu off`. Put `"limits_locked": true` in `~/.loadcap/config.json` and
+restart loadcap: then limits can only be made stricter. An agent that may write to that file can still undo it.
+[Details](configuration.md#lock-your-limits-limits_locked)
+
+### Is the API safe to expose on my network?
+
+No. It has no password, and any program that reaches it can stop your jobs. It listens on `127.0.0.1` only and refuses requests from
+web pages. Don't put a proxy in front that lets others in.
+
+### What happens if the coordinator crashes?
+
+- **Running jobs go on.** Paused ones run too, until loadcap is back and pauses them again.
+- **Waiting commands** keep their place if the coordinator is back within about a minute. Otherwise they run without the queue, or not at
+  all with [`--strict`](run.md#never-without-the-queue---strict).
+- **To restart it:** the service of `loadcap init` does it by itself on macOS and Linux. Otherwise run `loadcap start`, or the next `loadcap run` starts it.
+- **What ended meanwhile** is in the history once it is back. From an agent's sandbox it may say "Result unknown": check the output.
+  loadcap doesn't run such a command again.
+
+A damaged database is kept as `state.db.damaged-<date>` and loadcap begins with a new one, so set your limits again.
 
 ### What happens to my job when the laptop sleeps?
 
-On macOS, with the helpers installed, and on Linux with systemd, loadcap asks running local jobs to pause before sleep (training
-jobs save first, about 20 s are allowed) and resumes them on wake. Jobs you paused stay paused.
+On a Mac with the helpers of `loadcap init`, and on Linux with systemd, running jobs are paused before sleep and go on afterwards. Jobs you
+paused stay paused. A training gets about 20 seconds to save first. Linux allows only 5; for more, set `InhibitDelayMaxSec=25` under
+`[Login]` in `/etc/systemd/logind.conf.d/loadcap.conf` and restart the computer.
 
-Linux gives them less time: logind lets the machine sleep after 5 s. If your jobs need longer to save, set
-`InhibitDelayMaxSec=25` under `[Login]` in `/etc/systemd/logind.conf.d/loadcap.conf` and restart the machine.
+To keep the computer awake: `loadcap awake -- <command>` while a command runs, or `loadcap awake -m 90` for 90 minutes. `loadcap awake --off` ends it.
 
-To keep a Mac or Linux machine from going to sleep by itself, use `loadcap awake`: `loadcap awake -- <command>` while the command runs,
-`loadcap awake -m 90` for 90 minutes (60 without `-m`). `loadcap awake --status` shows the minutes left, `--off` ends it.
+### How do I stop loadcap from starting at login?
+
+`loadcap uninstall` removes the login service and stops loadcap. History, settings and your agents' rules stay. `loadcap init` brings it
+back. Without the service, `loadcap run` starts loadcap when it is needed, and `loadcap shutdown` stops it.
+
+**You removed the package first?** Then the login service and your agents' rules are still there. Install loadcap again and take
+[all the steps](../README.md#uninstall) in their order.
+
+## Where it runs
+
+### Does it run on Linux?
+
+Yes: the queue, limits, pause, the memory guard, the dashboard and a systemd user service. Our tests run on GitHub's Ubuntu machines.
+We have not tried containers, WSL or a Linux desktop ourselves. What differs from macOS:
+
+| | On Linux |
+|---|---|
+| Fan limit | Only where the kernel shows fan speeds under `/sys/class/hwmon`. Many desktop boards need a driver first: `sensors-detect` from lm-sensors finds it. |
+| `--max-cpu`, `--max-ram` | With systemd and cgroup v2 the kernel holds the memory limit, and from systemd 252 on (Ubuntu 24.04, Debian 12) the CPU limit too. Otherwise loadcap does it itself, with [pauses](run.md#a-cpu-limit) and [a watcher](run.md#a-hard-memory-limit), which is less exact. |
+| Slowing jobs (`loadcap cap`, the fan limit) | They are paused for moments. There is [no background priority](architecture.md#background-priority-on-linux). |
+| Pause before sleep | Needs systemd-logind, `gdbus` and `systemd-inhibit`. |
+| Memory guard | Notices a shortage earlier if the kernel reports memory pressure (PSI). `loadcap doctor` says when it doesn't. On RHEL and CentOS Stream the kernel option `psi=1` turns it on. |
+| GPU | `--gpu` jobs take turns. The load shown is that of the busiest AMD or NVIDIA card; for NVIDIA, `nvidia-smi` must work. Others, such as Intel's, aren't shown. |
+| A server you reach by SSH | A build ends when the connection does, as without loadcap: start it in tmux. The login service stops once you are logged out and nothing of yours runs, and starts at the next login. For cron jobs or CI runners keep it on with `loginctl enable-linger` (`disable-linger` undoes it). [See the dashboard](#how-do-i-see-the-dashboard-of-a-computer-i-reach-by-ssh) |
+| A container | It has a queue of its own, except with `docker run --network host`. `loadcap init` installs no service there; `loadcap run` starts loadcap when needed. The container's memory limit is seen (cgroup v2), its CPU limit isn't: say `loadcap limits --cpu 2`. Docker's `-p 7777:7777` doesn't reach the dashboard; use `loadcap top` inside. |
+| WSL 2 | loadcap sees only the memory that WSL may use, by default half of the computer's. It shares no queue with a loadcap on Windows. If you use both, give one of them [another port](configuration.md#another-port), because Windows passes `127.0.0.1:7777` on to WSL. Without systemd (`systemctl --user status` fails) there is no service, as in a container. |
+
+### Does it run on Windows?
+
+Yes, but that is **experimental**. You need [uv](https://docs.astral.sh/uv/getting-started/installation/) (or pipx) and [Git](https://git-scm.com/install/windows). In PowerShell:
+
+```powershell
+uv tool install git+https://github.com/Ibrahem-al/loadcap
+uv tool update-shell
+```
+
+Open a new terminal, so that it finds `loadcap`, and try it in the folder of a project, with your own build command in the last line:
+
+```powershell
+loadcap start
+loadcap doctor
+loadcap run -- npm run build
+```
+
+To keep it, run `loadcap init`: loadcap then starts at every login (an entry under Settings > Apps > Startup). It doesn't ask about your agents there;
+[one line sets up Codex and Claude Code](../README.md#how-agents-use-it).
+
+**Why experimental:** builds, the queue, pause, stop and limits were tried on one Windows 11 desktop and on GitHub's test machines. The hook ran in the real
+Codex CLI and Claude Code, but with a stand-in for the model. Not tried yet: a real model, the start after a restart of the
+computer, a computer that really runs short of memory or goes to sleep, and weeks of use.
+
+**What you type differently:**
+
+| | On Windows |
+|---|---|
+| `loadcap` is "not recognized" | Open a new terminal. If that doesn't help, see [command not found](#loadcap-command-not-found). |
+| A variable for one command | Not in front, as in `CI=1 loadcap run ...`. In PowerShell first type `$env:CI = '1'`, in cmd `set CI=1`. It holds until you close the terminal. |
+| Several commands | `loadcap run -- cmd /c "npm ci && npm test"` |
+| A program in the current folder | With its path, also in cmd: `loadcap run -- .\gradlew build` |
+| `.ps1` and `.sh` scripts | Need their shell in front: `loadcap run -- powershell -File .\build.ps1`. For `loadcap run -- bash ./build.sh` use Git Bash: elsewhere `bash` can be the one of WSL, whose programs loadcap can't limit. |
+| Options with a colon | PowerShell cuts `-tl:off` or `-m:2` in two behind a `--`, and the build fails. Put them in quotes, `loadcap run -- dotnet build '-tl:off'`, or leave out the `--`. |
+| Upgrades | Windows doesn't replace a program in use. Run `loadcap shutdown` first, and let every `loadcap run` end. If uv still says that `loadcap.exe` is in use, look at `loadcap --version`: it may be upgraded all the same. If loadcap doesn't start any more (`No module named 'loadcap'`), run `uv tool upgrade loadcap`. |
+
+**What works differently:**
+
+| | On Windows |
+|---|---|
+| The hook | Changes only [simple PowerShell lines](agent-integration.md#on-windows). Claude Code's commands in Git Bash, and those in [Codex's `elevated` and `mxc` sandboxes](agent-integration.md#codexs-sandbox-on-windows), don't queue. |
+| Limits | Windows itself holds `loadcap cap`, `--max-cpu` and `--max-ram`. `--max-ram` counts [committed memory](run.md#a-hard-memory-limit), which can be much more than a program uses. For a running job it can't be changed. |
+| Stop, and the memory guard | End a job with exit code 143. It gets no chance to save. Stop does it at once. The guard goes by free memory, not by swap. It first asks, which a plain command doesn't notice, and ends the job 45 seconds later if memory is still short. |
+| Ctrl-C with npm and other `.cmd` programs | The program ends, then cmd.exe may ask `Terminate batch job (Y/N)?`. In cmd it does so without loadcap too, in PowerShell only with it. `loadcap run` waits until you answer. |
+| When a command ends | Everything it left running in the background ends too, such as a dev server, also when `loadcap run` is killed. |
+| If the agent is killed | Its command goes on and keeps its place in the queue. `loadcap status` shows it, `loadcap cancel ID` ends it. |
+| Visual C++, MSBuild, C# | Each job gets build helpers of its own, so a C# build may take a few seconds longer. |
+| `sccache`, an idle Gradle daemon | A build may fail when the job that started them ends (not tried). Run `sccache --start-server` first, outside loadcap. Use Gradle with `--no-daemon`. |
+| A command started as administrator | Can only be paused or stopped if loadcap was started as administrator too. |
+| If loadcap was started by an agent or CI runner | It may end with that program. Starting at login avoids this. After a crash the next `loadcap run` starts it. |
+| WSL | Is like a second computer: loadcap in Windows doesn't see what runs in there. If you install it in both, give the one in WSL [another port](configuration.md#another-port), since Windows programs can reach WSL's port 7777 too (not tried). |
+| `loadcap top` | Prints once, no live view. |
+| Not there yet | `loadcap leftovers`, `awake`, `fan`, `hook` and `shims`, the training client, starting an ended job again, pausing before sleep, and the GPU's load. |
+
+### Can several CI runners on one machine share it?
+
+It is made for self-hosted ones, but was only simulated and not yet tried with a real runner. [Set-up and what doesn't work](ci-runners.md)
+
+### Can several people use loadcap on one Mac or server?
+
+Several agents of one account: yes. Several accounts: no. loadcap doesn't check who asks, so anybody with an account there can see and cancel the
+jobs. Everyone can have [a loadcap of their own](configuration.md#another-port), but those don't share a queue. For a build machine, let one
+account run all the builds.
 
 ### How do I see the dashboard of a computer I reach by SSH?
 
-Forward the port, with the same number on both sides:
+Forward the port, with the same number on both sides, and open `http://127.0.0.1:7777` on your own computer:
 
 ```sh
 ssh -N -L 7777:127.0.0.1:7777 you@server
 ```
 
-Then open `http://127.0.0.1:7777` in the browser on your own computer. The first number is the port on
-your computer, the second the one on the server. They must be the same: loadcap only accepts requests
-whose `Host` names the coordinator port on `127.0.0.1` or `localhost`, so `ssh -N -L 8080:127.0.0.1:7777 you@server` shows only
-"forbidden: the coordinator only accepts local requests".
+With two different numbers you see only `forbidden: the coordinator only accepts local requests`. If 7777 is taken on your computer, give the server's
+loadcap [another port](configuration.md#another-port). Don't add `-g` or forward to `0.0.0.0`: loadcap has no password.
 
-If 7777 is already in use on your computer, give the loadcap on the server
-[another port](configuration.md#another-port) and forward that one.
+## Choosing
 
-The command opens the port on your own computer only, not on the network. Do not add `-g` or forward
-to `0.0.0.0`: loadcap has no password.
+### Why not `make -j4`, `nice`, `systemd-run`, GNU parallel or a semaphore?
 
-### Can several people use loadcap on one Mac or server?
+<a id="how-is-this-different-from-nice-taskpolicy-or-cgroups"></a>Often one of them is enough. Take loadcap when builds of different sizes come from several
+agents or terminals that don't know of each other, and the next one should wait instead of being slowed or killed.
 
-Several agents of one account: yes, that is what it is for. Several accounts: no. There is one port for the whole computer and no
-password, and loadcap doesn't check which account asks. Anybody with an account there can see and cancel the jobs. Everyone can have
-a loadcap of their own ([another port and folder](configuration.md#another-port)), but those don't share a queue. For a build machine, let one
-account run all the builds.
+| Tool | Enough when | What it leaves open |
+|---|---|---|
+| A lock file: `lockf -k /tmp/heavy.lock make` (macOS 27), `flock /tmp/heavy.lock make` (Linux) | one heavy job at a time is fine | Two small jobs that would fit together wait for each other too. |
+| The agent's own limit on [subagents](https://ibrahem-al.github.io/loadcap/mac-slow-parallel-coding-agents/) | one session starts too much | It counts agents, not builds, and each session counts for itself. |
+| `docker run --cpus 4 -m 8g` | each job needs a wall of its own, and runs on Linux | Each container has its own limit, and none waits for another. Xcode builds can't run in one. |
+| `make -j4`, `cargo -j4` | one build at a time is too much | Three agents start three of them: 12 workers, and nobody adds up the memory. |
+| `nice`, `taskpolicy` | the computer is slow, but has memory to spare | Every build still starts at once. |
+| `systemd-run --user --scope --slice=builds.slice make`, with `MemoryMax=` set on the slice (Linux) | the desktop has to survive, whatever a build does | Nothing waits: over the limit the kernel ends processes in the slice. |
+| `parallel --memfree 4G` | one command starts all the jobs | It holds only the jobs of its own list, not those of another agent. |
+| `sem --fg --id build -j 2` | all jobs are about the same size | It counts jobs, not cores or memory. |
 
-### Is the API safe to expose on my network?
+They combine: `loadcap run -- make -j4`. The table comes from the tools' own manuals; nothing was measured against loadcap.
+[Queues made for agents, tried](comparison.md)
 
-No, and it does not try to be: it has no authentication and binds `127.0.0.1` only. It refuses requests
-with a foreign `Host` or `Origin` header and cross-site browser requests, so web pages cannot drive it,
-but any program running on your machine can. Do not put it behind a proxy that forwards outside traffic
-to it.
+### Can I trust the hook?
+
+It changes the command that your agent wrote, so look at what it does first: [examples and rules](agent-integration.md#what-the-hook-does).
+
+- It never approves or blocks a command. If it fails, or can't read a line with certainty, the line runs as the agent wrote it.
+- So it also **misses builds**: those in scripts, Makefiles and loops, and any command that
+  [one of your permission rules names](agent-integration.md#a-rule-that-keeps-a-command-out). "Yes, and don't ask again" in Claude Code writes such a rule.
+  `loadcap status` shows whether yours are in the queue.
+- It can't see rules that you give only as options, such as `--disallowedTools`. A command forbidden only there
+  [can run in its changed form](agent-integration.md#permission-prompts-timeouts). Put such a rule into the agent's settings.
+
+You can do without it: `loadcap agents install --codex --claude` adds only the rules that ask the agent to write
+`loadcap run` itself, and for Claude Code a skill.
+
+### Who makes it, and is it written by AI?
+
+One maintainer, with help from [contributors](https://github.com/Ibrahem-al/loadcap/graphs/contributors). Coding agents wrote most of the code and these pages; the commits
+name them. It is young: 0.1.0 came out in December 2026.
+
+- **What checks it:** automatic tests on macOS, Linux and Windows. [Nobody from outside has audited it](SECURITY_REVIEW.md).
+- **If it is given up one day:** your projects don't depend on it. Without `loadcap run --` in front, a command is what it was.
+  [Uninstalling](../README.md#uninstall) takes a few commands, and the license (Apache-2.0) lets anyone go on with it.
+
+To try it with little risk, use `loadcap start` and `loadcap run` by hand first. That changes no agent's files and installs no service.

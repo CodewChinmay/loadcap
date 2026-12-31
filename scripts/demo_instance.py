@@ -6,8 +6,8 @@ Every job is a real `loadcap run` wrapping `sleep`, so leases, the queue and the
 they do for real work, but nothing heavy runs. Labels start with "demo:". The machine readings on the
 dashboard (CPU, RAM, swap) are this machine's real numbers. A CPU cap of 8 cores is set so that some demo
 jobs wait in the queue. Ctrl-C (or --hold seconds) stops the jobs and the instance and deletes its home.
-Used to make docs/assets/dashboard.png and dashboard-dark.png: a window of 920 x 795 at double resolution, scrolled
-down to the queue, once light and once dark. Never run it against port 7777.
+Used to make docs/assets/dashboard.png (a window of 1232x770 at 2880 pixels, light, scrolled 476 down so that the queue and
+the limits are in it); never run it against port 7777.
 """
 import argparse
 import json
@@ -25,8 +25,6 @@ JOBS = [  # (label, cores, GB, priority)
     ("demo: next build (web)", 4, 3, 1),
     ("demo: cargo test --workspace", 3, 2, 2),
     ("demo: pytest -n 4 (api)", 4, 2, 2),
-    ("demo: playwright screenshots", 2, 2, 3),
-    ("demo: ffmpeg encode (trailer)", 4, 1, 3),
 ]
 
 
