@@ -94,13 +94,13 @@ def test_a_job_that_the_cpu_cap_has_just_stopped_can_save_when_it_is_stopped(cor
     assert p.wait(20) == 7 and not core._throttled and not core._stopped_now
 
 
-FORKS = """
-import signal, subprocess, sys, time
-def fork(*_):
+FORKS = r"""
+import os, signal, subprocess, sys, time
+def fork(*_):       # (os.write: the signal can come while the line below is still being printed)
     p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], stdout=subprocess.DEVNULL)
-    print(p.pid, flush=True)
+    os.write(1, b"%d\n" % p.pid)
 signal.signal(signal.SIGUSR1, fork)
-print(flush=True)
+os.write(1, b"\n")
 while True:
     time.sleep(1)
 """
