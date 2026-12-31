@@ -109,6 +109,8 @@ def test_a_test_instance_that_receives_sighup_cleans_up_its_coordinator(tmp_path
         assert not os.path.exists(home), "Temporary coordinator home was not removed: %s" % home
 
     finally:
-        if proc.poll() is None:
+        try:
             os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         proc.wait(timeout=5)
