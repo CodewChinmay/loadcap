@@ -45,6 +45,7 @@ def package(folder, **what):
     ("pnpm-workspace.yaml", "pnpm --filter web build", "None None"), ("composer.json", "composer test", "None None"),
     ("deno.json", "deno task build", "None None"), ("package.json", "npm run build", "None None"),
     ("CMakeCache.txt", "cmake --build .", "cmake --build None"), ("vitest.config.ts", "vitest", "vitest None"),
+    ("Makefile", "make test", "None None"), ("justfile", "just test", "None None"),
     (".cargo/config.toml", "cargo build", "cargo build CARGO_BUILD_JOBS=1"),
     ("gradle.properties", "gradle build", "gradle build GRADLE_OPTS=-Dorg.gradle.workers.max=1")])
 def test_only_files_are_read(tmp_path, name, cmd, found):

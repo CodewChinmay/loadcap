@@ -2,6 +2,7 @@
 heavy_commands.py. Nothing is run or included. What this small reader can't know becomes a variable (UNKNOWN) or a line None."""
 import os
 import re
+import stat
 import sys
 
 UNKNOWN = "$NOT_KNOWN"              # (as a variable of the shell, whose value nobody knows here either)
@@ -34,7 +35,9 @@ class Rule(object):
 
 def _text(path):
     if path not in files:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)), encoding="utf-8", errors="replace") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):      # (a link to /dev/zero has no end)
+                raise ValueError("not a file of the usual kind")
             text = f.read(MOST_BYTES + 1)
         files[path] = None if len(text) > MOST_BYTES else text.replace("\r\n", "\n")
     return files[path]
