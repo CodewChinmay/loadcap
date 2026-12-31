@@ -2,6 +2,8 @@
 
 **Your coding agents all build at once. loadcap makes them take turns.**
 
+<sub>In short: [简体中文](https://ibrahem-al.github.io/loadcap/zh/) · [日本語](https://ibrahem-al.github.io/loadcap/ja/) · [한국어](https://ibrahem-al.github.io/loadcap/ko/)</sub>
+
 Several builds at once can slow a computer to a crawl or run it out of memory. Put `loadcap run --` before each one:
 it starts when its CPU and RAM requests fit, and waits when they don't. For Claude Code and Codex, a
 [hook](#a-hook-that-wraps-commands-for-the-agent) can do that.
