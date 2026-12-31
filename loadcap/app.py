@@ -1408,6 +1408,7 @@ atexit.register(heat_stop)
 
 
 async def startup():
+    core.times_back()
     db.x("UPDATE sessions SET last_heartbeat=? WHERE status='active'", (now(),))  # restart grace
     core.on_startup()       # relay marks and queued Kaggle pushes only lived in memory
     try:

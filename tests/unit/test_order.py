@@ -71,6 +71,57 @@ def test_the_setting_takes_only_true_and_false(w, value):
     assert e.value.status == 400
 
 
+def _clock_set(w, by, away):
+    """away: while the coordinator was not there."""
+    w.core.clock_tick(w.clock["now"], 100.0)
+    w.clock["now"] += by
+    if away:
+        w.core.times_back()                             # (as app.startup does)
+    else:
+        w.core.clock_tick(w.clock["now"], 100.0)
+
+
+@pytest.mark.parametrize("away", [False, True])
+@pytest.mark.parametrize("turns", [False, True])
+def test_a_clock_that_was_set_back_lets_nobody_overtake(w, turns, away):
+    w.core.update_settings({"take_turns": turns})
+    first = w.ask(16)
+    waits = [w.ask(10), w.ask(9)]
+    _clock_set(w, -7200, away)
+    late = w.ask(10)
+    assert w.line() == waits + [late]                   # (it came first, for two hours)
+    assert all(w.row(lid)["created_at"] <= w.clock["now"] for lid in waits)
+    w.core.release_lease(first)
+    assert w.runs(waits[0]) and not w.runs(late)
+
+
+def test_after_a_clock_was_set_back_an_agent_still_gets_its_turn(w):
+    w.ask(10)
+    w.ask(6, agent=B)
+    a = w.ask(10)
+    _clock_set(w, -7200, False)
+    assert w.line() == [a]
+    b = [w.ask(10, agent=B) for _ in range(3)]
+    assert w.line() == [a] + b
+    c = w.ask(10, agent=C)
+    assert w.line() == [a, b[0], c] + b[1:]             # (its start seemed to lie ahead: the others all had more turns)
+
+
+@pytest.mark.parametrize("away", [False, True])
+def test_a_clock_that_was_set_back_keeps_no_lease_of_a_client_that_is_gone(w, away):
+    lid = w.ask(1, job_id=w.job("x"))                   # (one that uses the API, and dies without a word)
+    w.core.clock_tick(w.clock["now"], 100.0)
+    w.clock["now"] += 300
+    w.core.heartbeat(w.sid[2], {})
+    _clock_set(w, -7200, away)
+    w.clock["now"] += 90
+    w.core.reap()
+    assert w.runs(lid)                                  # (as if the clock had not been touched)
+    w.clock["now"] += 200
+    w.core.reap()
+    assert w.row(lid)["status"] == "released"           # (it stayed for two hours)
+
+
 # ------------------------------------------------------------------------------------------------ taking turns
 def test_agents_take_turns_and_keep_them_after_each_start(w):
     running = w.ask(16)

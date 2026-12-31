@@ -190,8 +190,18 @@ class Clock(object):
     def time(self):
         return self.now
 
+    monotonic = time
+
     def sleep(self, seconds):
         self.now += seconds
+
+
+def test_a_clock_that_is_set_back_does_not_make_it_wait_longer(monkeypatch):
+    clock, asked = Clock(), []
+    monkeypatch.setattr(service, "time", clock)
+    monkeypatch.setattr(clock, "time", lambda: -3600.0 * len(asked))
+    monkeypatch.setattr(service, "healthy", lambda: asked.append(1) or len(asked) > 1000)
+    assert service.wait_healthy(5) is False and len(asked) < 50
 
 
 def failed_start(capsys, wait=30, at_most=15):

@@ -134,8 +134,8 @@ def healthy(timeout=1.0):
 
 def wait_healthy(seconds, until=lambda: False):
     """Wait for /health; until() -> True means there is nothing left to wait for."""
-    t0 = time.time()
-    while time.time() - t0 < seconds:
+    t0 = time.monotonic()       # (the clock may be set back meanwhile)
+    while time.monotonic() - t0 < seconds:
         over = until()
         if healthy():
             return True
@@ -162,8 +162,8 @@ def launchd_unload():
     """bootout, and wait until the coordinator is gone: launchctl returns before that, and until then the port is
     taken and a new bootstrap fails."""
     _launchctl("bootout", _agent())
-    t0 = time.time()
-    while launchd_loaded() and time.time() - t0 < 10:
+    t0 = time.monotonic()
+    while launchd_loaded() and time.monotonic() - t0 < 10:
         time.sleep(0.25)
 
 
