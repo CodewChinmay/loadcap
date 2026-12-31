@@ -2,30 +2,35 @@
 // only behind `import.meta.env.VITE_PUBLIC`, so the public build tree-shakes it away.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ago, arr, gb, num, obj, priorityText } from './format.js';
-import { Boundary, Card, HelpPopover, Meter, Pill, ThemeControl, useApp, usePhone } from './ui.jsx';
-import { autoResumeWhen, macLease, plainQueueReason, shortNum, txt, WarnIcon } from './Board.jsx';
+import { ago, arr, gb, isNum, isStopping, num, obj, plural, priorityText, unsupported, upper } from './format.js';
+import { Boundary, Card, HelpPopover, keepTabIn, Meter, Pill, ThemeControl, useApp, useDismiss, usePhone } from './ui.jsx';
+import { autoResumeWhen, describe, isStopped, jobFocusTarget, macLease, plainQueueReason, short, shortNum, txt, WarnIcon } from './Board.jsx';
 import { openHowTo } from './nav.js';
+import { jobMarks, JobNotes, JobUse, LimitsLine, LimitsSettings, LimitsTable, LimitJob, LiveKind, liveTarget, useRows } from './limits.jsx';
+import { canLimitRam, canStartAgain, capsNow, FIRST_KIND, holdersOf, isCommand, keepsWords, limitRows, LIVE, liveWords, pausedWords, slowedWords, stoppedWords, useWords, waitNotes } from './limits.js';
+import { PAGE_MAX, readOlder, sentUntil } from './older.js';
 
-// Shared modal behaviour for the drawers and the phone's "More actions" sheet: focus moves to the Close button,
-// Tab stays inside, Escape closes, the page behind doesn't scroll, and focus goes back to the opener on close.
-function useModal(ref, close, returnTo) {
+export { jobMarks, JobNotes, JobUse, LimitsLine, keepsWords, waitNotes, pausedWords, stoppedWords, useRows, useWords };
+
+// Why a job rests: what it keeps and who waits for it, or that its process has ended. null: any other job
+export function restWords(j, state, now) {
+  return j.state === 'paused' && j.paused ? pausedWords(j.paused, now) : isStopped(j, state) ? `${stoppedWords(j, state)}.` : null;
+}
+
+// For the drawers and sheets: the focus moves to Close, Tab stays inside, Escape closes, the page behind doesn't scroll, and the focus goes back to the opener.
+// over: it lies over the job details, which close on Escape too: then only this one closes.
+function useModal(ref, close, returnTo, over = false) {
   useEffect(() => {
     ref.current?.querySelector('.drawer-close')?.focus();
     const onKey = (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); close(); }
-      if (e.key === 'Tab' && ref.current) {
-        const f = [...ref.current.querySelectorAll('button, a[href], select, input, textarea, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled);
-        if (!f.length) return;
-        if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
-        else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
-      }
+      if (e.key === 'Escape') { e.preventDefault(); if (over) e.stopPropagation(); close(); }
+      if (e.key === 'Tab') keepTabIn(e, ref.current);
     };
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, over);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, over);
       document.body.style.overflow = prevOverflow;
       const el = returnTo && returnTo.current;
       if (el && el.focus && el.isConnected) el.focus();
@@ -40,6 +45,8 @@ const useApi = () => useContext(ApiCtx);
 
 export function ControlsRoot({ mock, children }) {
   const [toasts, setToasts] = useState([]);
+  const [limit, setLimit] = useState(null);          // the job that gets limits of its own: {id, opener}
+  const closeLimit = useCallback(() => setLimit(null), []);
   const toast = useCallback((msg, tone = 'neutral') => {
     const id = Math.random();
     setToasts((t) => [...t.slice(-3), { id, msg, tone }]);
@@ -47,7 +54,8 @@ export function ControlsRoot({ mock, children }) {
     if (tone !== 'bad') setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4500);
   }, []);
 
-  // opts.quiet: HTTP statuses returned as { quietStatus } without a toast (e.g. a route an older coordinator lacks)
+  // opts.quiet: HTTP statuses returned as { quietStatus } without a toast (e.g. a route an older coordinator lacks);
+  // opts.answer: a refusal is returned as { refused: its words }, for a dialog that shows them itself
   const call = useCallback(async (method, path, body, opts) => {
     if (mock) {
       toast(`Mock mode: would ${method} ${path}${body !== undefined ? ` ${JSON.stringify(body)}` : ''}`);
@@ -65,22 +73,24 @@ export function ControlsRoot({ mock, children }) {
       if (!r.ok) {
         if (opts && Array.isArray(opts.quiet) && opts.quiet.includes(r.status)) return { quietStatus: r.status };
         const detail = data && typeof data === 'object' ? data.detail || data.error : data;
-        toast(`Didn't work (${r.status})${detail ? `: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : ''}`, 'bad');
+        const words = typeof detail === 'string' ? detail : detail ? JSON.stringify(detail) : '';
+        if (opts && opts.answer) return { refused: words || `It didn't work (${r.status}).` };
+        toast(`Didn't work (${r.status})${words ? `: ${words}` : ''}`, 'bad');
         return null;
       }
       return data ?? { ok: true, empty: true };
     } catch (e) {
-      toast(`Couldn't reach the coordinator: ${e.message}`, 'bad');
+      toast('loadcap doesn’t answer, so nothing was changed. If it is off, start it: loadcap start', 'bad');
       return null;
     }
   }, [mock, toast]);
 
   return (
-    <ApiCtx.Provider value={{ call, toast, mock }}>
+    <ApiCtx.Provider value={{ call, toast, mock, limit, closeLimit, limitJob: (id, opener) => setLimit({ id, opener: { current: opener } }) }}>
       {children}
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className={`toast toast-${t.tone}`}>
+          <div key={t.id} className={t.tone === 'said' ? 'sr-only' : `toast toast-${t.tone}`}>
             <span>{t.msg}</span>
             {t.tone === 'bad' && (
               <button type="button" className="toast-close" onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}>Close</button>
@@ -92,123 +102,181 @@ export function ControlsRoot({ mock, children }) {
   );
 }
 
+// "Limit this job": what `loadcap limits --job` sets. It hangs at the page (App.jsx) and not at the job's row, which goes away when the job is
+// paused or ends.
+export function JobLimits() {
+  const { limit, closeLimit } = useApi();
+  return limit && createPortal(<Boundary label="Limit this job"><LimitDialog id={limit.id} opener={limit.opener} onClose={closeLimit} /></Boundary>, document.body);
+}
+function LimitDialog({ id, opener, onClose }) {
+  const { call, toast } = useApi();
+  const { jobsById } = useApp();
+  const ref = useRef(null);
+  useModal(ref, onClose, opener, true);
+  useEffect(() => { ref.current?.querySelector('[data-first]')?.focus({ preventScroll: true }); }, []);
+  const job = jobsById[id];
+  return (
+    <div className="drawer-wrap sheet-wrap lim-job-wrap" onMouseDown={backdrop(onClose)}>
+      <div className="sheet lim-job" role="dialog" aria-modal="true" aria-labelledby="lim-job-t" ref={ref}>
+        <header className="drawer-head">
+          <div className="drawer-titles">
+            <h2 id="lim-job-t">Limit this job</h2>
+            <p className="card-sub">{short((job && job.label) || id)}</p>
+          </div>
+          <button type="button" className="btn drawer-close" onClick={onClose}>Close</button>
+        </header>
+        {job && job.state !== 'finished' ? <LimitJob job={job} call={call} toast={toast} onDone={onClose} /> : <p role="status">This job has ended.</p>}
+      </div>
+    </div>
+  );
+}
+
 // Brief "…" state after a click; cleared when the watched server value changes
-// (the SSE state is the source of truth) or after a timeout.
+// (the SSE state is the source of truth) or after a timeout. `words`: what a screen reader hears once the coordinator has
+// accepted it (on the screen the job itself shows it).
 function useBusy(watch) {
+  const { toast } = useApi();
   const [busy, setBusy] = useState(null);
   const timer = useRef(null);
   useEffect(() => { setBusy(null); }, [watch]);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const run = async (name, fn) => {
+  const run = async (name, fn, words) => {
     setBusy(name);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setBusy(null), 8000);
     const res = await fn();
-    if (!res) { clearTimeout(timer.current); setBusy(null); }
+    if (!res) { clearTimeout(timer.current); setBusy(null); } else if (words) toast(words, 'said');
   };
   return [busy, run];
 }
 
-function Btn({ busy, children, className = '', ...rest }) {
+// busy: true shows "…", a text shows itself. Not `disabled` meanwhile: the browser takes the focus away from a disabled button.
+// of: whose button it is (a job, a session), for a screen reader's list of buttons
+function Btn({ busy, of, children, className = '', onClick, ...rest }) {
   return (
-    <button type="button" className={`btn ${className}`} disabled={!!busy || rest.disabled} {...rest}>
-      {busy ? '…' : children}
+    <button type="button" className={`btn ${className}`} aria-label={of ? `${children || busy}: ${of}` : undefined} aria-disabled={busy ? true : undefined} onClick={busy ? undefined : onClick} {...rest}>
+      {busy === true ? '…' : busy || children}
     </button>
   );
 }
 
-// parts: which buttons to show ('main' = Pause/Resume, 'stop' = Stop after next save, 'cancel').
-// Always in the same order: [Pause|Resume] [Stop after next save] [⋯] | [Cancel]. Buttons are secondary in
-// lists, cards and tables; `primary` makes the main action solid (the job drawer's one primary action).
-// A requested stop-after-save shows as the "Stops after next save" pill next to the job's state.
-// `quiet` = a second place for the same job on one screen (the Colab held-slot strip): Relaunch is secondary there
-// `grid` (the jobs tables): [primary][secondary][⋯] packed left with 8 px gaps (no placeholders), a
-// flexible spacer, a 1 px divider, then Cancel pinned at the cell's right edge, so it sits at the same x on every row. `onDetails` adds "Details"
-// to the ⋯ menu (tables and cards), so ⋯ is on every unfinished table row. `drawer`: the job's detail drawer / sheet.
-// Phone (<= 640 px): each row shows at most [primary] [⋯]; Cancel is the ⋯ item "Cancel job…" (red, same confirm naming the
-// job), and Stop after next save is in ⋯ too. Only the drawer keeps Cancel visible, as a full-width ghost button at the bottom.
+// Keeps the keyboard's place when an action takes the button that was pressed off the page. The first button that is left in the
+// row gets the focus; when the whole row is gone (a paused job moves to Paused), the job's title where it is now, or Close in the details.
+function useKeptFocus(jobId) {
+  const row = useRef(null);
+  const last = useRef(null);
+  const to = (el) => { if (el && document.activeElement === document.body) el.focus(); };
+  useLayoutEffect(() => {
+    if (!last.current || last.current.isConnected) return;
+    last.current = null;
+    to(row.current?.querySelector('button'));
+  });
+  useLayoutEffect(() => () => {
+    if (last.current) queueMicrotask(() => {
+      // Only move to Show more if it would reveal this job. The job may have left the board entirely.
+      to(document.querySelector('.drawer .drawer-close') || jobFocusTarget(jobId)
+        || [...document.querySelectorAll('.q-more')].find((b) => b.dataset.hiddenJobs?.split(' ').includes(String(jobId))));
+    });
+  }, [jobId]);
+  // only the keyboard's focus: after a click nothing should move or scroll
+  return { ref: row, onFocus: (e) => { last.current = e.target.matches(':focus-visible') ? e.target : null; }, onBlur: () => { last.current = null; } };
+}
+
+// parts: which buttons to show ('main' = Pause/Resume, 'pause' = Pause in the ⋯ menu, 'stop' = Stop after next save, 'end' = Stop now, 'cancel'). `primary`: the
+// main action is solid. `quiet`: a second place for the same job on one screen. `grid`: in a table, with Cancel at the same x in every row.
 export function JobControls({ job, parts = ['main', 'stop', 'cancel'], primary = false, quiet = false, onDetails = null, grid = false, drawer = false }) {
-  const { call } = useApi();
+  const { call, limitJob } = useApi();
   const { state } = useApp();
   const phone = usePhone();
   const stopArmed = !!(job.stop_after_save || job.stop_after_epoch);   // (older coordinators send stop_after_epoch only)
-  const [busy, run] = useBusy(`${job.state}|${job.reason}|${stopArmed}|${job.cancel_requested}|${job.frozen}`);
+  const [busy, run] = useBusy(`${job.state}|${job.reason}|${stopArmed}|${job.cancel_requested}|${job.frozen}|${job.exited}`);
+  const kept = useKeptFocus(job.id);
   const id = encodeURIComponent(job.id);
+  const label = job.label || job.id;
   if (job.state === 'finished') return null;          // no "No actions" filler
+  const direct = job.runs_directly === true;          // outside the queue: the coordinator refuses every request, so only Details is left
 
+  const stopped = isStopped(job, state), again = canStartAgain(job, state);
   let main = null;
-  if (job.state === 'running') {
-    main = <Btn className={`ctl-main ${primary ? 'btn-primary' : ''}`} busy={busy === 'pause'} onClick={() => run('pause', () => call('POST', `/jobs/${id}/pause`, { reason: 'user' }))}>Pause</Btn>;
+  if (stopped && !again) {
+    // nobody could start it again, so there is only its entry to take away
+    main = <Btn of={label} className="ctl-main ctl-resume" busy={busy === 'cancel'} title="Takes this entry off the list; History keeps it" onClick={() => run('cancel', () => call('POST', `/jobs/${id}/cancel`), `Removing ${label}`)}>Remove</Btn>;
+  } else if (job.state === 'running') {
+    main = <Btn of={label} className={`ctl-main ${primary ? 'btn-primary' : ''}`} busy={busy === 'pause'} onClick={() => run('pause', () => call('POST', `/jobs/${id}/pause`, { reason: 'user' }), `Pausing ${label}`)}>Pause</Btn>;
   } else if (job.state === 'pausing') {
-    main = <button type="button" className="btn ctl-main" disabled>Pausing…</button>;
+    main = <Btn of={label} className="ctl-main" busy={isStopping(job) ? 'Stopping…' : 'Pausing…'} />;
   } else if (job.state === 'paused') {
-    // a pause that ends by itself gets a quiet "Resume now" that says what it overrides; a guard pause a quiet Resume
-    // (the guard protects the Mac's memory; a Resume pressed while it is tripped waits until memory is free); yours a normal Resume
-    // one secondary style for every Resume; the label tells them apart: "Resume" (you resume it) or "Resume now"
-    // (overrides an automatic resume; its title says so)
+    // "Resume now" overrides a pause that would end by itself. (After a guard pause it waits until memory is free.)
     const when = autoResumeWhen(job, state);
     const guard = job.reason === 'guard';
     const title = when ? `It will resume by itself when ${when}; resuming now overrides that`
-      : guard ? 'The memory guard paused it to protect the Mac. Resume once memory is free; while the guard is tripped, a Resume waits until it is.' : undefined;
-    main = <Btn className={`ctl-main ctl-resume ${primary ? 'btn-primary' : ''}`} busy={busy === 'resume'} title={title}
-      onClick={() => run('resume', () => call('POST', `/jobs/${id}/resume`))}>{when ? 'Resume now' : 'Resume'}</Btn>;
+      : guard ? 'The memory guard stopped it because memory ran short. Resume it once memory is free; until then a Resume waits.' : undefined;
+    main = <Btn of={label} className={`ctl-main ctl-resume ${primary ? 'btn-primary' : ''}`} busy={busy === 'resume'} title={title}
+      onClick={() => run('resume', () => call('POST', `/jobs/${id}/resume`), `Resuming ${label}`)}>{when ? 'Resume now' : 'Resume'}</Btn>;
   } else if (job.state === 'resuming') {
-    main = <button type="button" className="btn ctl-main" disabled>Resuming…</button>;
+    main = <Btn of={label} className="ctl-main" busy="Resuming…" />;
   } else if (job.state === 'needs_relaunch') {
     // the action is called what it does. Same endpoint as Resume (POST /jobs/{id}/resume).
     // Relaunch is the job's main action, so it is the filled primary wherever this job's actions appear
     main = (
-      <Btn className={`ctl-main ${quiet ? '' : 'btn-primary'}`} busy={busy === 'resume'} title={job.backend === 'mac' ? 'Asks the agent session that owns it to start it again (or, if you turned relaunch on, starts it here)' : 'Asks an agent session to reopen the notebook and continue'}
-        onClick={() => run('resume', () => call('POST', `/jobs/${id}/resume`))}>Relaunch</Btn>
+      <Btn of={label} className={`ctl-main ${quiet ? '' : 'btn-primary'}`} busy={busy === 'resume'} title={job.backend === 'mac' ? 'Asks the agent session that owns it to start it again (or, if you turned relaunch on, starts it here)' : 'Asks an agent session to reopen the notebook and continue'}
+        onClick={() => run('resume', () => call('POST', `/jobs/${id}/resume`), `Relaunch asked for: ${label}`)}>Relaunch</Btn>
     );
   }
-  // Offered for every unfinished job that can report a save (the coordinator stores the flag in any state): not for a plain
-  // `loadcap run` command, which has no checkpoints (can_stop_after_save false; older coordinators don't say). Running / pausing jobs: an inline secondary button. Any other unfinished job (paused, queued,
-  // needs relaunch): one item in that job's "⋯" menu, "Stop after its next save (when it runs again)", never disabled.
-  // Stop after next save: right after the job's next checkpoint lands it stops, frees its CPU and RAM, and waits paused (Resume relaunches it).
+  // Stop after next save: after its next checkpoint the job stops, frees its cores and RAM and waits paused. For every unfinished job but a plain `loadcap run`
+  // command, which has none (can_stop_after_save false; older coordinators don't say). A button while it runs, else in the ⋯ menu.
   const running = job.state === 'running' || job.state === 'pausing';
   const stopTitle = running ? 'Right after its next save it stops and frees its CPU and RAM; it waits paused, and Resume relaunches it from that save.'
     : 'Takes effect when it runs again: right after its next save it stops and frees its RAM.';
-  const showMain = parts.includes('main') && main;
-  const showStop = parts.includes('stop') && !stopArmed && job.can_stop_after_save !== false;
-  const showCancel = parts.includes('cancel');
-  const label = job.label || job.id;
+  const showMain = parts.includes('main') && main && !direct;
+  const showStop = parts.includes('stop') && !stopArmed && !direct && job.can_stop_after_save !== false;
+  const showCancel = !direct && !(stopped && !again) && (parts.includes('cancel') || parts.includes('end'));
   // (a coordinator still running the code from before stop-after-save has only /stop-after-epoch: that one is used then)
   const stop = () => run('stop', async () => {
     const r = await call('POST', `/jobs/${id}/stop-after-save`, undefined, { quiet: [404, 405] });
     return r && r.quietStatus ? call('POST', `/jobs/${id}/stop-after-epoch`) : r;
-  });
+  }, `${label} stops after its next save`);
   // Stop & free RAM (Mac): exits the job now (SIGTERM, then SIGCONT if frozen) and releases its RAM.
   // Shown for Mac jobs with a tracked process that is still running, pausing, or paused in memory (frozen or holding RAM).
-  const canFree = job.backend === 'mac' && !!job.pid && (running || (job.state === 'paused' && !job.exited && !job.released));
+  const canFree = !direct && job.backend === 'mac' && !!job.pid && (running || (job.state === 'paused' && !job.exited && !job.released));
   const freeRam = () => {
-    if (window.confirm(`Stop “${label}” now and free its RAM? Work since its last save is lost; Resume relaunches it from that save.`)) run('free', () => call('POST', `/jobs/${id}/stop`));
+    if (window.confirm(again ? `Stop “${label}” now and free its RAM? Work since its last save is lost; Resume relaunches it from that save.`
+      : `Stop “${label}” now? Its process ends, and its cores and memory are free. It can't go on from there: to repeat it, run the command again.`)) run('free', () => call('POST', `/jobs/${id}/stop`), `Stopping ${label}`);
   };
   const cancel = () => {
-    if (window.confirm(`Cancel “${label}”? It stops now and won't resume.`)) run('cancel', () => call('POST', `/jobs/${id}/cancel`));
+    if (window.confirm(`Cancel “${label}”? It stops now and won't resume.`)) run('cancel', () => call('POST', `/jobs/${id}/cancel`), `Cancelling ${label}`);
   };
   const moreLabel = `More actions for ${label}`;
   const stopInline = showStop && running && !phone;
   // phone: Cancel lives in ⋯, except in the drawer (a full-width ghost button at the bottom)
   // the phone drawer too: its footer is one row [primary][⋯] and "Cancel job…" is the ⋯ menu's last item (one ⋯ away)
-  const cancelInMenu = showCancel && phone && !job.cancel_requested;
+  const stopNow = canFree && parts.includes('end');          // (a second button beside Resume; Cancel is in the menu then)
+  const cancelInMenu = showCancel && (phone || stopNow) && !job.cancel_requested;
+  // its own limits, while it runs. First where it uses far more memory than it asked for: there they help most
+  const canLimit = !direct && job.backend === 'mac' && job.state === 'running' && !!job.pid;
+  const limitItem = canLimit ? { key: 'limit', label: 'Limit this job', title: `The CPU cores ${canLimitRam(state, job) ? 'and memory ' : ''}that it may use from now on`, onClick: (el) => { limitJob(job.id, el); return true; } } : null;
+  const limitFirst = obj(job.use).over_ram_gb > 0 && canLimitRam(state, job);
   const items = [
-    onDetails ? { key: 'details', label: 'Details', onClick: () => { onDetails(); return true; } } : null,
+    limitFirst ? limitItem : null,
+    onDetails ? { key: 'details', label: 'Details', onClick: (el) => { onDetails(el); return true; } } : null,
+    parts.includes('pause') && !direct && job.state === 'running' ? { key: 'pause', label: 'Pause', title: 'It keeps its place in line and starts once you resume it', onClick: () => { run('pause', () => call('POST', `/jobs/${id}/pause`, { reason: 'user' }), `Pausing ${label}`); }, disabled: busy === 'pause' } : null,
+    limitFirst ? null : limitItem,
     // a narrow card (container query) moves the inline "Stop after next save" into ⋯ so Cancel stays on the line
     showStop && running ? { key: 'stop', label: 'Stop after next save', title: stopTitle, onClick: () => { stop(); }, disabled: !!busy, cls: phone ? '' : 'mi-narrow' } : null,
     showStop && !running ? { key: 'stop', label: 'Stop after its next save (when it runs again)', title: stopTitle, onClick: () => { stop(); } } : null,
-    canFree ? { key: 'free', label: 'Stop & free RAM', title: 'Stops it now and frees its RAM (Pause keeps it in memory). Resume relaunches it from its last save.', onClick: () => { freeRam(); }, disabled: busy === 'free' } : null,
+    canFree && !stopNow ? { key: 'free', label: 'Stop & free RAM', title: `Stops it now and frees its RAM (Pause keeps it in memory).${again ? ' Resume relaunches it from its last save.' : ''}`, onClick: () => { freeRam(); }, disabled: busy === 'free' } : null,
     cancelInMenu ? { key: 'cancel', label: 'Cancel job…', title: `Cancel “${label}” (asks first)`, onClick: () => { cancel(); }, cls: 'menu-danger', disabled: busy === 'cancel' } : null,
   ].filter(Boolean);
-  const cancelEl = !showCancel || (phone && !(drawer && job.cancel_requested)) ? null : job.cancel_requested
+  const cancelEl = !showCancel || (stopNow && !job.cancel_requested) || (phone && !(drawer && job.cancel_requested)) ? null : job.cancel_requested
     ? <span className="muted small ctl-cancel">Cancel requested</span>
-    : <Btn className="btn-danger ctl-cancel" busy={busy === 'cancel'} onClick={cancel}>Cancel</Btn>;
+    : <Btn of={label} className="btn-danger ctl-cancel" busy={busy === 'cancel'} onClick={cancel}>Cancel</Btn>;
   const row = (
-    <div className={`ctl-row job-ctl-row ${grid && !phone ? 'ctl-grid' : ''} ${drawer ? 'ctl-drawer' : ''} ${phone ? 'ctl-phone' : ''}`}>
+    <div className={`ctl-row job-ctl-row ${grid && !phone ? 'ctl-grid' : ''} ${drawer ? 'ctl-drawer' : ''} ${phone ? 'ctl-phone' : ''}`} {...kept}>
       {/* packed left, no placeholders: [primary][secondary][⋯] with 8 px gaps, then a flexible spacer, the divider and
           Cancel pinned at the right edge (the same x on every row of a table) */}
       {showMain ? main : null}
-      {stopInline ? <Btn className="ctl-stop-inline" busy={busy === 'stop'} title={stopTitle} onClick={stop}>Stop after next save</Btn> : null}
+      {stopInline ? <Btn of={label} className="ctl-stop-inline" busy={busy === 'stop'} title={stopTitle} onClick={stop}>Stop after next save</Btn> : null}
+      {stopNow ? <Btn of={label} className="ctl-stop-inline" busy={busy === 'free'} title="Ends its process and frees what it keeps" onClick={freeRam}>Stop</Btn> : null}
       {items.length ? <span className={`ctl-more ${items.every((it) => it.cls === 'mi-narrow') ? 'ctl-more-narrow' : ''}`}><OverflowMenu label={moreLabel} items={items} /></span> : null}
       {/* Cancel is always last, pushed to the far right; after a 1 px divider */}
       {cancelEl && (showMain || stopInline || items.length) ? <span className="ctl-gap" aria-hidden="true" /> : null}
@@ -222,10 +290,7 @@ const DotsIcon = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" className="btn-icon" fill="currentColor"><circle cx="5" cy="12" r="1.9" /><circle cx="12" cy="12" r="1.9" /><circle cx="19" cy="12" r="1.9" /></svg>
 );
 
-// A small popover of extra actions under a "⋯" button; closes on Escape, a click outside, or after an action.
-// the button says it opens a menu (aria-haspopup, aria-expanded, aria-controls); items are menuitems
-// (arrow keys move between them); after an action focus goes back to the "⋯" button, unless the item takes focus
-// itself (it returns true, e.g. "Note to this session" focuses the note box); Escape closes and refocuses "⋯".
+// Extra actions under a "⋯" button. After an action the focus goes back to the button, unless the item takes it itself (it returns true).
 let menuSeq = 0;
 function OverflowMenu({ label, items }) {
   const [open, setOpen] = useState(false);
@@ -261,10 +326,10 @@ function OverflowMenu({ label, items }) {
     };
     const onMove = () => setOpen(false);
     document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);     // before the job details, which close on Escape too
     window.addEventListener('scroll', onMove, { passive: true });
     window.addEventListener('resize', onMove);
-    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); window.removeEventListener('scroll', onMove); window.removeEventListener('resize', onMove); };
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey, true); window.removeEventListener('scroll', onMove); window.removeEventListener('resize', onMove); };
   }, [open]);
   return (
     <div className="menu-wrap" ref={wrap}>
@@ -275,7 +340,7 @@ function OverflowMenu({ label, items }) {
           {items.filter(Boolean).map((it) => (
             <button key={it.key} type="button" role="menuitem" className={`menu-item ${it.cls || ''}`} disabled={it.disabled} title={it.title}
               aria-expanded={it.expanded} aria-controls={it.controls}
-              onClick={() => { setOpen(false); const took = it.onClick(); if (!took && btn.current) btn.current.focus(); }}>{it.label}</button>
+              onClick={() => { setOpen(false); const took = it.onClick(btn.current); if (!took && btn.current) btn.current.focus(); }}>{it.label}</button>
           ))}
         </div>
       )}
@@ -283,19 +348,9 @@ function OverflowMenu({ label, items }) {
   );
 }
 
-// priority select inline, one secondary button (Pause its jobs while any of its jobs run, else Resume its
-// jobs), and a "⋯" menu with the other one and "Note to this session". Every action is still one or two clicks away.
-// the tab page's priority as a segmented control (the same look as Appearance): "1 · User waiting | 2 · Normal | 3 · Background";
-// arrow keys move the choice, as in any radio group. The full words are each option's title.
 const PRIO_SHORT = { 1: 'User waiting', 2: 'Normal', 3: 'Background' };
-// ONE Priority control everywhere (tab header, the phone session row, Sessions): a segmented radio group "1 · User waiting |
-// 2 · Normal | 3 · Background". A click sets it at once; the arrow keys move the choice and focus, and the server call waits 500 ms
-// after the last press (or Enter, or focus leaving the group), so stepping across does not send a change per press.
-// the segments read "1", "2", "3" (each one's full meaning is its accessible name and title) and a one-line caption under the
-// control names the selected one ("User waiting"); "Priority" sits inline to the left, on the same row.
-// requests are serialised (one in flight; the latest choice wins and is sent when it returns); a click cancels a pending
-// arrow-key debounce; a server error puts the checked choice back to the confirmed value; the unmount flush compares with the current
-// confirmed value (a ref, not the value of the first render).
+// The Priority control: "1 · User waiting | 2 · Normal | 3 · Background". A click sets it at once; the arrow keys send it 500 ms after the last press (or on Enter,
+// or when the focus leaves). One request at a time: the latest choice is sent when it returns, and an error puts the confirmed one back.
 export function PriorityControl({ session, compact = false }) {
   const { call } = useApi();
   const value = session.priority ?? 2;
@@ -358,7 +413,7 @@ export function PriorityControl({ session, compact = false }) {
       <div className={`prio-ctl prio-ctl-pick ${compact ? 'is-compact' : ''}`}>
         <span className="prio-ctl-k" aria-hidden="true">Priority</span>
         <button type="button" ref={btnRef} className="btn prio-picker" aria-expanded={sheet} aria-controls={sheet ? `prio-sheet-${id}` : undefined}
-          aria-label={`Priority: ${sel} · ${PRIO_SHORT[sel]}. Change priority`} title={priorityText(sel)} onClick={() => setSheet(true)}>
+          aria-label={`Priority: ${sel} · ${PRIO_SHORT[sel]}. Change priority of ${session.name || 'this session'}`} title={priorityText(sel)} onClick={() => setSheet(true)}>
           <span className="prio-picker-v"><b className="prio-n">{sel}</b><span className="prio-w"> · {PRIO_SHORT[sel]}</span></span><span className="chev" aria-hidden="true" />
         </button>
         {sheet && <PrioritySheet id={`prio-sheet-${id}`} sel={sel} name={session.name} onPick={(p) => { setSheet(false); pick(p); }} onClose={closeSheet} returnTo={btnRef} />}
@@ -369,7 +424,7 @@ export function PriorityControl({ session, compact = false }) {
     <div className={`prio-ctl ${compact ? 'is-compact' : ''}`}>
       <span className="prio-ctl-k" aria-hidden="true">Priority</span>
       <div className="prio-ctl-c">
-        <div className="theme-seg prio-seg" role="radiogroup" aria-label="Priority" aria-describedby={capId} ref={groupRef} onKeyDown={onKey} onBlur={onBlur}>
+        <div className="theme-seg prio-seg" role="radiogroup" aria-label={`Priority: ${session.name || 'this session'}`} aria-describedby={capId} ref={groupRef} onKeyDown={onKey} onBlur={onBlur}>
           {[1, 2, 3].map((p) => (
             <button key={p} type="button" role="radio" data-v={p} aria-checked={sel === p} tabIndex={sel === p ? 0 : -1}
               className={`theme-opt ${sel === p ? 'is-on' : ''}`} title={priorityText(p)} aria-label={priorityText(p)} onClick={() => pick(p)}>
@@ -436,8 +491,9 @@ export function SessionControls({ session, seg = false }) {
   const live = mine.some((j) => ['running', 'resuming', 'pausing'].includes(j.state));
   const held = mine.some((j) => j.state === 'paused' || j.state === 'needs_relaunch');
   const mainIsPause = live || !held;
-  const pause = () => run('pause', () => call('POST', `/sessions/${id}/pause`));
-  const resume = () => run('resume', () => call('POST', `/sessions/${id}/resume`));
+  const whose = session.name || 'this session';
+  const pause = () => run('pause', () => call('POST', `/sessions/${id}/pause`), `Pausing the jobs of ${whose}`);
+  const resume = () => run('resume', () => call('POST', `/sessions/${id}/resume`), `Resuming the jobs of ${whose}`);
 
   async function sendNote() {
     if (!note.trim()) return;
@@ -450,11 +506,11 @@ export function SessionControls({ session, seg = false }) {
   return (
     <div className="session-ctl">
       <div className={`ctl-row session-ctl-row has-seg ${seg ? 'is-tab' : 'is-list'}`}>
-        {/* the one segmented Priority control everywhere (was a select on Sessions); `seg` (tab pages) is the wide form */}
+        {/* `seg` (tab pages) is the wide form */}
         <PriorityControl session={session} compact={!seg} />
         {mainIsPause
-          ? <Btn busy={busy === 'pause'} onClick={pause}>Pause its jobs</Btn>
-          : <Btn busy={busy === 'resume'} onClick={resume}>Resume its jobs</Btn>}
+          ? <Btn of={whose} busy={busy === 'pause'} onClick={pause}>Pause its jobs</Btn>
+          : <Btn of={whose} busy={busy === 'resume'} onClick={resume}>Resume its jobs</Btn>}
         <OverflowMenu label={`More for ${session.name || 'this session'}`} items={[
           mainIsPause ? { key: 'resume', label: 'Resume its jobs', onClick: resume, disabled: !!busy } : { key: 'pause', label: 'Pause its jobs', onClick: pause, disabled: !!busy },
           { key: 'note', label: noteOpen ? 'Close note' : 'Note to this session', expanded: noteOpen, controls: noteOpen ? noteId : undefined,
@@ -464,7 +520,7 @@ export function SessionControls({ session, seg = false }) {
       {noteOpen && (
         <div className="note-box" id={noteId}>
           <textarea ref={noteRef} value={note} onChange={(e) => setNote(e.target.value)} rows={3} aria-label={`Note to ${session.name || 'this session'}`}
-            placeholder="Tell this agent session something. It reads it on its next check-in (stays on this Mac)." />
+            placeholder="Tell this agent session something. It reads it on its next check-in (stays on this computer)." />
           <div className="ctl-row">
             <button type="button" className="btn" disabled={sending || !note.trim()} onClick={sendNote}>{sending ? 'Sending…' : 'Send note'}</button>
             <button type="button" className="btn btn-quiet" onClick={() => setNoteOpen(false)}>Close note</button>
@@ -475,11 +531,9 @@ export function SessionControls({ session, seg = false }) {
   );
 }
 
-export const GLOBAL_HELP = 'Pause all saves and pauses every job (it asks first). Resume all restarts every paused job, whatever paused it.';
+export const GLOBAL_HELP = 'Pause all pauses every job (it asks first): training jobs save a checkpoint, commands stop where they are and keep their memory. Resume all continues every paused job, whatever paused it.';
 
-// desktop: a small (i) next to Pause all / Resume all opens a popover with what they do (click, keyboard, touch).
-// it says only that (2 short lines, max 320 px, under the header); the reading guide is "How to read this" alone.
-// Focus moves into the popover; Escape or a click outside closes it and focus goes back to the (i).
+// the (i) next to Resume all: what the two buttons do
 function GlobalHelp() {
   const [open, setOpen] = useState(false);
   const btn = useRef(null);
@@ -492,8 +546,8 @@ function GlobalHelp() {
       </button>
       {open && (
         <HelpPopover btn={btn} onClose={close} id="allbtn-help" label="What Pause all and Resume all do">
-          <p><b>Pause all</b> saves and pauses every job (it asks first).</p>
-          <p><b>Resume all</b> restarts every paused job, whatever paused it (you, the guard, sleep, heat or quota).</p>
+          <p><b>Pause all</b> pauses every job (it asks first): training jobs save a checkpoint, commands stop where they are and keep their memory.</p>
+          <p><b>Resume all</b> continues every paused job, whatever paused it (you, sleep, heat or quota). A stopped command stays stopped.</p>
         </HelpPopover>
       )}
     </>
@@ -507,13 +561,13 @@ export function GlobalButtons({ inSheet = false }) {
   const [busy, run] = useBusy(arr(state.jobs).map((j) => j && j.state).join(','));
   const n = arr(state.jobs).filter((j) => j && j.state === 'running').length;
   const pauseAll = () => {
-    const q = n ? `Pause all ${n} running job${n === 1 ? '' : 's'}? Each one saves a checkpoint and pauses.` : 'Pause all jobs? Nothing is running right now.';
-    if (window.confirm(q)) run('pa', () => call('POST', '/pause-all'));
+    const q = n ? `Pause all ${n} running job${n === 1 ? '' : 's'}? Training jobs save a checkpoint first. Commands stop where they are and keep their memory.` : 'Pause all jobs? Nothing is running right now.';
+    if (window.confirm(q)) run('pa', () => call('POST', '/pause-all'), 'Pausing all jobs');
   };
   return (
     <div className={`global-btns ${inSheet ? 'seg-sheet' : ''}`} role="group" aria-label="All jobs">
-      <Btn busy={busy === 'pa'} title="Pause all saves and pauses every job (it asks first)." onClick={pauseAll}>Pause all</Btn>
-      <Btn busy={busy === 'ra'} title="Resume all restarts every paused job, whatever paused it." onClick={() => run('ra', () => call('POST', '/resume-all'))}>Resume all</Btn>
+      <Btn busy={busy === 'pa'} title="Pause all pauses every job (it asks first)." onClick={pauseAll}>Pause all</Btn>
+      <Btn busy={busy === 'ra'} title="Resume all continues every paused job, whatever paused it." onClick={() => run('ra', () => call('POST', '/resume-all'), 'Resuming all jobs')}>Resume all</Btn>
       {!inSheet && <GlobalHelp />}
     </div>
   );
@@ -525,13 +579,8 @@ export function PreviewToggle({ previewing, onPreview, state }) {
   async function toggle() {
     if (previewing) { onPreview(null); return; }
     if (mock) {
-      // Mock: derive a snapshot locally the way the server's allowlist would.
-      // (the real preview is the coordinator's public snapshot: no settings, heat, fan data, throttle or
-      // local paths, and queue reasons reworded generically)
-      // the same field allowlists as the coordinator's public snapshot (core.py _public_snapshot), so the mock preview shows
-      // exactly what the public snapshot would show: e.g. no stop_after_save / stop_after_epoch, throttle, frozen or running_since on a job, no lease reasons, no settings
-      // every section is picked the way core.py _public_snapshot picks it (server, mac, guard, cloud, sessions, tabs and
-      // their parts, jobs, leases, queue, events, flags, versions, baselines, panels, metrics); anything else (settings, heat, …) is dropped
+      // Mock: a snapshot with the fields that the coordinator's public one has (core.py _public_snapshot): no settings, heat, throttle or local paths, and queue
+      // reasons reworded.
       const rest = state;
       const pick = (d, keys) => Object.fromEntries(keys.filter((k) => d && k in d).map((k) => [k, d[k]]));
       const list = (xs, keys) => arr(xs).filter((x) => x && typeof x === 'object').map((x) => pick(x, keys));
@@ -561,10 +610,10 @@ export function PreviewToggle({ previewing, onPreview, state }) {
         health_checked_at: t.health_checked_at ?? null, recap: list(t.recap, ['msg', 'source', 'created_at']), decisions: list(t.decisions, ['id', 'what', 'why', 'source', 'created_at']),
         facts: list(t.facts, ['label', 'value', 'source']), baselines: list(t.baselines, BASE),
       }));
-      const metrics = Object.fromEntries(Object.entries(obj(rest.metrics)).map(([k, m]) => [k, pick(obj(m), ['run', 'name', 'tab_id', 'source', 'points', 'last', 'best'])]));
+      const metrics = Object.fromEntries(Object.entries(obj(rest.metrics)).map(([k, m]) => [k, pick(obj(m), ['run', 'name', 'tab_id', 'source', 'job_ids', 'points', 'last', 'best'])]));
       onPreview({
         generated_at: Date.now() / 1000, server, mac, guard, cloud, sessions: list(rest.sessions, SESSION), tabs, jobs, leases, queue,
-        events: list(rest.events, ['id', 'session_id', 'tab_id', 'msg', 'level', 'source', 'created_at']),
+        events: list(rest.events, ['id', 'session_id', 'job_id', 'tab_id', 'msg', 'level', 'source', 'created_at']),
         flags: list(rest.flags, ['id', 'session_id', 'job_id', 'tab_id', 'rule', 'msg', 'created_at']),
         versions: list(rest.versions, ['id', 'artifact', 'version', 'kind', 'session_id', 'tab_id', 'metric', 'change', 'source', 'created_at']),
         baselines: list(rest.baselines, BASE), panels: list(rest.panels, ['panel_id', 'tab_id', 'title', 'kind', 'spec', 'source', 'zone', 'updated_at']), metrics,
@@ -626,7 +675,7 @@ export function PublishBox({ note = true }) {
       {pub.last_ok === false && pub.last_error && <p className="small text-bad">Last error: {pub.last_error}</p>}
       {pub.configured === false && <p className="small muted">Publishing isn't set up yet (no site configured on the coordinator).</p>}
       {siteUrl && /^https?:\/\//.test(siteUrl) && <p className="small">Public site: <a href={siteUrl} target="_blank" rel="noreferrer noopener">{siteUrl}</a></p>}
-      {note && <p className="small muted">The public page only changes when you press this, which keeps Vercel costs near zero. Private notes, paths and settings are never included.</p>}
+      {note && <p className="small muted">The public page only changes when you press this, which keeps Vercel costs near zero. It shows the names of your project folders and the labels of your jobs. A job without a label is shown as its program, such as “cargo build”, never with the whole command. Private records and settings are never included.</p>}
     </div>
   );
 }
@@ -656,7 +705,7 @@ function NumberField({ label, value, onSave, min = 0, max, int = false, step = 1
       setV(value ?? '');
       return;
     }
-    onSave(n);
+    onSave(n).then((r) => { if (!r) setV(value ?? ''); });      // not saved: show what is
   };
   const [fid] = useState(() => `num-${++fieldSeq}`);
   if (stepper) {
@@ -692,34 +741,7 @@ function NumberField({ label, value, onSave, min = 0, max, int = false, step = 1
   );
 }
 
-// "Mac jobs at once": max_mac_jobs, 0 = no limit. 1 keeps the Mac quiet (one job at a time).
-function MacJobsField({ value, save }) {
-  const cur = Number.isInteger(value) && value >= 0 ? value : 0;
-  const opts = [0, 1, 2, 3, 4];
-  if (!opts.includes(cur)) opts.push(cur);
-  return (
-    <label className="field">
-      <span className="field-label">Mac jobs at once</span>
-      <select value={cur} onChange={(e) => { const n = Number(e.target.value); if (n !== cur) save({ max_mac_jobs: n }); }}>
-        {opts.map((n) => <option key={n} value={n}>{n === 0 ? 'No limit' : n === 1 ? '1 (quietest)' : n}</option>)}
-      </select>
-      <span className="field-help">Other Mac jobs wait in the queue until one finishes. A paused Mac job keeps its place.</span>
-    </label>
-  );
-}
-
-// A job whose resource request is still waiting in the queue, with the coordinator's reason
-// (e.g. "one Mac job at a time (your setting)").
-export function QueueNote({ job }) {
-  const { state } = useApp();
-  const l = arr(state.queue).find((x) => x && x.job_id === job.id && x.status !== 'granted')
-    || arr(state.leases).find((x) => x && x.job_id === job.id && x.status === 'queued');
-  if (!l) return null;
-  return <div className="small muted">Queued{typeof l.reason === 'string' && l.reason ? `: ${l.reason}` : ''}</div>;
-}
-
 // ---- Fans and heat (local only: this module is not in the public build, and controls are off in public preview)
-const isNum = (x) => typeof x === 'number' && isFinite(x);
 const rpmText = (x) => `${Math.round(x).toLocaleString('en-US')} RPM`;
 const THERMAL = { nominal: ['ok', 'Normal'], fair: ['watch', 'Fair'], serious: ['bad', 'Serious'], critical: ['bad', 'Critical'] };
 // one Heat line leads ("Heat: over the fan limit · slowing level 2 of 5"); the machine's thermal state is its muted detail
@@ -732,9 +754,10 @@ function MacHeatInner() {
   const m = obj(state.mac);
   const fans = arr(m.fans).filter((f) => f && isNum(f.rpm));
   const thermal = typeof m.thermal === 'string' && m.thermal ? m.thermal : null;
-  const heat = state.heat && typeof state.heat === 'object' && !Array.isArray(state.heat) ? state.heat : null;
+  const heat = !unsupported(state, 'fan') && state.heat && typeof state.heat === 'object' && !Array.isArray(state.heat) ? state.heat : null;
   const cap = state.cpu_cap && typeof state.cpu_cap === 'object' && !Array.isArray(state.cpu_cap) ? state.cpu_cap : null;
-  const capPct = cap && isNum(cap.limit_pct) && cap.limit_pct > 0 ? Math.round(cap.limit_pct) : 0;
+  const targets = limitRows(state).filter((r) => LIVE.includes(r.key));
+  const capPct = targets.length || (cap && cap.active);
   if (!fans.length && !thermal && !heat && !capPct) return null;
   const limit = heat && isNum(heat.limit_rpm) && heat.limit_rpm > 0 ? heat.limit_rpm : null;
   const hs = heat && (HEAT[heat.status] || ['neutral', typeof heat.status === 'string' ? heat.status : 'unknown']);
@@ -748,6 +771,7 @@ function MacHeatInner() {
               the fan meters keep their red over-limit segment */}
           {level > 0
             ? <p className="heat-line"><span className="heat-k">Heat:</span> <span className="pill pill-warning flag-warn heat-chip"><WarnIcon /><span className="heat-v">{hs[1]}<span className="heat-lvl"> · slowing level {level} of 5</span></span></span></p>
+            : !limit && heat.status === 'ok' ? null      // ("Fan limit: None" below says it)
             : <p className={`heat-line tone-${hs[0]}`}><span className="heat-k">Heat:</span> <b className="heat-v">{hs[1]}</b></p>}
           {th && <p className="heat-detail small muted">Thermal state: {th[1]}</p>}
         </div>
@@ -764,17 +788,12 @@ function MacHeatInner() {
             note={!max && limit && f.rpm > limit ? <span className="text-bad">{rpmText(f.rpm - limit)} over your limit</span> : null} />
         );
       })}
-      {capPct > 0 && (
+      {capPct ? (
         <div className="cpu-cap-live">
-          <div className="kv"><span>Live CPU cap</span><b>{capPct}%{isNum(cap.total_pct) ? ` · now ${Math.round(cap.total_pct)}%` : ''}</b></div>
-          {(cap.active || cap.unreachable || (typeof cap.action === 'string' && cap.action)) ? (
-            <p className={`small ${cap.unreachable ? 'text-bad' : 'muted'}`}>
-              {typeof cap.action === 'string' && cap.action ? cap.action
-                : cap.active ? `Slowing tracked Mac jobs (${isNum(cap.duty) ? Math.round(cap.duty * 100) : '?'}% duty)` : ''}
-            </p>
-          ) : null}
+          {targets.map((r) => <div key={r.key} className="kv"><span>{r.what}</span><b>{r.limit}%{r.used != null ? ` · now ${r.used}%` : ''}</b></div>)}
+          {liveWords(state).map((w) => <p key={w} className={`small ${cap && cap.unreachable ? 'text-bad' : 'muted'}`}>{w}</p>)}
         </div>
-      )}
+      ) : null}
       {heat && <>
         <div className="kv"><span>Fan limit</span><b>{limit ? rpmText(limit) : 'None (full speed)'}</b></div>
         {heat.status === 'no_readings' && <p className="small muted">No fan readings: the current level is kept; after 30 min the fan limit is suspended.</p>}
@@ -793,30 +812,67 @@ export function MacHeat() {
   return <Boundary label="Fans and heat" inline><MacHeatInner /></Boundary>;
 }
 
-// A Mac job the coordinator is slowing down to keep the fans under the limit (throttle 1-5).
+// A Mac job the coordinator is slowing down (throttle 1-5), for the fan limit or for the live CPU target: slowedWords in limits.js.
 // A paused job frozen in place (SIGSTOP: 0% CPU, its RAM still held; Resume continues it instantly).
 export const FROZEN_TEXT = 'Frozen · 0% CPU';
 export const FROZEN_TITLE = 'Paused in place: 0% CPU, its RAM is still held; Resume continues it instantly. "Stop & free RAM" (⋯) releases the RAM.';
-export function heatText(job) {
-  if (job && job.frozen === true && job.state === 'paused') return FROZEN_TEXT;
-  const t = job && isNum(job.throttle) ? Math.round(job.throttle) : 0;
-  return t > 0 && job.state !== 'finished' ? `Slowed (fans) · level ${t}` : null;   // a JobFlags warning pill
+export function heatText(job, state) {
+  if (job && job.frozen === true && job.state === 'paused') return isCommand(job) ? null : FROZEN_TEXT;     // (a command is always paused in place)
+  const s = slowedWords(job, state);
+  return s && s.short;                                          // a JobFlags warning pill
 }
-export function JobHeat({ job }) {
-  if (job && job.frozen === true && job.state === 'paused') {
-    return <div><Pill tone="neutral" title={FROZEN_TITLE}>{FROZEN_TEXT}</Pill></div>;
-  }
-  const t = job && isNum(job.throttle) ? Math.round(job.throttle) : 0;
-  if (t <= 0 || job.state === 'finished') return null;
-  return (
-    <div><Pill tone="watch" title="Slowed down by the coordinator to keep the fans under your limit">Slowed (fans) · level {t}</Pill></div>
-  );
-}
+export const heatTitle = (job, state) => (heatText(job, state) === FROZEN_TEXT ? FROZEN_TITLE : obj(slowedWords(job, state)).long);
 
 // Human text for the local-only `heat` pause reason (null for anything else).
 export function heatPauseText(j) {
   if (!j || j.reason !== 'heat' || (j.state !== 'paused' && j.state !== 'pausing')) return null;
-  return 'Fans over your limit (heat). Resumes by itself when the Mac has cooled down.';   // no "Paused:" (the pill says it)
+  return 'Fans over your limit (heat). Resumes by itself when the computer has cooled down.';   // no "Paused:" (the pill says it)
+}
+
+// Radio buttons for a few usual values and "Custom", whose number is sent only when it is valid. presets: [value, name, text]; saved: the value of
+// the one that counts, or 'custom'; number: the saved custom number ('' when there is none). onSave(value) and onCustom(n) -> what `save` answers:
+// when that failed, the saved choice is shown again. custom: its words and bounds.
+function PresetField({ name, label, presets, saved, number, isSaved, onSave, onCustom, custom }) {
+  const { toast } = useApi();
+  const { min, max } = custom;
+  const [mode, setMode] = useState(saved);
+  useEffect(() => { setMode(saved); }, [saved]);
+  const [text, setText] = useState(String(number));
+  useEffect(() => { if (number !== '') setText(String(number)); }, [number]);
+  const [err, setErr] = useState('');
+  const n = text !== '' && Number.isInteger(Number(text)) && Number(text) >= min && Number(text) <= max ? Number(text) : null;
+  const backIfFailed = (r) => { if (!r) setMode(saved); };
+  const commit = (report) => {
+    setErr(n == null ? custom.wrong : '');
+    if (n == null) { if (report && text !== '') toast(custom.wrong, 'bad'); return; }
+    if (!isSaved(n)) onCustom(n).then(backIfFailed);
+  };
+  const pick = (v) => {
+    setMode(v);
+    setErr('');
+    if (v === 'custom') { if (n != null) commit(false); } else if (v !== saved) onSave(v).then(backIfFailed);
+  };
+  return (
+    <>
+      <div className="radio-group" role="radiogroup" aria-label={label}>
+        {[...presets, ['custom', 'Custom', custom.text]].map(([v, title, words]) => (
+          <label key={v} className="radio">
+            <input type="radio" name={name} checked={mode === v} onChange={() => pick(v)} />
+            <span><b>{title}</b> {words}</span>
+          </label>
+        ))}
+      </div>
+      {mode === 'custom' && (
+        <label className="field">
+          <span className="field-label">{custom.label}</span>
+          <input type="number" inputMode="numeric" min={min} max={max} step={custom.step} value={text}
+            aria-invalid={!!err} onChange={(e) => { setText(e.target.value); setErr(''); }} onBlur={() => commit(true)}
+            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+          {err ? <span className="field-help text-bad">{err}</span> : custom.unsaved(n) && <span className="field-help">{custom.hint}</span>}
+        </label>
+      )}
+    </>
+  );
 }
 
 const FAN_PRESETS = [
@@ -824,140 +880,52 @@ const FAN_PRESETS = [
   ['balanced', 'Balanced', 'keeps the fans under 3,500 RPM.'],
   ['full', 'Full', 'no fan limit (default).'],
 ];
-const FAN_RPM_MIN = 1500;
-const FAN_RPM_MAX = 7000;
-const fanRpmOk = (v) => { const n = Number(v); return v !== '' && v != null && Number.isInteger(n) && n >= FAN_RPM_MIN && n <= FAN_RPM_MAX ? n : null; };
 
-// Fan limit. Custom is sent only together with a valid RPM: {fan_limit: "custom", fan_max_rpm: N}.
 function FanLimitField({ s, save }) {
-  const { toast } = useApi();
   const saved = ['quiet', 'balanced', 'full', 'custom'].includes(s.fan_limit) ? s.fan_limit : 'full';
-  const [mode, setMode] = useState(saved);
-  useEffect(() => { setMode(saved); }, [saved]);
-  const [rpm, setRpm] = useState(s.fan_max_rpm ?? '');
-  useEffect(() => { setRpm(s.fan_max_rpm ?? ''); }, [s.fan_max_rpm]);
-  const [err, setErr] = useState('');
-  const commitCustom = (report) => {
-    const n = fanRpmOk(rpm);
-    if (n == null) {
-      const msg = `Custom fan limit: use a whole number from ${FAN_RPM_MIN} to ${FAN_RPM_MAX} RPM.`;
-      setErr(msg);
-      if (report && rpm !== '') toast(msg, 'bad');
-      return;
-    }
-    setErr('');
-    if (saved === 'custom' && n === s.fan_max_rpm) return;
-    save({ fan_limit: 'custom', fan_max_rpm: n }).then((r) => { if (!r) setMode(saved); });
-  };
-  const pick = (k) => {
-    setMode(k);
-    setErr('');
-    if (k === 'custom') { if (fanRpmOk(rpm) != null) commitCustom(false); return; }
-    if (k !== saved) save({ fan_limit: k }).then((r) => { if (!r) setMode(saved); });   // failed: show the saved choice again
-  };
   return (
     <section className="set-sec" aria-label="Fan limit">
         <h3 className="set-head">Fan limit</h3>
-      <p className="field-help">Above the limit for 6 s, tracked Mac jobs immediately drop to 50% duty and background priority, then step down every 12 s; unregistered heavy agent subprocesses move to background priority. If that isn't enough, the newest low-priority Mac job is paused until the Mac cools down. Jobs speed up again slowly once the fans are back under the limit.</p>
-      <div className="radio-group" role="radiogroup" aria-label="Fan limit">
-        {FAN_PRESETS.map(([k, name, text]) => (
-          <label key={k} className="radio">
-            <input type="radio" name="fan_limit" checked={mode === k} onChange={() => pick(k)} />
-            <span><b>{name}</b> {text}</span>
-          </label>
-        ))}
-        <label className="radio">
-          <input type="radio" name="fan_limit" checked={mode === 'custom'} onChange={() => pick('custom')} />
-          <span><b>Custom</b> your own limit in RPM ({FAN_RPM_MIN}–{FAN_RPM_MAX}).</span>
-        </label>
-      </div>
-      {mode === 'custom' && (
-        <label className="field">
-          <span className="field-label">Custom fan limit (RPM)</span>
-          <input type="number" inputMode="numeric" min={FAN_RPM_MIN} max={FAN_RPM_MAX} step={100} value={rpm}
-            aria-invalid={!!err} onChange={(e) => { setRpm(e.target.value); setErr(''); }} onBlur={() => commitCustom(true)}
-            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
-          {err ? <span className="field-help text-bad">{err}</span>
-            : saved !== 'custom' && <span className="field-help">Not saved yet: enter an RPM and press Enter.</span>}
-        </label>
-      )}
+      <p className="field-help">When the fans are above the limit for 6 s, loadcap's jobs run only half of the time and at low priority, and every 12 s a little less. Heavy programs that agents started without loadcap get low priority. If that isn't enough, the newest low-priority job is paused until the computer cools down. Jobs speed up again slowly once the fans are back under the limit.</p>
+      <PresetField name="fan_limit" label="Fan limit" presets={FAN_PRESETS} saved={saved} number={s.fan_max_rpm ?? ''}
+        isSaved={(n) => saved === 'custom' && n === s.fan_max_rpm} onSave={(v) => save({ fan_limit: v })}
+        onCustom={(n) => save({ fan_limit: 'custom', fan_max_rpm: n })}
+        custom={{ min: 1500, max: 7000, step: 100, text: 'your own limit in RPM (1500–7000).', label: 'Custom fan limit (RPM)',
+          wrong: 'Custom fan limit: use a whole number from 1500 to 7000 RPM.', unsaved: () => saved !== 'custom', hint: 'Not saved yet: enter an RPM and press Enter.' }} />
     </section>
   );
 }
 
-const CPU_CAP_PRESETS = [[0, 'Full'], [75, '75%'], [50, '50%'], [30, '30%']];
-const cpuCapOk = (v) => { const n = Number(v); return v !== '' && v != null && Number.isInteger(n) && n >= 10 && n <= 95 ? n : null; };
+const CPU_CAP_PRESETS = [['0', 'Full', 'no target (default).'], ['75', '75%', 'of the CPU.'], ['50', '50%', 'of the CPU.'], ['30', '30%', 'of the CPU.']];
 
-// Live CPU cap: total Mac CPU (all cores) is held near this % by slowing tracked Mac jobs (duty cycling + background priority).
-// PUT /settings {cpu_cap_pct: 0 (off) | 10-95}; Tier 3 toggles act on unregistered agent subprocesses.
-function CpuCapField({ s, save }) {
-  const { toast } = useApi();
+// Live CPU target: the whole computer, or loadcap's jobs alone, is held near this % by slowing the jobs that run.
+// PUT /settings {cpu_cap_pct, jobs_cap_pct: 0 (off) | 10-95}: one of the two. The toggles act on what agents started without loadcap.
+export function CpuCapField({ s, save }) {
   const { state } = useApp();
-  const saved = isNum(s.cpu_cap_pct) ? s.cpu_cap_pct : 0;
-  const preset = CPU_CAP_PRESETS.some(([v]) => v === saved);
-  const [mode, setMode] = useState(preset ? String(saved) : 'custom');
-  useEffect(() => { setMode(CPU_CAP_PRESETS.some(([v]) => v === saved) ? String(saved) : 'custom'); }, [saved]);
-  const [pct, setPct] = useState(preset ? '' : String(saved));
-  useEffect(() => { if (!CPU_CAP_PRESETS.some(([v]) => v === saved)) setPct(String(saved)); }, [saved]);
-  const [err, setErr] = useState('');
-  const cap = state.cpu_cap && typeof state.cpu_cap === 'object' && !Array.isArray(state.cpu_cap) ? state.cpu_cap : null;
-  const commitCustom = (report) => {
-    const n = cpuCapOk(pct);
-    if (n == null) {
-      const msg = 'Custom CPU cap: use a whole number from 10 to 95 (%).';
-      setErr(msg);
-      if (report && pct !== '') toast(msg, 'bad');
-      return;
-    }
-    setErr('');
-    if (n === saved) return;
-    save({ cpu_cap_pct: n }).then((r) => { if (!r) setMode(preset ? String(saved) : 'custom'); });
-  };
-  const pick = (k) => {
-    setMode(k);
-    setErr('');
-    if (k === 'custom') { if (cpuCapOk(pct) != null) commitCustom(false); return; }
-    const n = Number(k);
-    if (n !== saved) save({ cpu_cap_pct: n }).then((r) => { if (!r) setMode(preset ? String(saved) : 'custom'); });
-  };
-  const action = cap && typeof cap.action === 'string' && cap.action ? cap.action : null;
+  const saved = s.jobs_cap_pct || s.cpu_cap_pct || 0;
+  const savedKind = LIVE.find((k) => s[k]) || FIRST_KIND;
+  const [kind, setKind] = useState(savedKind);
+  useEffect(() => { if (saved) setKind(savedKind); }, [saved, savedKind]);
+  const pickKind = (k) => { setKind(k); if (saved) save(liveTarget(saved, k)).then((r) => { if (!r) setKind(savedKind); }); };
+  const preset = CPU_CAP_PRESETS.some(([v]) => v === String(saved));
+  const target = (v) => save(liveTarget(Number(v), kind));
+  const ruled = limitRows(state).filter((r) => LIVE.includes(r.key) && r.rule);
   return (
-    <section className="set-sec" aria-label="Live CPU cap">
-      <h3 className="set-head">Live CPU cap</h3>
-      <p className="field-help">Keeps the Mac's total CPU near this level right now by slowing tracked Mac jobs (duty cycling and background priority); they speed up again slowly once it's under. Full = no cap.</p>
-      <div className="radio-group" role="radiogroup" aria-label="Live CPU cap">
-        {CPU_CAP_PRESETS.map(([v, name]) => (
-          <label key={v} className="radio">
-            <input type="radio" name="cpu_cap_pct" checked={mode === String(v)} onChange={() => pick(String(v))} />
-            <span><b>{name}</b>{v === 0 ? ' no CPU cap (default).' : ` of the Mac's total CPU.`}</span>
-          </label>
-        ))}
-        <label className="radio">
-          <input type="radio" name="cpu_cap_pct" checked={mode === 'custom'} onChange={() => pick('custom')} />
-          <span><b>Custom</b> your own cap (10–95%).</span>
-        </label>
-      </div>
-      {mode === 'custom' && (
-        <label className="field">
-          <span className="field-label">Custom CPU cap (%)</span>
-          <input type="number" inputMode="numeric" min={10} max={95} step={5} value={pct}
-            aria-invalid={!!err} onChange={(e) => { setPct(e.target.value); setErr(''); }} onBlur={() => commitCustom(true)}
-            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
-          {err ? <span className="field-help text-bad">{err}</span>
-            : cpuCapOk(pct) !== saved && <span className="field-help">Not saved yet: enter a % and press Enter.</span>}
-        </label>
-      )}
-      {saved > 0 && cap ? (
-        <p className={`field-help ${cap.unreachable ? 'text-bad' : ''}`}>
-          Now: {isNum(cap.total_pct) ? `${Math.round(cap.total_pct)}% CPU` : 'no reading yet'}
-          {cap.active && isNum(cap.duty) ? ` · tracked jobs at ${Math.round(cap.duty * 100)}% duty` : ''}
-          {action ? ` · ${action}` : ''}
-        </p>
-      ) : null}
+    <section className="set-sec" aria-label="Live CPU target">
+      <h3 className="set-head">Live CPU target</h3>
+      <p className="field-help">Slows the jobs that run already, so that no more of the CPU is used than this. The queue totals above decide what starts, this decides how fast it runs.</p>
+      <LiveKind value={kind} onChange={pickKind} />
+      <p className="field-help">{kind === 'jobs_cap_pct' ? 'The jobs together get at most this much, whatever your other programs use.' : 'The jobs get what your other programs leave of it, and next to nothing while those alone use more.'}</p>
+      <PresetField name="cpu_cap_pct" label="Live CPU target" presets={CPU_CAP_PRESETS} saved={preset ? String(saved) : 'custom'} number={preset ? '' : saved}
+        isSaved={(n) => n === saved} onSave={target} onCustom={target}
+        custom={{ min: 10, max: 95, step: 5, text: 'your own target (10–95%).', label: 'Custom CPU target (%)',
+          wrong: 'Custom CPU target: use a whole number from 10 to 95 (%).', unsaved: (n) => n !== saved, hint: 'Not saved yet: enter a % and press Enter.' }} />
+      {ruled.map((r) => <p key={r.key} className="field-help">{r.what}: {r.limit}% now in force ({r.source}).</p>)}
+      {liveWords(state).map((w) => <p key={w} className="field-help">{w}</p>)}
       <div className="switch-row switch-col">
-        <Switch label="Slow unregistered agent subprocesses with background priority" checked={s.throttle_agent_children !== false}
+        <Switch label="Give programs that agents started without loadcap low priority" checked={s.throttle_agent_children !== false}
           onChange={(v) => save({ throttle_agent_children: v })} />
-        <Switch label="Also duty-cycle runaway unregistered agent subprocesses (>200% CPU for >30 s)" checked={s.throttle_agent_duty === true}
+        <Switch label="Also slow those of them that use more than 2 cores for over 30 s" checked={s.throttle_agent_duty === true}
           onChange={(v) => save({ throttle_agent_duty: v })} />
       </div>
     </section>
@@ -986,45 +954,36 @@ export function SettingsPanel() {
         <p className="field-help">Off = no new work is scheduled there. Jobs already running keep going until paused.</p>
         <div className="switch-row">
           {['mac', 'colab', 'kaggle'].map((b) => (
-            <Switch key={b} label={b === 'mac' ? 'Mac' : b === 'colab' ? 'Colab' : 'Kaggle'} checked={backends[b] !== false}
+            <Switch key={b} label={b === 'mac' ? 'Computer' : b === 'colab' ? 'Colab' : 'Kaggle'} checked={backends[b] !== false}
               onChange={(v) => save({ backends: { ...backends, [b]: v } })} />
           ))}
         </div>
       </section>
+      <LimitsSettings call={call} live={<CpuCapField s={s} save={save} />}>
+        <NumberField label="GPU jobs at once" value={s.mac_gpu_slots ?? 1} int help="0 = no GPU jobs on this machine." onSave={(n) => save({ mac_gpu_slots: n })} />
+      </LimitsSettings>
       <section className="set-sec" aria-label="Memory guard">
         <h3 className="set-head">Memory guard</h3>
-        <NumberField label="RAM headroom (GB)" value={s.ram_headroom_gb} step={0.5} stepper
-          help="Keep at least this much RAM free on the Mac before giving a job more." onSave={(n) => save({ ram_headroom_gb: n })} />
+        <p className="field-help">When memory runs short, nothing new starts and the guard stops one job at a time until there is enough again: it asks the job to save and stop, and ends it if it is still there after 45 seconds. A build or test is lost then and has to be started again.</p>
+        {unsupported(state, 'strict') ? <p className="field-help">On this system it acts when free memory drops below what is kept free (in Queue totals). Swap in use doesn't count.</p> : (
         <div className="radio-group" role="radiogroup" aria-label="Guard mode">
           <label className="radio">
             <input type="radio" name="guard_mode" checked={s.guard_mode !== 'strict'} onChange={() => save({ guard_mode: 'growth' })} />
-            <span><b>Growth</b> pauses Mac jobs when swap grows more than {s.swap_growth_mb ?? 64} MB above where it started (swap the Mac already had is tolerated).</span>
+            <span><b>Growth</b> acts when swap grows more than {s.swap_growth_mb ?? 64} MB while memory is short (swap that grows with enough memory free is tolerated), or when free memory drops below what is kept free (in Queue totals).</span>
           </label>
           <label className="radio">
             <input type="radio" name="guard_mode" checked={s.guard_mode === 'strict'} onChange={() => save({ guard_mode: 'strict' })} />
-            <span><b>Strict</b> pauses Mac jobs as soon as any new swap appears or free RAM drops below the headroom.</span>
+            <span><b>Strict</b> acts as soon as any swap is in use, or when free memory drops below what is kept free.</span>
           </label>
         </div>
+        )}
       </section>
-      <FanLimitField s={s} save={save} />
-      <CpuCapField s={s} save={save} />
-      <section className="set-sec" aria-label="Mac limits">
-        <h3 className="set-head">New jobs cap (Mac limits)</h3>
-        <p className="field-help">Admission caps for new Mac jobs: a lease that doesn't fit waits in the queue. They don't slow jobs already running (that's the live CPU cap above). Cloud jobs are not affected.</p>
-        <MacJobsField value={s.max_mac_jobs} save={save} />
-        <NumberField label="Max CPU cores" value={s.max_cpu_cores ?? 0} int
-          help={`0 = no cap.${s.max_cpu_cores > 0 ? '' : ' Now: no cap.'}`} onSave={(n) => save({ max_cpu_cores: n })} />
-        <NumberField label="Max RAM (GB)" value={s.max_ram_gb ?? 0} step={0.5}
-          help={`Total for Mac jobs, on top of the RAM headroom. 0 = no cap.${s.max_ram_gb > 0 ? '' : ' Now: no cap.'}`}
-          onSave={(n) => save({ max_ram_gb: n })} />
-        <NumberField label="Mac GPU jobs at once" value={s.mac_gpu_slots ?? 1} int
-          help={`0 = no Mac GPU jobs.${s.mac_gpu_slots === 0 ? ' Now: no Mac GPU jobs.' : ''}`} onSave={(n) => save({ mac_gpu_slots: n })} />
-      </section>
+      {!unsupported(state, 'fan') && <FanLimitField s={s} save={save} />}
       <section className="set-sec" aria-label="Sleep and cloud">
         <h3 className="set-head">Sleep and cloud</h3>
-        <Switch label="Pause cloud jobs when the Mac sleeps" checked={!!s.pause_cloud_on_sleep}
+        <Switch label="Pause cloud jobs when the computer sleeps" checked={!!s.pause_cloud_on_sleep}
           onChange={(v) => save({ pause_cloud_on_sleep: v })} />
-        <p className="field-help">Off = Colab/Kaggle keep training while the Mac sleeps.</p>
+        <p className="field-help">Off = Colab/Kaggle keep training while the computer sleeps.</p>
         <NumberField label="Keep warm (minutes)" value={s.keep_warm_minutes}
           help="How long an idle cloud runtime is kept alive for the next job before it is let go." onSave={(n) => save({ keep_warm_minutes: n })} />
       </section>
@@ -1034,7 +993,7 @@ export function SettingsPanel() {
         <label className="field field-wide">
           <span className="field-label">Public site URL</span>
           <input type="url" value={url} placeholder="https://…" onChange={(e) => setUrl(e.target.value)}
-            onBlur={() => { if (url !== (s.public_site_url || '')) save({ public_site_url: url.trim() }); }}
+            onBlur={() => { if (url !== (s.public_site_url || '')) save({ public_site_url: url.trim() }).then((r) => { if (!r) setUrl(s.public_site_url || ''); }); }}
             onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
         </label>
         {typeof s.publish_pre_2026_11_30 === 'boolean' && <>
@@ -1050,9 +1009,7 @@ export function SettingsPanel() {
 // the Computers view has no "Your controls" card: it would repeat the header (desktop) and the ⋯ sheet (phone).
 // Pause all / Resume all explain themselves in their tooltips and in the sheet; Publish lives in the header popover.
 
-// desktop header: one "Share ▾" button (was [Preview public snapshot][Publish ▾]). Its popover holds both actions, one click
-// each: "Preview public snapshot", then the public site (last published, the site link, "Publish to public site"). Escape or a click
-// outside closes it and focus goes back to Share.
+// The "Share" button: preview the public snapshot, or publish the public site.
 function SharePopover({ previewing, onPreview, state }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState(null);
@@ -1064,16 +1021,9 @@ function SharePopover({ previewing, onPreview, state }) {
     const r = btn.current.getBoundingClientRect();
     setPos({ top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right) });
   }, [open]);
-  useEffect(() => {
-    if (!open) return undefined;
-    const onDown = (e) => { if (!(btn.current && btn.current.contains(e.target)) && !(pop.current && pop.current.contains(e.target))) setOpen(false); };
-    const onKey = (e) => { if (e.key === 'Escape') { setOpen(false); btn.current && btn.current.focus(); } };
-    const onResize = () => setOpen(false);
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    window.addEventListener('resize', onResize);
-    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize); };
-  }, [open]);
+  // it hangs at the end of the page, so without this Tab would go through the whole page first
+  useEffect(() => { if (pos && pop.current) pop.current.querySelector('button')?.focus({ preventScroll: true }); }, [pos]);
+  useDismiss([btn, pop], open && ((byKey) => { setOpen(false); if (byKey) btn.current?.focus(); }));
   return (
     <div className="pub-pop-wrap share-wrap">
       <button type="button" ref={btn} className="btn btn-share" aria-expanded={open} aria-controls={open ? 'share-pop' : undefined}
@@ -1172,11 +1122,9 @@ export function HeaderActions({ settingsOpen, onSettings, settingsRef, previewin
   );
 }
 
-// Settings in a right-side drawer (full-screen sheet on a phone), like the job drawer: Escape or the
-// backdrop closes it, focus moves in and goes back to the Settings button.
-// every close path first blurs the focused field inside, so a typed value (custom fan RPM, public site URL,
-// a number field) is committed by its own on-blur save instead of being dropped with the drawer.
-export function SettingsDrawer({ onClose, returnTo }) {
+// Settings in a drawer (a sheet on a phone). It first blurs the focused field, so that a typed value is saved and not dropped with the drawer.
+// at: the id of a heading to begin at, instead of the top
+export function SettingsDrawer({ onClose, returnTo, at = null }) {
   const ref = useRef(null);
   const close = useCallback(() => {
     const a = document.activeElement;
@@ -1184,6 +1132,10 @@ export function SettingsDrawer({ onClose, returnTo }) {
     onClose();
   }, [onClose]);
   useModal(ref, close, returnTo);
+  useEffect(() => {
+    const el = at && document.getElementById(at);
+    if (el) { el.scrollIntoView({ block: 'start' }); el.focus({ preventScroll: true }); }
+  }, [at]);
   // a bottom fade while more settings are below the fold (a cue that the list continues)
   const [more, setMore] = useState(false);
   useEffect(() => {
@@ -1203,7 +1155,7 @@ export function SettingsDrawer({ onClose, returnTo }) {
         <header className="drawer-head">
           <div className="drawer-titles">
             <h2 id="settings-title">Settings</h2>
-            <p className="card-sub">Only on this Mac. Every change is saved right away.</p>
+            <p className="card-sub">Only on this computer. Every change is saved right away.</p>
           </div>
           <button type="button" className="btn drawer-close" onClick={close}>Close</button>
         </header>
@@ -1220,6 +1172,35 @@ export function SettingsDrawer({ onClose, returnTo }) {
   );
 }
 
+// History's "Show more" once all the finished jobs of GET /state are on the page: reads older ones. known: the ids that are there;
+// onRows: gets the new ones ([]: there are none).
+export function OlderJobs({ known, onRows, children }) {
+  const { call } = useApi();
+  const { state } = useApp();
+  const [busy, setBusy] = useState(false);
+  const at = useRef(null);
+  const load = async () => {
+    setBusy(true);
+    const get = (before, id) => call('GET', `/jobs?state=finished&limit=${PAGE_MAX}&before=${before}`
+      + (id == null ? '' : `&before_id=${encodeURIComponent(id)}`));
+    const r = await readOlder(get, at.current ?? sentUntil(state), known, Date.now() / 1000);
+    setBusy(false);
+    if (r) { at.current = r.before; onRows(r.rows); }
+  };
+  return <Btn className="h-page" busy={busy} onClick={load}>{children}</Btn>;
+}
+
+// The limits in Now. "Change limits" opens the settings at their place: there is one place to set them.
+export function LimitsCard() {
+  const [open, setOpen] = useState(false);
+  const btn = useRef(null);
+  const close = useCallback(() => setOpen(false), []);
+  return <>
+    <LimitsTable onChange={() => setOpen(true)} btnRef={btn} />
+    {open && createPortal(<Boundary label="Settings"><SettingsDrawer onClose={close} returnTo={btn} at="set-limits-h" /></Boundary>, document.body)}
+  </>;
+}
+
 export function SessionControlsCard({ session }) {
   if (!session || session.status === 'ended') return null;
   return (
@@ -1229,48 +1210,47 @@ export function SessionControlsCard({ session }) {
   );
 }
 
-// ---- Item 123: the running/queue board's local-only parts (caps, local queue reasons, blockers named, local job details)
+// ---- the running/queue board's local-only parts (caps, local queue reasons, blockers named, local job details)
 const intOr = (x, d) => (typeof x === 'number' && Number.isInteger(x) && x >= 0 ? x : d);
-const nOf = (x) => (isNum(x) ? x : 0);
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // Lane header for the Mac with the user's caps: "1 of 1 job slot in use", cores/RAM/GPU against the caps.
 export function laneCapacity(state, b, jobsN, granted) {
   if (b !== 'mac' || !state.settings) return null;
   const s = obj(state.settings);
   const g = arr(granted).filter((l) => l.backend === 'mac');
-  const n = intOr(s.max_mac_jobs, 0);
+  const n = capsNow(state).max_mac_jobs;
+  const jobsFrom = (limitRows(state).find((r) => r.key === 'max_mac_jobs') || {}).source;
   const gpus = g.filter((l) => l.gpu === true || l.gpu === 1).length;
   const slots = intOr(s.mac_gpu_slots, 1);
   // cores and RAM in the one shared format ("6 of 8 leasable cores", "12 of 24 GB leasable RAM"), the same helper the
-  // read-only views use; the machine itself is the muted "(Mac has 12 cores · 36 GB)" detail in Computers
+  // read-only views use; the machine itself is the muted "(Computer has 12 cores · 36 GB)" detail in Computers
   const mr = macLease(state, g);
   return {
     line: n ? `${g.length} of ${plural(n, 'job slot')} in use` : `${plural(jobsN, 'job')} running · no job limit`,
     machine: mr.machine,
     meters: [
-      { label: n ? 'Job slots' : 'Jobs', value: n ? `${g.length} of ${n}` : `${g.length} leased`, frac: n ? g.length / n : null, note: n ? 'your setting' : 'no limit set',
-        short: n ? `${g.length} of ${n} slot${n === 1 ? '' : 's'}` : `${g.length} leased, no job limit` },
+      { label: n ? 'Job slots' : 'Jobs', value: n ? `${g.length} of ${n}` : `${g.length}`, frac: n ? g.length / n : null, note: n ? jobsFrom : 'no limit set',
+        short: n ? `${g.length} of ${n} slot${n === 1 ? '' : 's'}` : `${plural(g.length, 'job')}, no job limit` },
       ...mr.meters,
-      { label: 'GPU slots leased', value: slots ? `${gpus} of ${slots}` : 'off', frac: slots ? gpus / slots : null, note: `${plural(slots, 'Mac GPU job')} at once`,
-        short: slots ? `GPU ${gpus} of ${slots}` : 'Mac GPU off' },
+      { label: 'GPU jobs', value: slots ? `${gpus} of ${slots}` : 'off', frac: slots ? gpus / slots : null, note: `${plural(slots, 'GPU job')} at once`,
+        short: slots ? `GPU ${gpus} of ${slots}` : 'GPU off' },
     ],
     note: null,
   };
 }
 
 const quote = (s) => `“${s}”`;
-const STATE_WORD = { running: 'is running', pausing: 'is pausing but keeps its slot', paused: 'is paused but keeps its slot',
-  resuming: 'is starting', needs_relaunch: 'is waiting for a relaunch but keeps its slot' };
-function holders(ctx, backend, gpuOnly) {
-  const out = arr(ctx.state.leases).filter((l) => l && l.status === 'granted' && l.backend === backend && (!gpuOnly || l.gpu))
-    .map((l) => {
-      const j = l.job_id != null ? ctx.jobsById[l.job_id] : null;
-      const s = ctx.sessionsById[l.session_id];
-      const who = txt(j && j.label) || `a lease of ${txt(s && s.name) || 'a session'}`;
-      return `${quote(who)} ${j ? STATE_WORD[j.state] || 'holds it' : 'holds it'}`;
-    });
-  return out.length > 2 ? `${out.slice(0, 2).join('; ')} and ${out.length - 2} more` : out.join('; ');
+const STATE_WORD = { pausing: 'pausing', paused: 'paused', resuming: 'starting', needs_relaunch: 'waits for a relaunch' };
+function holders(ctx, leases) {
+  const out = leases.map(({ lease: l, amount }) => {
+    const j = l.job_id != null ? ctx.jobsById[l.job_id] : null;
+    const s = ctx.sessionsById[l.session_id];
+    const who = txt(j && j.label) || `${txt(s && s.name) || 'a session'} (no job)`;
+    const state = j && j.state !== 'running' ? (isStopping(j) ? 'stopping' : STATE_WORD[j.state]) : null;
+    const more = [amount, state].filter(Boolean).join(', ');
+    return `${quote(short(who))}${more ? ` (${more})` : ''}`;
+  });
+  return out.length > 2 ? `${out.slice(0, 2).join(', ')} and ${out.length - 2} more` : out.join(' and ');
 }
 // (on Linux the coordinator leaves out "Mac": "one job at a time", "at most 2 jobs at a time")
 const ONE_RE = /^(one (?:Mac )?job at a time|at most \d+ (?:Mac )?jobs at a time) \(your setting\)/;
@@ -1279,26 +1259,33 @@ const ONE_RE = /^(one (?:Mac )?job at a time|at most \d+ (?:Mac )?jobs at a time
 export function queueWhy(row, idx, group, ctx) {
   const l = row.lease || {};
   const r = txt(l.reason).trim();
-  const s = obj(ctx.state.settings);
-  const by = (gpuOnly) => { const h = holders(ctx, row.backend, gpuOnly); return h ? `: ${h}` : ''; };
+  // only the jobs whose end can help (limits.js), or for a cloud GPU all that have one
+  const by = () => {
+    const list = row.backend === 'mac' ? holdersOf(row.resume ? { reason: 'one job at a time' } : l, ctx.state)
+      : arr(ctx.state.leases).filter((x) => x && x.status === 'granted' && x.backend === row.backend && x.gpu).map((lease) => ({ lease }));
+    return list.length ? `. Held by ${holders(ctx, list)}` : '';
+  };
   let m;
   if (row.resume) {
-    const n = intOr(s.max_mac_jobs, 0);
+    const n = capsNow(ctx.state).max_mac_jobs;
     const busy = arr(ctx.state.leases).filter((x) => x && x.status === 'granted' && x.backend === 'mac').length;
-    if (row.backend === 'mac' && n && busy >= n) return `Only ${n === 1 ? 'one Mac job at a time (your setting)' : `${n} Mac jobs at a time (your setting)`}${by(false)}`;
+    if (row.backend === 'mac' && n && busy >= n) return `Only ${n === 1 ? 'one local job at a time (your setting)' : `${n} local jobs at a time (your setting)`}${by()}`;
     if (row.backend === 'mac' && obj(ctx.state.guard).status === 'tripped') return `Swap/RAM guard active: ${txt(obj(ctx.state.guard).reason) || 'memory is short'}`;
-    return 'Waiting for resources before it is started again (its old process has to exit, and memory and a lease have to be free)';
+    return 'Waiting for resources before it is started again (its old process has to exit, and what it asks for has to be free)';
   }
-  if (idx > 0) return null;                         // "behind #1": the shared wording
-  if ((m = ONE_RE.exec(r))) return `Only ${/^one /.test(m[1]) ? m[1] : m[1].replace(/^at most /, '')} (your setting)${by(false)}`;
-  if (r === 'fans over your limit') return 'Fans over your limit: new Mac jobs wait until the Mac has cooled down';
-  if ((m = /^waiting for CPU cores \(([\d.]+) of your cap of (\d+) in use\)/.exec(r))) return `Waiting for ${isNum(l.cpu_cores) ? plural(l.cpu_cores, 'CPU core') : 'CPU cores'}: ${m[1]} of your cap of ${m[2]} are leased${by(false)}`;
-  if ((m = /^waiting for RAM \(([\d.]+) of your cap of ([\d.]+) GB leased\)/.exec(r))) return `Waiting for ${isNum(l.ram_gb) ? `${gb(l.ram_gb)} RAM` : 'RAM'}: ${m[1]} GB of your ${m[2]} GB cap is leased${by(false)}`;
-  if (/^(?:Mac|the) GPU is in use by another session$/.test(r)) return `Waiting for the GPU${by(true)}`;
-  if ((m = /^all reported (Colab|Kaggle) GPUs are leased$/.exec(r))) return `Waiting for a ${m[1]} GPU${by(true)}`;
-  const generic = plainQueueReason(row, idx, group, ctx);
-  if (generic === 'Waiting its turn' && r && r !== 'waiting') return r.charAt(0).toUpperCase() + r.slice(1);
-  return generic;
+  if (row.behind) {
+    const more = /^waiting for the jobs ahead of it; (.+)$/.exec(r);          // a later job is in front, as agents take turns
+    return more && `In line behind #${row.behind.pos} ${quote(short(describe(ctx, row.behind.job, row.behind.lease).label))}; ${more[1]}`;     // (null: the shared wording)
+  }
+  if (row.aside) return `${upper(r)}${by()}${idx < group.length - 1 ? '. The jobs behind it may start before it' : ''}`;
+  if ((m = ONE_RE.exec(r))) return `Only ${/^one /.test(m[1]) ? m[1] : m[1].replace(/^at most /, '')} (your setting)${by()}`;
+  if (r === 'fans over your limit') return 'Fans over your limit: new local jobs wait until the computer has cooled down';
+  if ((m = /^waiting for CPU cores \(([\d.]+) of your cap of (\d+) (in use|asked for)\)/.exec(r))) return `Waiting for ${isNum(l.cpu_cores) ? plural(l.cpu_cores, 'CPU core') : 'CPU cores'}: ${m[1]} of your cap of ${m[2]} are ${m[3]}${by()}`;
+  if ((m = /^waiting for RAM \(([\d.]+) of your cap of ([\d.]+) GB (?:leased|asked for)\)/.exec(r))) return `Waiting for ${isNum(l.ram_gb) ? `${gb(l.ram_gb)} RAM` : 'RAM'}: ${m[1]} GB of your ${m[2]} GB cap is asked for${by()}`;
+  if (/^(?:Mac|the) GPU is in use by another session$/.test(r)) return `Waiting for the GPU${by()}`;
+  if ((m = /^all reported (Colab|Kaggle) GPUs are leased$/.exec(r))) return `Waiting for a ${m[1]} GPU${by()}`;
+  const generic = plainQueueReason(row, 0, group, ctx);
+  return `${generic === 'Waiting its turn' && r && r !== 'waiting' ? upper(r) : generic}${by()}`;
 }
 
 // Who paused it, for the fan limit (the public build says only that it is cooling down).
@@ -1310,13 +1297,13 @@ export function pausedBy(j) {
 export function JobLocalDetails({ job }) {
   const rows = [
     ['Checkpoint folder', txt(job.checkpoint_dir)],
-    ['Resume command', txt(job.resume_cmd)],
+    [isCommand(job) ? 'Command' : 'Resume command', txt(job.resume_cmd)],
     ['Working folder', txt(job.cwd)],
     ['Process id', isNum(job.pid) ? String(job.pid) : ''],
   ].filter(([, v]) => v);
   if (!rows.length) return null;
   return (
-    <dl className="drawer-kv drawer-local" aria-label="Only on this Mac">
+    <dl className="drawer-kv drawer-local" aria-label="Only on this computer">
       {rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd><code>{v}</code></dd></div>)}
     </dl>
   );

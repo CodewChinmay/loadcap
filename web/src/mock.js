@@ -27,14 +27,14 @@ export function makeMockState() {
   put('lora-r16', 'train_loss', 't_2', curve(30, (t) => 0.8 + 1.1 * Math.exp(-3.4 * t), 100, 0.05, 17));
 
   const sessions = [
-    { id: 's_a1b2c3', name: 'vision-distill', task: 'Distil a ViT-B teacher into a small CNN for CIFAR-100', priority: 1, status: 'active', last_heartbeat: T - 8, created_at: m(310), holding: 'Mac 6 cores + Colab T4', leases: ['l_1', 'l_2'], jobs: ['j_1', 'j_2', 'j_5'], tab_ids: ['t_1'], cwd: '/Users/me/projects/distill' },
+    { id: 's_a1b2c3', name: 'vision-distill', task: 'Distil a ViT-B teacher into a small CNN for CIFAR-100', priority: 1, status: 'active', last_heartbeat: T - 8, created_at: m(310), holding: 'Computer 6 cores + Colab T4', leases: ['l_1', 'l_2'], jobs: ['j_1', 'j_2', 'j_5'], tab_ids: ['t_1'], cwd: '/Users/me/projects/distill' },
     { id: 's_d4e5f6', name: 'tiny-lm-lora', task: 'LoRA fine-tune a 0.5B language model on grade-school maths', priority: 2, status: 'active', last_heartbeat: T - 21, created_at: m(190), holding: 'Kaggle P100', leases: ['l_3', 'l_4'], jobs: ['j_3', 'j_4', 'j_6'], tab_ids: ['t_2'], cwd: '/Users/me/projects/lora' },
     { id: 's_g7h8i9', name: 'data-cleanup', task: 'Deduplicate the scraped image set', priority: 3, status: 'stale', last_heartbeat: m(4), created_at: m(95), holding: '', leases: ['l_5'], jobs: ['j_7', 'j_9'], tab_ids: [] },
     { id: 's_j0k1l2', name: 'tokenizer-test', task: 'Compare two tokenizers on code', priority: 2, status: 'ended', last_heartbeat: m(600), created_at: m(900), holding: '', leases: [], jobs: [], tab_ids: [] },
   ];
 
   const jobs = [
-    { id: 'j_1', session_id: 's_a1b2c3', tab_id: 't_1', backend: 'mac', label: 'distill-v3 student (resnet8x4)', state: 'running', reason: null, end_reason: null, needs_mac: true, step: 23500, total_steps: 40000, epoch: 47, progress: 0.5875, last_checkpoint_at: m(6), last_progress_at: T - 3, compute_s: 7400, vram_pct: 61, stop_after_epoch: false, cancel_requested: false, created_at: m(140), updated_at: T - 3, throttle: 2 },
+    { id: 'j_1', session_id: 's_a1b2c3', tab_id: 't_1', backend: 'mac', label: 'distill-v3 student (resnet8x4)', state: 'running', reason: null, end_reason: null, needs_mac: true, step: 23500, total_steps: 40000, epoch: 47, progress: 0.5875, last_checkpoint_at: m(6), last_progress_at: T - 3, compute_s: 7400, vram_pct: 61, stop_after_epoch: false, cancel_requested: false, created_at: m(140), updated_at: T - 3, throttle: 2, use: { asked_cpu_cores: 6, asked_ram_gb: 12, used_cpu_cores: 5.2, used_ram_gb: 9.8, over_cpu_cores: null } },
     { id: 'j_2', session_id: 's_a1b2c3', tab_id: 't_1', backend: 'colab', label: 'teacher logits cache (ViT-B)', state: 'needs_relaunch', reason: 'quota', end_reason: null, needs_mac: false, step: 812, total_steps: 1563, epoch: null, progress: 0.52, last_checkpoint_at: m(41), last_progress_at: m(40), compute_s: 5100, vram_pct: null, stop_after_epoch: false, cancel_requested: false, created_at: m(200), updated_at: m(40) },
     { id: 'j_3', session_id: 's_d4e5f6', tab_id: 't_2', backend: 'kaggle', label: 'lora-r16 on GSM8K', state: 'running', reason: null, end_reason: null, needs_mac: false, step: 2900, total_steps: 7473, epoch: 1, progress: 0.388, last_checkpoint_at: m(19), last_progress_at: T - 5, compute_s: 6200, vram_pct: 74, stop_after_epoch: true, stop_after_save: true, cancel_requested: false, created_at: m(120), updated_at: T - 5 },
     { id: 'j_4', session_id: 's_d4e5f6', tab_id: 't_2', backend: 'mac', label: 'eval harness (greedy, 8-shot)', state: 'paused', reason: 'user', end_reason: null, needs_mac: true, step: 410, total_steps: 1319, epoch: null, progress: 0.31, last_checkpoint_at: m(25), last_progress_at: m(25), compute_s: 900, vram_pct: null, stop_after_epoch: false, cancel_requested: false, created_at: m(60), updated_at: m(25) },
@@ -117,7 +117,7 @@ export function makeMockState() {
       health_checked_at: m(6),
       recap: [
         { msg: 'Rank 16 is ahead of rank 8 on eval loss (0.97 vs 1.04).', source: 'agent', created_at: m(8) },
-        { msg: 'The rank-8 run paused when the Mac slept; it resumes when the Mac wakes.', source: 'agent', created_at: m(50) },
+        { msg: 'The rank-8 run paused when the computer slept; it resumes when the computer wakes.', source: 'agent', created_at: m(50) },
       ],
       decisions: [
         { id: 'd_4', what: 'Stop rank 16 after its next save', why: 'Loss has flattened; save Kaggle quota for evaluation.', source: 'agent', created_at: m(5) },
@@ -138,7 +138,7 @@ export function makeMockState() {
     { id: 'e_1', session_id: 's_a1b2c3', tab_id: 't_1', msg: 'Checkpoint saved at step 23,500 (epoch 47).', level: 'info', source: 'agent', created_at: m(6) },
     { id: 'e_2', session_id: 's_d4e5f6', tab_id: 't_2', msg: 'Rank 16 will stop after its next save to save Kaggle quota.', level: 'info', source: 'agent', created_at: m(5) },
     { id: 'e_3', session_id: null, tab_id: null, msg: 'Memory guard is watching: swap grew 48 MB since the start.', level: 'warn', source: 'agent', created_at: m(9) },
-    { id: 'e_4', session_id: 's_g7h8i9', tab_id: null, msg: 'Dedup job paused by the memory guard.', level: 'warn', source: 'agent', created_at: m(9) },
+    { id: 'e_4', session_id: 's_g7h8i9', tab_id: null, msg: 'Dedup job stopped by the memory guard.', level: 'warn', source: 'agent', created_at: m(9) },
     { id: 'e_5', session_id: 's_a1b2c3', tab_id: 't_1', msg: 'Gradient norm spiked to 41 at step 23,100; loss recovered.', level: 'warn', source: 'agent', created_at: m(14) },
     { id: 'e_6', session_id: 's_d4e5f6', tab_id: 't_2', msg: 'Eval harness paused by you.', level: 'info', source: 'user', created_at: m(25) },
     { id: 'e_7', session_id: 's_a1b2c3', tab_id: 't_1', msg: 'Colab session ended (free GPU time used up). Needs a relaunch.', level: 'error', source: 'agent', created_at: m(40) },
@@ -189,7 +189,7 @@ export function makeMockState() {
     { panel_id: 'tile_quota', tab_id: null, title: 'Kaggle quota', kind: 'stat', source: 'agent', updated_at: m(10), spec: { value: '17.5 h', label: 'left this week', sub: 'resets Saturday' } },
     { panel_id: 'tile_note', tab_id: null, title: 'What tiny-lm-lora is doing', kind: 'text', source: 'agent', updated_at: m(8), spec: { text: 'Teaching a small language model to solve school maths problems by training only ~0.3% of its weights. Rank 16 is winning so far.' } },
     { panel_id: 'tile_gpuh', tab_id: null, title: 'GPU hours used today', kind: 'bar', source: 'agent', updated_at: m(15), spec: { y_label: 'hours', bars: [
-      { label: 'Mac', value: 2.1, source: 'agent' }, { label: 'Colab', value: 1.4, source: 'agent' }, { label: 'Kaggle', value: 1.7, source: 'agent' }, { label: 'Your budget', value: 6, source: 'user' },
+      { label: 'Computer', value: 2.1, source: 'agent' }, { label: 'Colab', value: 1.4, source: 'agent' }, { label: 'Kaggle', value: 1.7, source: 'agent' }, { label: 'Your budget', value: 6, source: 'user' },
     ] } },
     { panel_id: 'tile_table', tab_id: null, title: 'Temperature sweep (5 epochs)', kind: 'table', source: 'agent', updated_at: m(240), spec: { columns: ['Temperature', 'Val acc %', 'Notes'], rows: [[2, 41.2, 'too sharp'], [4, 44.8, 'chosen'], [8, 43.1, 'too soft']] } },
     { panel_id: 't1_loss', tab_id: 't_1', title: 'Student vs teacher loss', kind: 'line', source: 'agent', updated_at: m(1),
@@ -208,13 +208,15 @@ export function makeMockState() {
     mac: { cpu_pct: 63, cores: 12, ram_total_gb: 36, ram_available_gb: 13.4, ram_used_pct: 62.8, pressure: 'normal', swap_used_mb: 48, swap_total_mb: 2048, gpu_pct: 71, ts: T,
       fans: [{ rpm: 3720, max: 5900 }, { rpm: 3890, max: 6300 }], thermal: 'fair' },
     heat: { limit_rpm: 3500, status: 'over', level: 2, since: m(3), action: 'Slowing distill-v3 student to 75% (level 2 of 5)' },
-    guard: { mode: 'growth', status: 'watch', reason: 'Swap grew 48 MB since the start (limit 64 MB)', swap_baseline_mb: 0, headroom_gb: 8, free_gb: 13.4, last_action: 'paused j_7', last_action_at: m(9) },
+    guard: { mode: 'growth', status: 'watch', reason: 'Swap grew 48 MB since the start (limit 64 MB)', swap_baseline_mb: 0, headroom_gb: 8, free_gb: 13.4, last_action: 'stopped j_7', last_action_at: m(9) },
     cloud: {
       colab: { session_id: 's_a1b2c3', backend: 'colab', gpu: 'Tesla T4', gpu_count: 1, vram_total_gb: 15, vram_used_gb: 0, runtime_left_min: 0, ts: m(40) },
       kaggle: { session_id: 's_d4e5f6', backend: 'kaggle', gpu: 'Tesla P100', gpu_count: 1, vram_total_gb: 16, vram_used_gb: 11.8, weekly_quota_left_h: 17.5, weekly_quota_total_h: 30, ts: m(1) },
     },
     settings: { backends: { mac: true, colab: true, kaggle: true }, ram_headroom_gb: 8, guard_mode: 'growth', swap_growth_mb: 64, pause_cloud_on_sleep: false, keep_warm_minutes: 20, stall_steps: 500, public_site_url: 'https://relay.example.com', wake_grace_s: 180,
       mac_gpu_slots: 1, fan_limit: 'balanced', fan_max_rpm: 4000, max_cpu_cores: 8, max_ram_gb: 24, max_mac_jobs: 1 },
+    limits: { now: { max_cpu_cores: 6, max_ram_gb: 24, max_mac_jobs: 1 }, by: { max_cpu_cores: 'active', max_ram_gb: null, max_mac_jobs: null }, default_headroom_gb: 5.4,
+      rules: [{ when: 'active', caps: { max_cpu_cores: 6 }, in_force: true, why: 'keyboard or mouse used in the last 5 minutes' }] },
     sessions, tabs, jobs, leases,
     queue: leases.filter((l) => l.status === 'queued'),
     events, flags, versions,

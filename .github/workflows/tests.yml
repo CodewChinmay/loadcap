@@ -156,6 +156,12 @@ jobs:
       - name: The public (relay) build leaks no control endpoints
         working-directory: web
         run: npm run build:public && npm run check:public
+      - name: A job shows only the buttons that work for it
+        working-directory: web
+        run: npm run check:controls
+      - name: The keyboard and a screen reader keep their place on the page
+        working-directory: web
+        run: test -x /usr/bin/google-chrome && npm run check:keyboard      # (without a Chrome that check only says so and passes)
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

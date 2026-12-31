@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as C from './controls.jsx';
 import { useLocalData, usePublicData } from './data.js';
-import { ago, arr, mb, obj } from './format.js';
-import { Boundary, Ctx, Pill, ThemeControl, usePhone } from './ui.jsx';
+import { ago, arr, mb, obj, unsupported } from './format.js';
+import { Boundary, Ctx, keepTabIn, Pill, ThemeControl, useFades, usePhone } from './ui.jsx';
 import Overview, { sessionActive } from './Overview.jsx';
 import { bucketCounts, buildBoard } from './Board.jsx';
 import SessionTab from './SessionTab.jsx';
@@ -82,7 +82,17 @@ function TabSwitcher({ tabs, current, open, onOpen, btnRef }) {
   );
 }
 
-function Header({ state, liveState, conn, mock, now, preview, setPreview, readOnly, settingsOpen, onSettings, settingsRef, tabNav }) {
+// The coordinator has not answered since `since`: one line over the page, which goes on showing what it last said.
+// Not a status region: a screen reader would read all of it again whenever "2 min ago" changes. ConnectionSaid says it once.
+function OffBanner({ since, now }) {
+  return (
+    <div className="preview-banner off-banner">
+      <p className="preview-text"><b>loadcap has not answered since {new Date(since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</b> ({ago(since / 1000, Math.max(now, since))}). What you see here is from then. If it is off, start it: <code>loadcap start</code></p>
+    </div>
+  );
+}
+
+export function Header({ state, liveState, conn, mock, now, preview, setPreview, readOnly, settingsOpen, onSettings, settingsRef, tabNav }) {
   const [guardOpen, setGuardOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);       // phone: the rest of the stats and the status pills
   // phone: the status line scrolls sideways (with an edge fade) when it can't fit; it never wraps
@@ -134,24 +144,19 @@ function Header({ state, liveState, conn, mock, now, preview, setPreview, readOn
   } else if (conn === 'connected') {
     if (mock) demo = true;
     else connPill = <Pill tone="ok">Live: connected</Pill>;
-  } else if (conn === 'disconnected') {
-    connAlert = true;
-    connPill = <Pill tone="bad">Disconnected, reconnecting…</Pill>;
-  } else {
+  } else if (conn !== 'disconnected') {               // (disconnected: the line over the page says it)
     connPill = <Pill tone="neutral">Connecting…</Pill>;
   }
 
-  const guardDetail = [guard.mode && `mode: ${guard.mode}`, guard.reason].filter(Boolean).join(' · ');
+  const bySwap = !unsupported(state, 'strict'), guardMode = guard.mode && (bySwap ? `mode: ${guard.mode}` : 'goes by free memory, not by swap');
+  const guardDetail = [guardMode, guard.reason].filter(Boolean).join(' · ');
   const showActions = CONTROLS && !PUBLIC_BUILD && state && !preview;
   // the counts are links: Running/Queued/Paused/Needs you jump to that block in the Now view.
   // a KPI group (label 12 px muted + number 14 px semibold, 16 px gaps, no separators); each says what it does
   const stats = [
     { id: 'running', k: 'Running', v: running, view: 'now', anchor: 'sec-now' },
     { id: 'needs', k: readOnly ? 'Needs owner' : 'Needs you', title: readOnly ? 'Needs the owner: jobs that will not continue until the owner acts' : undefined, v: needs, view: 'now', anchor: 'sec-attention', cls: needs ? 'stat-needs' : '' },
-    // "Queued 0 (2 held)": places kept in line by paused / needs-you jobs, so it agrees with the Queue card
-    // "0 Queued (2 reserved)": places paused jobs keep in line (was "held"); the title says what that means
-    // "0 Queued · 2 places kept" (was "(2 reserved)"); the title says what a kept place is
-    // "0 Queued · 2 kept" in the strip; the title says it in full ("2 paused jobs keep their place in line")
+    // "0 Queued · 2 kept": places that paused jobs keep in line; the title says it in full
     { id: 'queued', k: 'Queued', v: queued, held, title: held ? `${queued} will start by itself. ${keepText(held)} in line but won't start until resumed` : undefined, view: 'now', anchor: 'sec-queue' },
     { id: 'paused', k: 'Paused', v: paused, view: 'now', anchor: 'sec-paused' },
     // on a phone it is the line's last count, "2 sessions" (number first, like the others)
@@ -164,12 +169,12 @@ function Header({ state, liveState, conn, mock, now, preview, setPreview, readOn
   const swap = mac.swap_used_mb != null && isFinite(mac.swap_used_mb) ? mb(mac.swap_used_mb) : null;
   // read-only headers stay lean: the swap amount is in the pill's title and in Computers, not its label
   const swapPart = swap && !readOnly ? <span className="g-swap"> · swap {swap}</span> : null;
-  const swapWhy = swap ? `swap ${swap}: memory the Mac has spilled to disk. Jobs pause before it grows past the guard's limit` : null;
-  // polish: "Guard: <state>" is its own run (.g-head) that never shrinks; only the swap detail (.g-swap) may ellipsize
+  const swapWhy = swap ? `swap ${swap}: memory the computer has spilled to disk. The memory guard ${bySwap ? 'stops a job when it grows too far while memory is short' : 'goes by free memory, not by swap'}` : null;
+  // "Guard: <state>" is its own run (.g-head) that never shrinks; only the swap detail (.g-swap) may ellipsize
   const guardLabel = /^Memory guard: /.test(g[1]) ? <span className="g-lbl"><span className="g-head"><span className="g-long">Memory guard</span><span className="g-short">Guard</span>: {g[1].slice(14)}</span>{swapPart}</span> : <span className="g-lbl"><span className="g-head">{g[1]}</span>{swapPart}</span>;
   // on a phone every page (Overview, experiment tabs, the public preview) has the same one-line status strip; the
   // experiment tabs have no separate summary line. A connection or refresh problem is its own line above it.
-  const connAlertText = connAlert ? (conn === 'stale' ? "Couldn't refresh, showing last copy" : 'Disconnected, reconnecting…') : null;
+  const connAlertText = connAlert ? "Couldn't refresh, showing last copy" : null;
   const guardPill = guardDetail && !readOnly ? (
     <button type="button" className={`pill pill-${g[0]} pill-btn`} aria-expanded={guardOpen} aria-controls="guard-detail"
       aria-label={`Memory guard details (${guardWord})`} title={[g[1], swapWhy].filter(Boolean).join(' · ')} onClick={() => setGuardOpen((v) => !v)}>
@@ -241,8 +246,7 @@ function Header({ state, liveState, conn, mock, now, preview, setPreview, readOn
                 {guardPill}
               </span>
             </span>
-            {/* the public site on a phone says how old its snapshot is, as visible text under the chips.
-                the public preview too (its notice is in the header now, not a banner card) */}
+            {/* on a phone the public site and its preview say how old the snapshot is */}
             {(PUBLIC_BUILD || preview) && (
               <p className="snap-line">{preview && <><b className="snap-prev">Previewing the public snapshot</b><span className="snap-sep"> · </span></>}
                 {conn === 'stale' ? "Couldn't refresh, showing last copy" : `${preview ? 'snapshot' : 'Snapshot'} published ${age}`}</p>
@@ -250,7 +254,7 @@ function Header({ state, liveState, conn, mock, now, preview, setPreview, readOn
           </div>
         )}
         {state && connAlertText && (
-          <p className={`kpi-alert tone-${conn === 'stale' ? 'watch' : 'bad'}`} role="status"><span className="kpi-alert-dot" aria-hidden="true" />{connAlertText}</p>
+          <p className={`kpi-alert tone-watch`}><span className="kpi-alert-dot" aria-hidden="true" />{connAlertText}</p>
         )}
         {/* the public preview's notice and its one exit live in the header row (no separate banner row) */}
         {preview && (
@@ -264,7 +268,7 @@ function Header({ state, liveState, conn, mock, now, preview, setPreview, readOn
       </div>
       {state && (guardOpen || moreOpen) && guardDetail && (
         <p className="guard-detail" id="guard-detail">
-          {guard.mode && <span className="muted">mode: {guard.mode}</span>}
+          {guardMode && <span className="muted">{guardMode}</span>}
           {guard.reason && <span className="guard-reason">{guard.reason}</span>}
         </p>
       )}
@@ -272,17 +276,11 @@ function Header({ state, liveState, conn, mock, now, preview, setPreview, readOn
   );
 }
 
-// the tab level (Overview + one tab per experiment). Desktop: underline tabs (Overview pinned, the
-// experiment tabs scroll with edge fades). Phone: one full-width switcher button with the current tab's name
-// that opens a sheet listing every tab (the same nav.tabbar links).
+// the tabs (Overview and one per experiment): a row on a wide screen, on a phone a button that opens a sheet with the same links
 function TabBar({ tabs, current, open, setOpen, btnRef }) {
   const ref = useRef(null);
   const sheetRef = useRef(null);
-  const [edge, setEdge] = useState({ l: false, r: false });
-  const check = useCallback(() => {
-    const el = ref.current;
-    if (el) setEdge({ l: el.scrollLeft > 2, r: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
-  }, []);
+  const [fades, check] = useFades(ref);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return undefined;
@@ -309,12 +307,7 @@ function TabBar({ tabs, current, open, setOpen, btnRef }) {
     (el && (el.querySelector('a.active') || el.querySelector('a')))?.focus();
     const onKey = (e) => {
       if (e.key === 'Escape') { e.preventDefault(); close(); }
-      if (e.key === 'Tab' && el) {
-        const f = [...el.querySelectorAll('button, a[href]')];
-        if (!f.length) return;
-        if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
-        else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
-      }
+      if (e.key === 'Tab') keepTabIn(e, el);
     };
     document.addEventListener('keydown', onKey);
     const prev = document.body.style.overflow;
@@ -334,7 +327,7 @@ function TabBar({ tabs, current, open, setOpen, btnRef }) {
         )}
         <nav className="tabbar" aria-label="Tabs">
           <a href="#tab=overview" onClick={onPick} className={`tab-pin ${current === 'overview' ? 'active' : ''}`} aria-current={current === 'overview' ? 'page' : undefined}>Overview</a>
-          <div className={`tab-strip ${edge.l ? 'fade-l' : ''} ${edge.r ? 'fade-r' : ''}`}>
+          <div className={`tab-strip ${fades}`}>
             <div className="tab-scroll" ref={ref} onScroll={check}>
               {tabs.map((t) => (
                 <a key={t.id} href={`#tab=${encodeURIComponent(t.id)}`} onClick={onPick} className={current === t.id ? 'active' : ''}
@@ -348,13 +341,25 @@ function TabBar({ tabs, current, open, setOpen, btnRef }) {
   );
 }
 
+// The connection, for a screen reader: silent until it is lost, then when it is back. Always on the page, because a region
+// that appears together with its words isn't read out.
+function ConnectionSaid({ conn }) {
+  const [said, setSaid] = useState('');
+  useEffect(() => {
+    if (conn === 'disconnected') setSaid('Disconnected, reconnecting…');
+    else if (conn === 'stale') setSaid("Couldn't refresh, showing last copy");
+    else setSaid((s) => (s ? 'Connected again' : ''));
+  }, [conn]);
+  return <p className="sr-only" role="status">{said}</p>;
+}
+
 export default function App() {
-  const { state, conn, mock } = useData();
+  const { state, conn, mock, since } = useData();
   const [preview, setPreview] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsRef = useRef(null);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
-  const now = useNow();
+  const clockNow = useNow();
   const { tab: hashTab, view: hashView } = useHashRoute();
   const [tabOpen, setTabOpen] = useState(false);
   const switcherRef = useRef(null);
@@ -362,7 +367,9 @@ export default function App() {
   const view = preview || state;
   const readOnly = PUBLIC_BUILD || !!preview;
   const controls = readOnly ? null : CONTROLS;
-  useStickyVars([!!preview, !!view, settingsOpen]);
+  const off = !PUBLIC_BUILD && !preview && !!state && conn === 'disconnected' && since != null;
+  const now = off ? since : clockNow;                 // the old numbers stay as old as they were
+  useStickyVars([!!preview, !!view, settingsOpen, off]);
   useEffect(() => { if (preview) setSettingsOpen(false); }, [preview]);
   // entering the preview focuses "Exit preview" (in the header row); leaving it focuses the button it was started from:
   // "Share" on a wide screen (Preview public snapshot is in its popover), the More button on a phone (it is in that sheet)
@@ -384,7 +391,6 @@ export default function App() {
     return {
       state: view, now, controls, mock,
       sessionsById: by(view.sessions), tabsById: by(view.tabs), jobsById: by(view.jobs), leasesById: by(view.leases),
-      openTabs: () => setTabOpen(true),          // the experiment tab's sticky bar opens the same tab sheet on a phone
       tabBtnRef: switcherRef, tabCount: arr(view.tabs).length + 1, tabOpen,   // the phone H1 is the tab picker
     };
   }, [view, now, controls, mock, tabOpen]);
@@ -399,7 +405,7 @@ export default function App() {
       <div className="loading">
         {PUBLIC_BUILD
           ? (conn === 'stale' ? "Couldn't load the snapshot. It may not have been published yet." : 'Loading snapshot…')
-          : (conn === 'disconnected' ? "Can't reach the coordinator on this Mac (127.0.0.1:7777). Retrying…" : 'Connecting to the coordinator…')}
+          : (conn === 'disconnected' ? <>loadcap doesn’t answer at {window.location.host}. If it is off, start it: <code>loadcap start</code>. This page then goes on by itself.</> : 'Connecting to the coordinator…')}
       </div>
     );
   } else {
@@ -416,8 +422,8 @@ export default function App() {
   }
 
   const page = (
-    <div className={`app ${readOnly ? 'is-readonly' : ''}`}>
-      {/* the public preview's read-only notice and Exit preview moved into the header row (was a banner row above it) */}
+    <div className={`app ${readOnly ? 'is-readonly' : ''} ${off ? 'is-off' : ''}`}>
+      {off && <OffBanner since={since} now={clockNow} />}
       <Ctx.Provider value={ctx}>
         <Boundary label="The header">
           <Header state={view} liveState={state} conn={conn} mock={mock} now={now} preview={preview} setPreview={setPreview} readOnly={readOnly}
@@ -427,12 +433,14 @@ export default function App() {
         {CONTROLS && !readOnly && state && settingsOpen && (
           <Boundary label="Settings"><CONTROLS.SettingsDrawer onClose={closeSettings} returnTo={settingsRef} /></Boundary>
         )}
+        {CONTROLS && !readOnly && state && <CONTROLS.JobLimits />}
       </Ctx.Provider>
       {body}
+      <ConnectionSaid conn={conn} />
       <footer className={`foot ${readOnly ? 'foot-ro' : ''}`}>
         <p className="foot-text">{readOnly
-          ? <>Read-only view. This is a snapshot the owner publishes by hand from their Mac, so it can be a little behind. Nothing here can be changed.</>
-          : <>Local dashboard, live from the coordinator on this Mac. Only you can see the controls.</>}</p>
+          ? <>Read-only view. This is a snapshot the owner publishes by hand from their computer, so it can be a little behind. Nothing here can be changed.</>
+          : <>Local dashboard, live from the coordinator on this computer. Only you can see the controls.</>}</p>
         {/* the public site (and the public preview of it) has no Settings: its viewers pick light or dark here. A viewer
             preference stored in their browser, not a control of jobs */}
         {readOnly && <div className="foot-theme"><span className="foot-theme-k" id="foot-theme-k">Theme</span><ThemeControl label="Theme" compact /></div>}

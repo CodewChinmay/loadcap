@@ -3,9 +3,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import { PanelGrid } from './panels.jsx';
 import { CMP_WORD, CmpAxis, cmpNum, cmpScale, CmpSwatch, cmpValueText, SourceKey } from './charts.jsx';
-import { ago, arr, eventSrc, hostOf, jobStateText, metricSummary, metricText, num, obj, priorityLevel, safeUrl, srcOf, VERDICT } from './format.js';
-import { Boundary, Card, ClampWords, Empty, FitText, Keep, Pill, Seps, snapEnd, chipKeys, SourceTag, TableWrap, useApp, usePhone, Words } from './ui.jsx';
-import { backendName, JobsTable, sortByBucket } from './Overview.jsx';
+import { ago, arr, eventSrc, hostOf, isNum, jobStateText, metricSummary, metricText, num, obj, priorityLevel, safeUrl, srcOf, VERDICT } from './format.js';
+import { Boundary, Card, ClampWords, Empty, FitText, Keep, Pill, Seps, snapEnd, chipKeys, SourceTag, TableWrap, useApp, useDismiss, useFades, usePhone, Words } from './ui.jsx';
+import { backendName, JobsTable, OlderNote, sortByBucket } from './Overview.jsx';
 import { buildBoard, DetailProvider } from './Board.jsx';
 
 const LS_KEY = (id) => `loadcap.lastRead.${id}`;
@@ -170,9 +170,7 @@ function Health({ tab }) {
   );
 }
 
-// results are shown once. Each metric is one list of bar rows on one shared scale (ours solid, papers dashed); a row of
-// ours opens in place to show who posted it, its setup and its note (the old "Our results" table). The papers themselves (title link,
-// authors, year, setup, comparable?, note) are one collapsed disclosure "Sources (n)" (the old "Prior research" table).
+// Results: each metric is a list of bars on one scale (ours solid, papers dashed). A row of ours opens to show who posted it; the papers are listed under "Sources".
 function ResultRows({ metric, rows }) {
   const [open, setOpen] = useState({});
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -367,7 +365,7 @@ function bestTile(best, state, tab) {
 function Summary({ tab, baselines }) {
   const { state } = useApp();
   const phone = usePhone('(max-width: 720px)');
-  const ours = baselines.filter((b) => srcOf(b.source) !== 'research' && typeof b.value === 'number' && isFinite(b.value));
+  const ours = baselines.filter((b) => srcOf(b.source) !== 'research' && isNum(b.value));
   const metric = ours.length ? ours[0].metric : null;
   const lower = /loss|error|perplex/i.test(String(metric || ''));
   const best = ours.filter((b) => b.metric === metric).reduce((a, b) => (!a || (lower ? b.value < a.value : b.value > a.value) ? b : a), null);
@@ -416,9 +414,7 @@ function TabMenu({ tabs, current, btn, onClose }) {
   }, [btn]);
   useEffect(() => { if (pos) ref.current?.querySelector('[aria-current]')?.focus({ preventScroll: true }); }, [pos]);
   useEffect(() => {
-    const onDown = (e) => { if (!(ref.current && ref.current.contains(e.target)) && !(btn.current && btn.current.contains(e.target))) onClose(false); };
     const onKey = (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); onClose(true); return; }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         const its = [...(ref.current ? ref.current.querySelectorAll('a') : [])];
         if (!its.length) return;
@@ -427,12 +423,10 @@ function TabMenu({ tabs, current, btn, onClose }) {
         its[(i + (e.key === 'ArrowDown' ? 1 : -1) + its.length) % its.length].focus();
       }
     };
-    const onMove = () => onClose(false);
-    document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
-    window.addEventListener('resize', onMove);
-    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); window.removeEventListener('resize', onMove); };
-  }, [btn, onClose]);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+  useDismiss([btn, ref], onClose);
   return createPortal(
     <div className="tab-menu" role="menu" id="tab-menu" aria-label="Switch tab" ref={ref} style={pos ? { top: pos.top, left: pos.left } : { visibility: 'hidden' }}>
       <a role="menuitem" href="#tab=overview" onClick={() => onClose(false)}>Overview</a>
@@ -444,25 +438,18 @@ function TabMenu({ tabs, current, btn, onClose }) {
   );
 }
 
-// an in-page jump bar under the summary (sticky; on a phone it scrolls sideways with edge fades and keeps
-// the current item in view). Buttons, not hash links: the hash belongs to the tab route.
-// once it sticks, it also says which experiment this is, with a switcher (desktop: a menu of the tabs; phone: a slim
-// 44 px row above the items that opens the same tab sheet as the header). Scroll-spy: an item is current once its
-// heading has crossed the bar's bottom edge. The current item looks like the current overview view.
+// The jump bar under the summary. Buttons, not hash links: the hash belongs to the tab route. Once it sticks, it also names the experiment, with a menu of the
+// tabs. An item is current once its heading has crossed the bar's bottom edge.
 function JumpBar({ items, tab }) {
-  const { state, openTabs } = useApp();
+  const { state } = useApp();
   const tabs = arr(state.tabs).filter((t) => t && t.id != null);
   const barRef = useRef(null);
   const listRef = useRef(null);
   const menuBtn = useRef(null);
   const [cur, setCur] = useState(items[0] && items[0][0]);
-  const [edge, setEdge] = useState({ l: false, r: false });
+  const [fades, checkEdges] = useFades(listRef);
   const [stuck, setStuck] = useState(false);
   const [menu, setMenu] = useState(false);
-  const checkEdges = () => {
-    const el = listRef.current;
-    if (el) setEdge({ l: el.scrollLeft > 2, r: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
-  };
   useEffect(() => {
     const onScroll = () => {
       const bar = barRef.current;
@@ -524,9 +511,9 @@ function JumpBar({ items, tab }) {
         {/* on a phone the arrow alone (aria-label "Back to Overview"), so the experiment name has room */}
         <a className="jump-back" href="#tab=overview" aria-label="Back to Overview" title="Back to Overview" tabIndex={stuck ? undefined : -1}><span className="jump-back-i" aria-hidden="true">←</span><span className="jump-back-t" aria-hidden="true">Overview</span></a>
         <button type="button" ref={menuBtn} className="jump-tab-btn" title={title} tabIndex={stuck ? undefined : -1}
-          aria-expanded={phone ? undefined : menu} aria-controls={!phone && menu ? 'tab-menu' : undefined}
+          aria-expanded={menu} aria-controls={menu ? 'tab-menu' : undefined}
           aria-label={`Switch tab. Now showing ${title}, ${tabs.length + 1} tabs`}
-          onClick={() => { if (phone) { if (openTabs) openTabs(); } else setMenu((v) => !v); }}>
+          onClick={() => setMenu((v) => !v)}>
           <FitText as="span" className="jump-tab-v" text={shortTitle(title)} />
           <span className="chev" aria-hidden="true" />
         </button>
@@ -537,7 +524,7 @@ function JumpBar({ items, tab }) {
           label + count badge, the section in view filled (scroll-spy), Jobs outlined in amber while one of this tab's
           jobs needs you; a click scrolls there. Buttons with aria-current="location" (they move within the page, not tabs);
           Left / Right / Home / End move between chips. Phone: one sideways-scrolling row, sticky as header row 2 */}
-      <div className={`jump-scroll ${edge.l ? 'fade-l' : ''} ${edge.r ? 'fade-r' : ''}`}>
+      <div className={`jump-scroll ${fades}`}>
         <div className="jump-list chip-row" ref={listRef} onScroll={checkEdges} onKeyDown={chipKeys}>
           {items.map(([id, label, count, tone]) => (
             <button key={id} type="button" data-chip="" className={`jump-item chip ${cur === id ? 'is-active' : ''} ${tone ? `tone-${tone}` : ''}`}
@@ -572,9 +559,7 @@ export default function SessionTab({ tab }) {
   const panels = arr(state.panels).filter((p) => p && p.tab_id === tab.id);
   const baselines = arr(tab.baselines).length ? arr(tab.baselines) : arr(state.baselines).filter((b) => b.tab_id === tab.id);
 
-  // desktop: the session controls (priority + pause its jobs) sit in the title row on the right (no separate card);
-  // Jobs come right after the summary, and Facts (a 4-column grid) below Jobs. Phone: unchanged (one collapsed Facts row
-  // with the controls inside, above the section picker).
+  // Session controls: in the title row on a wide screen, inside the folded Facts on a phone.
   const headCtl = !phone && controls && session && session.status !== 'ended';
   // phone: Priority (segmented) and "Pause its jobs" sit inline in a compact session row above Facts; only Facts folds
   const facts = <Boundary label="Facts"><Facts tab={tab} session={session} jobs={jobs} versions={versions} withControls={phone} ctlInline={phone} /></Boundary>;
@@ -611,6 +596,7 @@ export default function SessionTab({ tab }) {
       {/* the tab's jobs come right after the summary, at full width */}
       <Card id="jump-jobs" className="flat-phone" title="Jobs in this tab">
         <JobsTable jobs={jobs} showSession={false} showTab={false} />
+        {state.jobs_left_out > 0 && <OlderNote>Older finished jobs may be missing here. See</OlderNote>}
       </Card>
       {!phone && facts}
       {/* the story (new items, idea, plan, decisions) next to a sticky Facts / Session controls rail;

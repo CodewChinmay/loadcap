@@ -59,10 +59,7 @@ function PanelBody({ panel, lone = false }) {
   }
 }
 
-// bars and the table were the same rows twice. One list now: name · bar · value · source link (desktop one row,
-// phone two lines). Kind, note and the best marker stay; empty fields are left out.
-// a row of ours that names its run and metric ({run, metric}) takes its value from that metric's best point, through
-// metricSummary (the chart's "Latest" comes from the same helper), and says "best". Research / target rows are plain numbers.
+// Comparison: name, bar, value, source link. A row that names its run and metric takes the value from that metric's best point (metricSummary).
 function Comparison({ spec }) {
   const { state } = useApp();
   const hib = spec.higher_is_better !== false;
@@ -132,9 +129,7 @@ export function Panel({ panel, lone = false, span = false }) {
   );
 }
 
-// `tiles` (Session tiles): a regular grid, 2 columns from 900 px (1 on a phone), equal heights per row with
-// the content top-aligned; table tiles span both columns (and size to their content, at least half the width).
-// A lone chart or comparison spans the full width (no centred 960 px box).
+// `tiles` (Session tiles): 2 columns from 900 px. A lone chart or comparison spans the full width.
 export function PanelGrid({ panels, empty, tiles: tileGrid = false }) {
   if (!panels.length) return <Empty>{empty}</Empty>;
   // tiles in an auto-fit grid (no hole at the end of a row); table tiles below it at full width, so a
@@ -147,10 +142,8 @@ export function PanelGrid({ panels, empty, tiles: tileGrid = false }) {
     </Boundary>
   );
   if (tileGrid) {
-    // 2 columns (1 on a phone), content height. Stat tiles (one big number) come first and pair side by
-    // side; the rest is packed into the two columns (masonry, by measured height) so that no gap between tiles in a column exceeds
-    // 16 px and the columns end as evenly as possible. A big table (> 4 columns or > 8 rows) spans both columns at the end; the
-    // last tile spans both columns when the tiles above it end level (within 16 px). Bar charts stay one column.
+    // Tiles in 2 columns (1 on a phone), each at the height of its content: packed by measured height so that no gap exceeds 16 px. Big tables (> 4 columns or > 8
+    // rows) span both columns at the end, and so does the last tile when those above it end level.
     const big = (p) => arr(obj(p.spec).columns).length > 4 || arr(obj(p.spec).rows).length > 8;
     const order = [...tiles];
     const small = tables.filter((p) => !big(p));
@@ -192,9 +185,7 @@ function bestSplit(idx, hs, L0, R0) {
   }
   return { bits: idx.map((_, j) => (best.mask >> j) & 1), diff: best.diff };
 }
-// the columns stack independently and end within 48 px of each other. The first plan (stat tiles paired side by side first,
-// the last tile spanning when the rest ends level) is kept when it ends within 48 px; otherwise every tile is placed by measured
-// height (a short stat tile goes to the shorter column), keeping their order inside each column.
+// The first plan (stat tiles side by side, then the rest) is kept when the columns end within 48 px of each other; otherwise every tile goes to the shorter column.
 export function planTiles(kinds, hs) {
   const a = planPaired(kinds, hs);
   const ends = (plan) => {

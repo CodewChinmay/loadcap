@@ -8,7 +8,9 @@
     "build": "vite build",
     "build:public": "VITE_PUBLIC=1 vite build --outDir ../relay/dist --emptyOutDir",
     "preview": "vite preview",
-    "check:public": "node scripts/check-public.mjs"
+    "check:public": "node scripts/check-public.mjs",
+    "check:controls": "node scripts/check-controls.mjs",
+    "check:keyboard": "node scripts/check-keyboard.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
