@@ -32,7 +32,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- With Vitest before 3.2, an agent's `npm test` never ended and kept its place in the queue. The hook now leaves it alone, and `loadcap run` says to add `--run`.
 - `loadcap report --days 0` says which numbers are allowed, before it asks the coordinator (thanks to @jamalstingray).
+- `loadcap fan` on Linux without fan readings says that a driver may be missing (thanks to @jamalstingray).
 - `loadcap agents show | head -1`, and every other command whose reader stops early, no longer ends with "Exception ignored ... BrokenPipeError".
 - With `limits_locked`, `loadcap limits --turns off` said that it can't be undone. It can, and it now prints how.
 - `loadcap status --line` said "loadcap needs a restart" when another program has loadcap's port. It says "loadcap off".

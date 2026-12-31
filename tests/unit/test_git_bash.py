@@ -129,7 +129,7 @@ def test_loadcap_is_called_as_on_the_other_systems(tmp_path):
     exe = put(tmp_path / "loadcap.exe", "")
     assert git_bash.call(str(exe)) == str(tmp_path / "loadcap").replace("\\", "/")
     put(tmp_path / "loadcap", "")
-    assert git_bash.call(str(exe)) == str(exe)
+    assert git_bash.call(str(exe)) == str(exe).replace("\\", "/")
 
 
 @pytest.mark.parametrize("kind", ["allow", "ask", "deny"])
