@@ -154,7 +154,8 @@ class Trial(object):
             time.sleep(self.rng.uniform(0.2, 1.5))
             os.unlink(self.app)
             time.sleep(0.2)
-            self.log_from = os.path.getsize(os.path.join(self.home, "logs", "coordinator.log"))     # (what the older one says is past help)
+            log = os.path.join(self.home, "logs", "coordinator.log")
+            self.log_from = os.path.getsize(log) if os.path.exists(log) else 0      # (what the older one says is past help)
         os.symlink(self.versions[self.version], self.app)
 
     # ---------------------------------------------------------------------------------------- `loadcap run`

@@ -211,6 +211,9 @@ def how_to_restart():
     return "loadcap shutdown, then loadcap start"
 
 
+DETACHED = "LOADCAP_DETACHED"       # (set for a coordinator that _spawn_detached starts, see name_myself)
+
+
 def pid_file():
     return os.path.join(home(), "run", "coordinator.pid")
 
@@ -434,6 +437,14 @@ def home_taken(keep=False):
         if _lock and not keep:
             _lock.close()
     return None
+
+
+def name_myself():
+    """The coordinator has the port: if it was started without a service, the pid file names it. Two callers that both cleared away
+    the lock of one that was killed each start a coordinator, and the file named the one that ended at once."""
+    if os.environ.pop(DETACHED, None):
+        with open(pid_file(), "w") as f:
+            f.write(str(os.getpid()))
 
 
 def _detached():
@@ -671,10 +682,11 @@ def _spawn_detached(wait):
         if port_busy():         # (another caller's has come up since we looked)
             return wait_healthy(wait), False
         with open(log_path(), "ab") as log:     # (the child keeps its own copy)
-            p = system.spawn_detached(server_argv(), cwd=home(), env=server_env(), stdin=subprocess.DEVNULL, stdout=log,
-                                      stderr=log)
-        with open(pid_file(), "w") as f:
-            f.write(str(p.pid))
+            p = system.spawn_detached(server_argv(), cwd=home(), env=dict(server_env(), **{DETACHED: "1"}), stdin=subprocess.DEVNULL,
+                                      stdout=log, stderr=log)
+        if _detached() is None:     # (until it has the port and says so itself: another one may get it, see name_myself)
+            with open(pid_file(), "w") as f:
+                f.write(str(p.pid))
         with open(os.path.join(lock, "pid"), "w") as f:
             f.write(str(p.pid))
         up = wait_healthy(wait, until=lambda: p.poll() is not None)

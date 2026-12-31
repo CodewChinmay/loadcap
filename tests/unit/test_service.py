@@ -384,6 +384,22 @@ def test_starts_at_the_same_moment_start_one_coordinator(instance, monkeypatch, 
         assert f.read() == pid
 
 
+def test_the_coordinator_that_has_the_port_names_itself(instance, monkeypatch):
+    """Killed twice within a second, it was started by two waiting commands at once, and the pid file kept the number of the one that found
+    the port taken: `tests/chaos.py` found no coordinator any more."""
+    real = service._detached
+    monkeypatch.setattr(service, "_detached", lambda: 1)     # (as if the other caller had written its own there)
+    assert service.start(quiet=True, wait=60)
+    monkeypatch.setattr(service, "_detached", real)
+    pid = service._detached()
+    assert pid and pid == service._unnamed() or os.name == "nt"
+    first = open(service.pid_file()).read()
+    env = dict(service.server_env(), **{service.DETACHED: "1"})
+    assert subprocess.run(service.server_argv(), cwd=service.home(), env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60).returncode == 1
+    with open(service.pid_file()) as f:
+        assert f.read() == first
+
+
 def test_a_lock_that_was_left_without_a_pid_is_not_waited_for(instance):
     lock = os.path.join(service.home(), "run", "start.lock")
     os.makedirs(lock)
