@@ -100,6 +100,8 @@ npx tsc --noEmit --incremental false --types node --checkers 4 -> tsc
 npx tsc src/a.ts --noEmit -> None
 npx tsc -noEmit -watch -> None
 npx tsc -b -watch -> None
+npx tsc -b -v packages -> tsc
+npx tsc -b -v --clean -> None
 npx tsc --noEmit --Watch -> None
 npx tsc -W -> None
 npx tsc -V -> None
@@ -215,6 +217,7 @@ npx turbo run lint build test:unit --filter web -> turbo build
 npx turbo run build --dry=json -> None
 npx turbo run build --dry-run=json -> None
 npx turbo run build --ui stream --cache-workers 4 -> turbo build
+npx turbo run build --remote-cache-timeout 60 --summarize true -> turbo build
 npx turbo run build dev -> None
 npx turbo build web#start -> None
 npx turbo run build deploy -> None

@@ -183,7 +183,7 @@ def _ng(prog, args):
 
 
 TURBO_VALUED = ("--filter", "-F", "--concurrency", "--cache-dir", "--cwd", "--output-logs", "--log-order", "--log-prefix", "--env-mode",
-                "--token", "--team", "--api", "--ui", "--cache-workers")
+                "--token", "--team", "--api", "--ui", "--cache-workers", "--remote-cache-timeout")
 TYPES = Pattern(r"(type-?check|check[-:]types|types[-:]check)(?![a-z])")        # (`check-types`: as create-turbo writes it)
 LERNA_VALUED = ("--scope", "--ignore", "--concurrency", "--since", "--exclude-dependents", "--npm-client", "--loglevel")
 
@@ -204,7 +204,7 @@ def _monorepo(prog, args):
     elif prog == "lerna":                   # `lerna run build,test`
         tasks = words[1].split(",") if words[:1] == ["run"] and len(words) > 1 else []
     else:
-        tasks = [t.split("#")[-1] for t in (words[1:] if words[:1] == ["run"] else words)]
+        tasks = [t.split("#")[-1] for t in (words[1:] if words[:1] == ["run"] else words) if t not in ("true", "false")]      # (`--summarize true`)
     if not all(ENDING.match(t) and not _endless(t) for t in tasks) or (tasks and set(tasks) <= LIGHT_TARGETS):
         return None                         # (`nx run-many -t clean`: seconds, as with make)
     name = many or next((n for n in (ENDING.match(t).group(1) for t in tasks) if n in ("build", "test")), "")
@@ -607,7 +607,7 @@ def _vitest(prog, args):
 
 def _tsc(prog, args):
     projects = {"-b", "--build"} & set(args)        # (then the words are projects, else single files)
-    args = [a for a in args if a not in ("true", "false")]          # (`--pretty false`)
+    args = [a for a in args if a not in ("true", "false") and not (projects and a == "-v")]         # (`--pretty false`; `-b -v` says more)
     whole = not any(TSC_SOME.match(a) for a in args) if projects else _whole(args, TSC_SOME, TSC_VALUED)
     return whole and _hit(prog, short=MAY_BE_SHORT)
 
