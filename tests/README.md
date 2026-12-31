@@ -27,6 +27,7 @@ fan monitor and never asks a peer throttler. The runner also clears the job vari
 | `harness/harness_smoke_leak.py` | the smoke test never prints a token when a check fails |
 | `unit/` | CLI, agent rules installer, service files, start/stop safety, the sandbox queue and attacks on it, and `test_liveness.py`: the queue, the guard, pauses and stops on a simulated machine |
 | `order_sim.py` | by hand: the order of the queue, by age against agents that take turns, on many made-up mixes of jobs (`unit/test_order.py` runs a few) |
+| `claude_code.py` | by hand, and on Windows in `windows-agent.yml`: the hook in the real Claude Code, with a stand-in for the model (needs `claude` and `npm`; no login) |
 | `codex_sandbox.py` | by hand only: `loadcap run` in the real sandbox of Codex CLI (needs `codex`; no login, no model) |
 
 ## On Windows
