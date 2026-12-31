@@ -36,7 +36,7 @@ def _env(home, monkeypatch):
 
 @pytest.fixture
 def hook_works(monkeypatch):
-    monkeypatch.setattr(check, "try_hook", lambda name, handler: ("loadcap run -- x", ""))
+    monkeypatch.setattr(check, "try_hook", lambda *_a: ("loadcap run -- x", ""))
 
 
 def state(home):
@@ -250,7 +250,7 @@ def test_what_keeps_the_hook_from_working(home, hook_works, monkeypatch):
     p = home / ".claude" / "settings.json"
     good = p.read_text()
     assert check.agent("claude") == (check.OK, "ready: its instructions have loadcap's rules, and the hook that queues heavy commands works" + (
-        ", for commands of its PowerShell tool only, not of Bash" if check.system.WINDOWS else ""))
+        ", in PowerShell and in Git Bash" if check.system.WINDOWS else ""))
 
     def todo(words):
         level, said = check.agent("claude")
@@ -265,7 +265,7 @@ def test_what_keeps_the_hook_from_working(home, hook_works, monkeypatch):
     monkeypatch.setenv("LOADCAP_HOOK", "off")
     assert todo("LOADCAP_HOOK=off")
     monkeypatch.delenv("LOADCAP_HOOK")
-    monkeypatch.setattr(check, "try_hook", lambda name, handler: ("", "reason"))
+    monkeypatch.setattr(check, "try_hook", lambda *_a: ("", "reason"))
     assert todo("the hook does nothing: reason")
     rules = home / ".claude" / "CLAUDE.md"
     rules.write_text(rules.read_text(encoding="utf-8").replace("loadcap run", "old text", 1), encoding="utf-8")
@@ -273,7 +273,7 @@ def test_what_keeps_the_hook_from_working(home, hook_works, monkeypatch):
 
 
 def test_without_the_coordinator_the_hook_is_not_blamed(home, monkeypatch):
-    monkeypatch.setattr(check, "try_hook", lambda name, handler: pytest.fail("no hook does anything now"))
+    monkeypatch.setattr(check, "try_hook", lambda *_a: pytest.fail("no hook does anything now"))
     install("codex")
     install("claude")
     level, words = check.agent("codex", up=False)
@@ -317,6 +317,10 @@ def plugins(home, claude, codex, **settings):
 @pytest.mark.parametrize("market", ["loadcap", "another-marketplace"])
 def test_the_plugin_is_not_called_missing(home, market):
     plugins(home, {"x@loadcap": False, "loadcap@" + market: True}, {"loadcap@" + market: True})
+    level, words = check.agent("codex")                 # (as with the hook of `loadcap agents install`)
+    assert level == check.TODO and "has the loadcap plugin, but Codex skips its hook until you trust it" in words
+    with open(str(home / ".codex" / "config.toml"), "a") as f:
+        f.write('\n[hooks.state."loadcap@%s:hooks/codex.json:pre_tool_use:0:0"]\ntrusted_hash = "sha256:0"\n' % market)
     assert all(check.agent(n)[0] == check.NOTE and "has the loadcap plugin" in check.agent(n)[1] for n in ("claude", "codex"))
 
 
@@ -335,6 +339,8 @@ def test_a_plugin_that_is_switched_off_is_not_called_ready(home):
 def test_of_two_copies_of_the_plugin_one_that_is_on_counts(home):
     both = {"loadcap@loadcap": False, "loadcap@other": True}
     plugins(home, both, both)
+    with open(str(home / ".codex" / "config.toml"), "a") as f:
+        f.write('\n[hooks.state."loadcap@other:hooks/codex.json:pre_tool_use:0:0"]\ntrusted_hash = "sha256:0"\n')
     assert all("its hook is not tried here" in check.agent(n)[1] for n in ("claude", "codex"))
 
 
@@ -610,7 +616,7 @@ def test_the_whole_command(inst, home, monkeypatch, capsys):
     assert rc == 0 and "queue   " not in out and len(jobs(inst)) == n == 2          # (no test jobs)
     install("codex")
     monkeypatch.setattr(check, "queue", lambda say: (check.OK, "works"))
-    monkeypatch.setattr(check, "try_hook", lambda name, handler: ("x", ""))
+    monkeypatch.setattr(check, "try_hook", lambda *_a: ("x", ""))
     rc, out = doctor()
     assert rc == 1 and "1 thing left to do" in out
     # the one step for a new user: `init` shows the proof, and what is left to do is no failure of init

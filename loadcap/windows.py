@@ -961,9 +961,20 @@ def set_both_help(port):
             % (port, os.path.join(os.path.expanduser("~"), ".loadcap-%d" % port)))
 
 
+def _is_console(stream, number):
+    # (isatty() says so of NUL too, which services and some agents give their commands)
+    return bool(stream and stream.isatty() and _ConsoleMode(_StdHandle(number & _FAILED), ctypes.byref(w.DWORD())))
+
+
 def typed_in():
-    """Is our stdin a console? isatty() says so of NUL too, which services and some agents give their commands."""
-    return bool(sys.stdin and sys.stdin.isatty() and _ConsoleMode(_StdHandle(-10 & _FAILED), ctypes.byref(w.DWORD())))
+    """Is our stdin a console?"""
+    return _is_console(sys.stdin, -10)
+
+
+def can_ask():
+    """Is there a console to put a question to, and nothing typed in it that nobody has read yet?"""
+    import msvcrt
+    return typed_in() and _is_console(sys.stdout, -11) and not msvcrt.kbhit()
 
 
 def prepare_output():

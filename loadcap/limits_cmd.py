@@ -622,7 +622,7 @@ def _set(before, name, patch, api, said=None, part=False):
             out.append("when %s: %s" % (name, "%s  [%s]" % (_caps(rule["caps"]), _force(rule)) if rule else "no rule"))
         out += _in_force(before, after, settings) + (_live(after, name, patch or {}) if live else []) + notes + effects(before, after, live)
     print("\n".join(out))
-    if after["limits"].get("locked"):
+    if after["limits"].get("locked") and settings != ["take_turns"]:       # (whose turn it is, is no limit)
         print(run_limits.NO_UNDO)
     elif settings and before["settings"] != after["settings"]:     # (nothing to undo, when it was so before)
         print("Undo: " + _undo(before, name, settings))

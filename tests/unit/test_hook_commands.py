@@ -100,6 +100,8 @@ npx tsc --noEmit --incremental false --types node --checkers 4 -> tsc
 npx tsc src/a.ts --noEmit -> None
 npx tsc -noEmit -watch -> None
 npx tsc -b -watch -> None
+npx tsc -b -v packages -> tsc
+npx tsc -b -v --clean -> None
 npx tsc --noEmit --Watch -> None
 npx tsc -W -> None
 npx tsc -V -> None
@@ -121,7 +123,12 @@ npx vitest --testTimeout 8000 run src/a.test.ts -> None
 npx vitest --testTimeout 8000 watch -> None
 npx vitest run --test-name-pattern=adds -> None
 npx vitest run --tags-filter=unit -> None
-npx vitest run -p=unit -> None
+npx vitest run -p=unit -> vitest
+npx vitest --project unit* --project scripts-unit --no-watch -> vitest
+npx vitest run --coverage --project=unit -> vitest
+npx vitest run --project unit src/a.test.ts -> None
+npx vitest --project unit -t adds -> None
+npx vitest bench --project=unit -> None
 npx vitest --listTags -> None
 npx vitest --clearCache -> None
 npx vitest --inspectBrk --no-file-parallelism -> None
@@ -210,6 +217,7 @@ npx turbo run lint build test:unit --filter web -> turbo build
 npx turbo run build --dry=json -> None
 npx turbo run build --dry-run=json -> None
 npx turbo run build --ui stream --cache-workers 4 -> turbo build
+npx turbo run build --remote-cache-timeout 60 --summarize true -> turbo build
 npx turbo run build dev -> None
 npx turbo build web#start -> None
 npx turbo run build deploy -> None
@@ -766,6 +774,42 @@ def test_a_script_called_build_or_test_is_trusted_to_end(tmp_path, name, trusted
         assert bool(label("npm run " + name, cwd)) == trusted, step
 
 
+@pytest.mark.parametrize("script, queued", [
+    ("run-s db:migrate build:next", True), ("run-s migrate:* build:next", True), ("npm-run-all db:migrate -p build:next", True),
+    ("run-p --race db:migrate build:next", True), ("concurrently npm:db:migrate npm:build:next", True),
+    ("run-s build:next start", False), ("run-p preview build:next", False), ("run-s gone build:next", False)])
+def test_run_s_in_a_build_script_trusts_its_steps_as_double_ampersands_do(tmp_path, script, queued):
+    """`"build": "run-s db:migrate build:next"` (ixartz/Next-js-Boilerplate): nobody here knows drizzle-kit, but a build ends."""
+    steps = {"db:migrate": "dotenv -c -- drizzle-kit migrate", "migrate:a": "./migrate", "build:next": "next build", "start": "next start",
+             "preview": "vite preview"}
+    assert label("npm run build", scripts(tmp_path, build=script, **steps)) == ("npm run build" if queued else None)
+    assert label("npm run it", scripts(tmp_path, it=script, **steps)) is None
+
+
+@pytest.mark.parametrize("script, queued", [
+    ("node scripts/build.js", True), ("./scripts/test", True), ("sh -e build.sh", True), ("bun run build.ts", True), ("tsx tools/build.mts --all", True), ("wasm-pack build", True),
+    ("mocha --reporter spec test/", True), ("node --test", True), ("npm run clean && npm run work", True), ("run-s clean work", True),
+    ("eslint . && mocha", True), ("NODE_ENV=production node build.js", True),
+    ("npm run clean && cp -r a b", False), ("echo \"Error: no test specified\" && exit 1", False), ("node -e \"process.exit(1)\"", False),
+    ("tsup", False), ("eslint .", False), ("react-scripts test", False), ("ng test", False), ("make", False), ("karma start", False),
+    ("node server.js", False), ("node --watch a.js", False), ("npm run gone", False), ("jest --watch", False), ("vitest src/a.test.ts", False)])
+def test_a_build_or_test_script_that_starts_something_unknown(tmp_path, script, queued):
+    """vuejs/core, react, prettier and many more have `"build": "node scripts/build.js"`: nobody sees in there, but the name says enough."""
+    for name in ("build", "test"):
+        cwd = scripts(tmp_path, clean="rimraf dist", work="node work.js", **{name: script})
+        hit = hook.heavy(["npm", "run", name], cwd)
+        assert hit == (("npm run " + name, 4, 4, "short") if queued else None)
+        assert label("npm run it", scripts(tmp_path, clean="rimraf dist", work="node work.js", it=script)) is None
+
+
+def test_only_the_whole_unknown_build_and_only_by_these_names(tmp_path):
+    cwd = scripts(tmp_path, build="node build.js", test="mocha", start="npm run build && ./server", dev="npm run build && vite",
+                  check="npm run lint && npm run build && npm test", lint="eslint .", **{"build:css": "node css.js"})
+    assert label("pnpm build", cwd) == "pnpm build" and label("npm test", cwd) == "npm test" and label("npm run check", cwd) == "npm run check"
+    for c in ("pnpm build vue -f cjs", "npm test -- test/a.js", "npm test -- --watch", "npm run build:css", "npm start", "npm run dev", "node build.js"):
+        assert label(c, cwd) is None, c
+
+
 @pytest.mark.parametrize("step", [
     "node dist/server.js", "tsx watch a.ts", "node --watch a.js", "next start", "vite", "nodemon a.js", "docker compose -f a.yml up", "npm run other",
     "rollup -c -w", "rollup -cw", "esbuild a.ts --serve", "vitest --ui", "turbo run lint dev", "uvicorn a:app", "npm run dev",
@@ -806,7 +850,7 @@ def test_a_watcher_may_come_from_the_command_line(tmp_path, build):
 def test_what_is_heavy_in_the_script_before_counts(tmp_path):
     cwd = scripts(tmp_path, pretest="npm run build", build="next build", test="node --test")
     assert hook.heavy(["npm", "test"], cwd)[:3] == ("npm test", 4, 6)
-    assert label("npm test", scripts(tmp_path, pretest="eslint .", test="node --test")) is None
+    assert label("npm test", scripts(tmp_path, pretest="eslint .", test="node -e 1")) is None
 
 @pytest.mark.parametrize("after, queued", [("node server.js", False), ("node \"$(cat x)\" <<E", True), ("node a.js", True), ("next start", False), ("next-sitemap", True)])
 def test_a_script_that_npm_runs_afterwards_has_to_end_too(tmp_path, after, queued):
@@ -866,6 +910,202 @@ def test_composer_scripts(tmp_path, command, want):
     assert label(command, str(tmp_path)) is None
     (tmp_path / "composer.json").write_text(json.dumps({"scripts": COMPOSER}))
     assert label(command, str(tmp_path)) == want
+
+
+MAKEFILE = r"""
+# as Go, Python and Rust projects write them
+GO ?= go
+GOTEST = $(GO) test
+PKGS := $(shell go list ./... | grep -v e2e)
+VERSION := $(shell git describe --tags 2>/dev/null)
+FLAGS := -ldflags "-X main.version=$(VERSION)"
+ifeq ($(OS),Windows_NT)
+EXT := .exe
+endif
+.PHONY: all build test
+.DEFAULT_GOAL := help
+help: ; @echo "make test"
+all: lint build ## everything
+build: gen
+	$(GO) build $(FLAGS) \
+	-o bin/app$(EXT) ./...
+one:
+	go build -o bin/app ./cmd/app
+test: export CGO_ENABLED = 0
+test: | gen
+	@echo ">> testing"
+	-@$(GOTEST) $(TESTFLAGS) $(PKGS)
+ci: build test
+	./scripts/upload.sh
+gen:
+	go generate ./...
+lint:
+	@if ! command -v golangci-lint; then \
+	echo install it; \
+	fi
+	golangci-lint run
+everything: build
+	./scripts/upload.sh
+serve: build
+	./bin/app serve
+test-server: build
+	./bin/app serve &
+	npm run dev
+sub:
+	$(MAKE) -C sub check
+web-build:
+	cd web && npm run build
+cover:
+ifdef RACE
+	go test -race ./...
+else
+	go test ./pkg
+endif
+wait:
+	loadcap run -- go test ./...
+py: export PYTHONPATH=src
+py:
+	uv run pytest $(ARGS)
+loop: loop
+	$(MAKE) loop
+quick:
+	timeout 60 go test ./...
+%.o: %.c
+	$(CC) -c $<
+app: a.o
+	$(CC) -o $@ $^
+"""
+
+
+@pytest.mark.parametrize("command, want", [
+    ("make", None), ("make help", None), ("make build", ("make build", hook.ALL, 4)), ("make one", None), ("make test", ("make test", hook.ALL, 4)),
+    ("make -s -C . test", ("make test", hook.ALL, 4)), ("make --directory=. test V=1", ("make test", hook.ALL, 4)), ("make GO=echo build", None),
+    ("make lint test", ("make lint test", hook.ALL, 4)), ("make ci", ("make ci", hook.ALL, 4)), ("make everything", None), ("make gen", None),
+    ("make all", ("make all", hook.ALL, 4)), ("make serve", None), ("make test-server", None), ("make sub", ("make sub", 4, 4)), ("make -C sub check", ("make check", 4, 4)),
+    ("make web-build", ("make web-build", 4, 6)), ("make cover", None), ("make wait", None), ("make py", ("make py", 4, 4)), ("make py ARGS=tests/test_a.py", None),
+    ("make py ARGS=$X", None), ("make loop", None), ("make quick", ("make quick", hook.ALL, 4)), ("make app", None), ("make a.o", None),
+    ("make -n test", None), ("make -q test", None), ("make -f other.mk test", None), ("make nothing", None), ("make test $T", None),
+    ("make -j8 one", ("make -j", hook.ALL, 4)), ("make -j2 test", ("make test", hook.ALL, 4)), ("gmake test", ("gmake test", hook.ALL, 4))])
+def test_targets_of_a_makefile(tmp_path, monkeypatch, command, want):
+    for name in ("GO", "RACE", "ARGS", "OS", "TESTFLAGS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    (tmp_path / "Makefile").write_text(MAKEFILE)
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "Makefile").write_text("check:\n\tpytest\n\tnode gen.js\n")
+    scripts(tmp_path / "web", build="next build")
+    hit = hook.heavy(command.split(), str(tmp_path))
+    assert (hit[:3] if hit else None) == want
+
+
+def test_what_only_make_can_find_out_keeps_a_target_out(tmp_path):
+    def asks(text, command="make test"):
+        (tmp_path / "Makefile").write_text(text)
+        return label(command, str(tmp_path))
+    assert asks("test:\n\tpytest\n") == "make test"
+    assert asks("test:\n\t$(TOOL)\n\nTOOL = pytest\n") == "make test"            # (a value may stand further down)
+    assert asks("SHELL := /bin/bash -e\ntest:\n\tpytest\n") == "make test"
+    for text in ("SHELL = python3\ntest:\n\tpytest\n", ".ONESHELL:\ntest:\n\tpytest\n", "include a.mk\nTESTS = $(FROM_A)\ntest:\n\t$(TESTS)\n",
+                 "define run\npytest\nendef\ntest:\n\t$(run)\n", "$(eval $(call T,test))\n", "include a.mk\n"):
+        assert asks(text) is None, text
+    assert asks("include a.mk\nit:\n\tpytest\n", "make") is None                   # (the first target may be one of a.mk)
+    assert asks("include a.mk\nit: other\n\tpytest\n", "make it") == "make it"     # (it comes before, so it ends)
+    assert asks("T = pytest\nifdef CI\nT = ./serve\nendif\ntest:\n\t$(T)\n") is None
+
+
+@pytest.mark.parametrize("text", [
+    "\n".join("V%d = %s" % (i, "$(V%d) " % (i + 1) * 60) for i in range(8)) + "\ntest:\n\t$(V0)\n",
+    "".join("t%d: t%d\n" % (i, i + 1) for i in range(3000)) + "test: t0\n\tpytest\n",
+    "a" + " " * 200000 + "b\nx = " + "a\\\n" * 40000 + "\n" + "$(" * 50000 + "\ntest:\n\techo\n",
+    "test:\n" + "\t$(MAKE) -C . test\n" * 300], ids=["variables", "targets", "one line", "itself"])       # (Windows: the name goes into a variable)
+def test_a_hostile_makefile_takes_no_time(tmp_path, text):
+    import time
+    (tmp_path / "Makefile").write_text(text)
+    start = time.process_time()
+    try:
+        assert label("make test", str(tmp_path)) is None
+    except hook.UNREADABLE:
+        pass                                # (the hook leaves the command alone then)
+    assert time.process_time() - start < 3
+
+
+JUSTFILE = r"""
+set shell := ["bash", "-euo", "pipefail", "-c"]
+set dotenv-load
+profile := "dev"
+root := justfile_directory()
+alias t := test
+
+default:
+    just --list
+
+# all tests, or those that are named
+test *args:
+    @go test {{ if args == "" { "./..." } else { args } }}
+
+[group('tests')]
+unit *args='./...':
+    go test {{args}} -short
+[doc("everything"), private]
+ci: lint (unit "./...") && report
+report:
+    node report.js
+lint:
+    cargo clippy --all-targets -- -D warnings
+build target=profile:
+    cd {{root}} && cargo build --profile {{ target }}
+serve port='8080': build
+    ./target/debug/app --port {{port}}
+one name:
+    cargo test {{name}}
+[parallel]
+both: lint build
+[confirm]
+publish: build
+    cargo publish
+script:
+    #!/usr/bin/env python3
+    pytest
+[windows]
+os:
+    ./serve.ps1
+[unix]
+os:
+    pytest
+"""
+
+
+@pytest.mark.parametrize("command, want", [
+    ("just", None), ("just --list", None), ("just unit", "just unit"), ("just unit ./pkg/a", None), ("just -q unit", "just unit"), ("just ci", "just ci"),
+    ("just lint", "just lint"), ("just build", "just build"), ("just build release", "just build"), ("just lint build", "just lint build"),
+    ("just serve", None), ("just one login", "just one"), ("just both", "just both"), ("just report", None), ("just script", None), ("just test", None), ("just t", None),
+    ("just os", "just os" if os.name != "nt" else None), ("just web::test", None), ("just profile=x build", None), ("just nothing", None), ("just -f a unit", None)])
+def test_recipes_of_a_justfile(tmp_path, command, want):
+    (tmp_path / "justfile").write_text(JUSTFILE)
+    (tmp_path / "src").mkdir()
+    assert label(command, str(tmp_path)) == want and label(command, str(tmp_path / "src")) == want
+
+
+def test_a_justfile_with_another_shell_or_folder(tmp_path):
+    (tmp_path / ".justfile").write_text("set shell := ['python3', '-c']\nunit:\n  pytest\n")
+    assert label("just unit", str(tmp_path)) is None
+    (tmp_path / ".justfile").write_text("set working-directory := 'web'\nunit:\n  npm run build\n")
+    scripts(tmp_path / "web", build="next build")
+    assert label("just unit", str(tmp_path)) == "just unit"
+    (tmp_path / ".justfile").write_text("unit a:\n  pytest\n")
+    with pytest.raises(hook.UNREADABLE):    # (just only says that the argument is missing)
+        label("just unit", str(tmp_path))
+
+
+def test_a_script_that_goes_into_a_folder_first(tmp_path):
+    scripts(tmp_path / "web", build="next build", dev="next dev")
+    cwd = scripts(tmp_path, build="cd web && npm run build", all="cd web && npm run build && npm run dev")
+    assert hook.heavy(["npm", "run", "build"], cwd)[:3] == ("npm run build", 4, 6) and label("npm run all", cwd) is None
+
+
+def test_go_with_the_packages_from_go_list(tmp_path):
+    assert hook.heavy(["go", "test", "$(go list ./... | grep -v e2e)"], str(tmp_path))[0] == "go test"
+    assert hook.heavy(["go", "test", "$(go list ./cmd/app)"], str(tmp_path)) is None
 
 
 def test_a_listed_composer_script(tmp_path):
@@ -990,6 +1230,22 @@ def test_vitest_watches_in_a_terminal(tmp_path, monkeypatch, command, once):
     assert bool(label(command, cwd)) == once
     monkeypatch.setenv("CI", "1")
     assert label(command, cwd)
+
+
+@pytest.mark.parametrize("version, ends", [("0.34.0", False), ("2.1.9", False), ("3.1.4", False), ("3.2.0", True), ("5.1.2", True), ("beta", True)])
+def test_a_vitest_before_3_2_watches_without_a_terminal_too(tmp_path, monkeypatch, version, ends):
+    """An agent's `npm test` never ended, and kept half of the cores in the queue meanwhile."""
+    monkeypatch.delenv("CI", raising=False)
+    cwd = scripts(tmp_path, test="npm run unit", unit="vitest --environment jsdom", check="tsc && vitest", once="vitest run", both="run-s once unit")
+    web = scripts(tmp_path / "web", "web", test="vitest")
+    (tmp_path / "node_modules" / "vitest").mkdir(parents=True)
+    (tmp_path / "node_modules" / "vitest" / "package.json").write_text(json.dumps({"name": "vitest", "version": version}))
+    for c in ("npm test", "npx vitest", "npm run check", "npm run both"):
+        assert bool(label(c, cwd)) == ends, c
+    assert bool(label("npm test", web)) == ends             # (a package of a workspace: Vitest lies above it)
+    assert label("npm run once", cwd) and label("npm run unit -- --run", cwd) and label("npx vitest --watch=false", cwd)
+    monkeypatch.setenv("CI", "1")
+    assert label("npm test", cwd)
 
 
 LAUNCHERS = [line.rsplit(" -> ", 1) for line in """

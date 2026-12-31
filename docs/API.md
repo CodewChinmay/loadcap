@@ -197,7 +197,7 @@ A lease is the reservation of cores and memory that a job has or waits for ([how
 - `DELETE /leases/{id}` -> gives it back. 409 while the command of a `loadcap run` in it still runs.
 - `GET /leases/check?cpu_cores=2&ram_gb=3&gpu=false&slots=a,b` -> `{status, reason, slots?, ignored?}`: what such a request would get now at
   normal priority. Nothing is reserved.
-- `GET /leases/ahead?cpu_cores=4&ram_gb=4&guessed=1` -> `{waits: false}`, or `{waits: true, reason, ahead, holder: {label, for_s} | null}`: how many
+- `GET /leases/ahead?cpu_cores=4&ram_gb=4&guessed=1` -> `{waits: false}`, or `{waits: true, reason, ahead, holder: {label, for_s, cwd} | null}`: how many
   jobs are ahead at most, and one that holds what is missing.
 - `GET /slots` -> `{slots: [{name, places, values, set_up, held_by: [{job_id, label, state, value, since}], waiting: [{job_id, label, state,
   position}]}]}`. Slots are set up with `PUT /settings`.

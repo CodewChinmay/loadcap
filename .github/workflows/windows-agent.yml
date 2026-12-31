@@ -1,0 +1,70 @@
+# The hook on a real Windows computer, more thoroughly than in tests.yml: many more made-up lines in Git Bash and PowerShell, and the
+# newest Claude Code itself with both of its shells. No login and no model: tests/claude_code.py answers in the model's place.
+# To try a branch before it reaches main, push it as try/<name>. By hand: gh workflow run windows-agent.yml -f lines=1000
+name: Windows agent
+
+on:
+  push:
+    branches: ["try/**"]
+    paths: ["loadcap/agents/hooks/**", "loadcap/agent_hooks.py", "loadcap/windows.py", "tests/claude_code.py", "tests/unit/test_git_bash*.py",
+            "tests/unit/test_powershell*.py", "tests/unit/test_windows_*.py", ".github/workflows/windows-agent.yml"]
+  workflow_dispatch:
+    inputs:
+      lines:
+        description: How many made-up lines to try in each shell
+        default: "300"
+      claude:
+        description: Version of Claude Code
+        default: latest
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-agent-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lines:
+    name: made-up lines (py${{ matrix.python }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.9"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/python
+        with:
+          python-version: ${{ matrix.python }}
+      - name: The hook in Git Bash and PowerShell
+        shell: bash
+        env:
+          LOADCAP_BASH_LINES: ${{ inputs.lines || '300' }}
+          LOADCAP_PS_LINES: ${{ inputs.lines || '300' }}
+          LOADCAP_BASH_SEED: ${{ github.run_number }}
+          LOADCAP_PS_SEED: ${{ github.run_number }}
+        run: >
+          python -m pytest -q -rs --durations=10 -n 4 --dist=worksteal tests/unit/test_git_bash.py tests/unit/test_git_bash_real.py
+          tests/unit/test_powershell_line.py tests/unit/test_powershell_real.py tests/unit/test_windows_hook.py tests/unit/test_windows_codex.py
+
+  claude:
+    name: Claude Code itself
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/python
+        with:
+          python-version: "3.13"
+      - name: Install Claude Code
+        shell: bash
+        env:
+          VERSION: ${{ inputs.claude || 'latest' }}
+        run: |
+          npm install --global "@anthropic-ai/claude-code@$VERSION"
+          claude --version
+      - name: Both shells of Claude Code, with the hook
+        shell: bash
+        run: python tests/claude_code.py --need Bash PowerShell

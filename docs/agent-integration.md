@@ -32,7 +32,7 @@ On Windows the hook is [experimental](#on-windows).
 
 ```console
 $ loadcap doctor
-ok     coordinator  loadcap runs in the background (version 0.6.1, http://127.0.0.1:7777)
+ok     coordinator  loadcap runs in the background (version 0.6.2, http://127.0.0.1:7777)
 TO DO  Codex        the hook works, but Codex skips it until you trust it: start codex and choose to trust the hook (in the desktop app: Settings > Hooks), then run `loadcap doctor` again
 ok     Claude Code  ready: its instructions have loadcap's rules, and the hook that queues heavy commands works
 ok     queue        works: the second job waited 2 s, until the first had ended
@@ -70,7 +70,8 @@ To switch it off, for one command or in the agent's environment: `LOADCAP_HOOK=o
 | `next build`, `npm run build`, `turbo run build` | `npm run dev`, `turbo run build dev`, `npm ci` |
 | `cargo build`, `cargo test login`, `go test ./...` | `cargo run`, `go test ./pkg` |
 | `xcodebuild test`, `gradle build`, `docker build .` | `gradlew build bootRun`, `docker compose up` |
-| `make -j8`, `cmake --build out` | `make`, `make test`, `make -j8 run` |
+| `make -j8`, `cmake --build out` | `make` one step at a time, `make -j8 run` |
+| `make test`, `just ci`, when the recipe starts something heavy | the same when it starts a server or can't be read |
 | `pytest`, `npm test`, `vitest`, `playwright test` | `pytest tests/test_a.py`, `npm test -- src/a.test.ts`, `vitest watch` |
 | `tsc`, `phpstan analyse` | `tsc a.ts`, `tsc -w`, `eslint .` |
 | `mix test`, `mix precommit`, `mix dialyzer` | `mix test test/a_test.exs`, `mix phx.server` |
@@ -82,17 +83,23 @@ All programs and their rules are in [`heavy_programs.py`](../loadcap/agents/hook
   With pnpm write `pnpm test src/a.test.ts`: with a `--` in between, Vitest runs everything.
 - **What may never end isn't queued,** since it would keep its place for ever: servers, watchers, `docker compose up`. So a package script
   with another name than `build`, `test` or `build:web` is queued only if nothing after its build could run for ever.
-- **Quick tests don't wait.** When the last successful runs (up to three) of a test command, type check or linter took under 10 seconds each, the
+  **Vitest before 3.2** is a watcher too, unless you write `vitest run` or `--run`: your agent's `npm test` then doesn't end by itself, with or without loadcap.
+- **A script called `build` or `test` is queued by its name** when it starts something that isn't in the list, such as `node scripts/build.js` or `mocha`.
+  With words behind it, as in `npm test -- test/a.js`, it isn't.
+- **Quick tests don't wait.** When the last successful runs (up to three) of a test command, type check, linter or such a script took under 10 seconds each, the
   next one starts at once. That is also so when you type `loadcap run -- pytest`, but not with `--cpu`, `--ram` or `--gpu`.
 - **It looks through** `npx`, `uv run`, `python -m`, `poetry run`, `bash -c "..."` and the like, and into `package.json` (also behind `run-p`, `run-s` and
   `npm-run-all`), `deno.json` and `composer.json`.
+- **It reads `Makefile` and `justfile`** in the same way, with the targets that a target depends on and simple variables such as `GO ?= go`. It runs and includes nothing.
+  So a target stays out when what matters stands in an included file, in an `if` or in `$(eval ...)`, or when an unknown program comes after the build and the
+  target isn't called `build`, `test`, `check`, `ci`, `lint` or `verify`.
 
 **Is a command of yours missing,** such as `tox` or `./build.sh`? List it in the project's [`.loadcap.json`](run.md#the-project-file-loadcapjson), or write
 `loadcap run -- tox`.
 
 ### What it leaves alone
 
-- What a `Makefile`, `justfile`, script or git hook starts: `just test`, `./build.sh`, `git commit`. [Put `loadcap run` in front of the heavy
+- What a script, a Taskfile, a mise task or a git hook starts: `./build.sh`, `task test`, `git commit`. [Put `loadcap run` in front of the heavy
   line](run.md#shell-scripts-makefiles-and-npm-scripts) in the recipe, or [in the hook](run.md#git-hooks).
 - Lines that it can't read with certainty: loops, `if`, heredocs, subshells, background jobs (`&`), two heavy commands in one pipe.
 - `timeout 60 npm test`, because the waiting would use up the time. `loadcap run -- timeout 60 npm test` waits first.
@@ -125,7 +132,7 @@ pattern only running the file would tell, such as one made in a loop, counts for
 
 **Never allow a rule with a `*` before the `--`, nor `Bash(loadcap run *)`, nor `["loadcap", "run"]` in Codex: any other command can stand in its
 place.** If you have such a rule, replace it: `loadcap doctor` names it.
-On Windows neither the hook nor `loadcap doctor` names such rules yet.
+On Windows the hook and `loadcap doctor` name only Claude Code's rules for `Bash(...)`, not yet those for `PowerShell(...)` and Codex's.
 
 ### After a restart of the computer
 
@@ -149,7 +156,7 @@ loadcap: this command may wait for its turn: 'next build' has run for 3 min, and
 - **`claude -p` and `dontAsk` mode:** nobody can answer a prompt, so the hook queues only with `bypassPermissions`.
 - **An app that shows you Claude Code's prompts in its own window:** the hook knows [several of them](works-with.md#apps-that-run-several-agents). In another one it leaves
   commands alone and tells you so once per project: set `LOADCAP_HOOK=on` in the environment that the app gives Claude Code (no help in `dontAsk` mode).
-- **Rules given as options** (`--allowedTools`, `--disallowedTools`, `--settings`) count like those in the settings files, on macOS and Linux. **On Windows, and where an app
+- **Rules given as options** (`--allowedTools`, `--disallowedTools`, `--settings`) count like those in the settings files. **Where an app
   hands them over in another way, the hook can't see them: a command that you forbid only there can run in its changed form.** Put the rule into the settings, or don't use the hook.
 - **Time limits:** waiting counts towards the agent's own limit for a command. `export LOADCAP_MAX_WAIT=90` before you start the agent makes a
   command [give up in time and keep its place](run.md#giving-up-after-a-while---max-wait). Codex and Claude Code normally don't need it.
@@ -183,7 +190,7 @@ For a project of several people, three lines and a Makefile target may be enough
 
 - **Your own text stays.** A file that is there is copied first, to `<file>.loadcap-backup-<time>` next to it, and every change is printed.
 - **Links:** a Cursor rule that is a link, or a `.cursor` folder that links to a place outside the project, is left as it is.
-- **Undo:** `loadcap agents uninstall --codex --claude` removes rules, skill and hook. With `--hooks` it removes only the hook.
+- **Undo:** `loadcap agents uninstall --codex --claude` removes rules, skill and hook, and the copies that are the same as your file again. With `--hooks` it removes only the hook.
 - **Other folders:** `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `GEMINI_CLI_HOME` count. For a second account run the command again with its variable set.
 - **`loadcap init`** offers the same in a terminal for the agents it finds. Enter means no. With an unknown name behind `--agents` it exits with
   status 2 before it installs the service or changes agent files.
@@ -200,9 +207,10 @@ The plugin for Codex or Claude Code has the hook and a skill, and leaves your in
 codex plugin marketplace add Ibrahem-al/loadcap
 codex plugin add loadcap@loadcap
 # Claude Code
-claude plugin marketplace add Ibrahem-al/loadcap
-claude plugin install loadcap@loadcap
+claude plugin install loadcap --marketplace Ibrahem-al/loadcap
 ```
+
+If your Claude Code doesn't know `--marketplace`: `claude plugin marketplace add Ibrahem-al/loadcap`, then `claude plugin install loadcap@loadcap`.
 
 To remove it: `codex plugin remove loadcap@loadcap` or `claude plugin uninstall loadcap@loadcap`, then `codex` or `claude` with
 `plugin marketplace remove loadcap`.
@@ -371,11 +379,14 @@ be installed too, and `python3`. macOS and Linux.
 
 `loadcap agents install --codex --claude --hooks` works there too. The hook is new and experimental, and queues less than on macOS and Linux. The plugins have no hook there.
 
-- **Claude Code:** commands of its `PowerShell` tool. Its `Bash` tool (Git Bash) is left alone. Some installations have only `Bash`, and then the hook does nothing: ask Claude Code
-  which tools it has. If `PowerShell` is missing, run `setx CLAUDE_CODE_USE_POWERSHELL_TOOL 1` and start Claude Code in a new terminal
-  ([when it is there by itself](https://code.claude.com/docs/en/tools-reference#powershell-tool)).
+- **Claude Code:** commands of both its tools, `PowerShell` and `Bash` (Git Bash). Up to 0.6.1 the hook left `Bash` alone, and
+  [some sessions have only that one](https://code.claude.com/docs/en/tools-reference#powershell-tool). After an upgrade run
+  `loadcap agents install --claude --hooks` once more; `loadcap doctor` says if it is needed.
 - **Codex:** only where its sandbox lets commands reach loadcap (see below), and `loadcap` must be on the `PATH`. Trust the hook under `/hooks`.
-- **Only simple lines:** programs with plain words, joined by `;`, `|`, and in PowerShell 7 `&&`. Left alone are for example variables (`$env:CI = '1'`), `$(...)`, `&`, options like
+- **In Git Bash** the hook reads a line [as on macOS and Linux](#what-it-leaves-alone), with a few more exceptions. It leaves alone what isn't surely the
+  same program behind `loadcap run`: a script for `sh` without a `.cmd`, `.bat` or `.exe` of the same name beside it (`./build.sh`), and programs that are only on Git Bash's own `PATH`.
+  And for `make` from MSYS2 and for `.cmd` programs such as npm, words that would arrive changed, such as `PREFIX=/usr/local` or `'a&b'`.
+- **In PowerShell only simple lines:** programs with plain words, joined by `;`, `|`, and in PowerShell 7 `&&`. Left alone are for example variables (`$env:CI = '1'`), `$(...)`, `&`, options like
   `-p:Configuration=Release` (write `/p:Configuration=Release`), and in Windows PowerShell 5.1 builds with `2>&1`.
 - **From Codex even fewer,** since the hook can't tell which shell will run the line: `cd web; npm run build` and, with PowerShell 7, `npm ci && npm run build` are queued,
   `npm ci; npm run build` is not.

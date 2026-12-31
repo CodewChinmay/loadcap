@@ -76,30 +76,29 @@ WATCH_OFF = re.compile(r"^[^/\n]*\bwatch\s*:\s*false\b", re.M)
 
 
 def watches(cmd, cwd):
-    """Would this command end without a terminal, but wait for changes in this one? (Vitest without `run`; Vitest 5 doesn't when an
-    agent runs it, and `watch: false` in its configuration turns it off.)"""
-    if not system.typed_in() or any(os.environ.get(m) for m in MARKERS):
-        return False
+    """Will this command wait for changes when it is done? (Vitest without `run`, in a terminal, and before 3.2 also without one. Vitest 5
+    doesn't when an agent runs it, and `watch: false` in its configuration turns it off.)"""
     hook, programs = hook_part("pre_tool_use"), sys.modules["heavy_programs"]
-    before = programs.TERMINAL
+    before = programs.TERMINAL, programs.OLD_VITEST
     try:
         cmd = _named(hook, cmd)
+        programs.OLD_VITEST = False
         if not hook.heavy(cmd, cwd):        # (only listed in .loadcap.json: nothing is known of it)
             return False
-        programs.TERMINAL = True
+        programs.TERMINAL = system.typed_in() and not any(os.environ.get(m) for m in MARKERS)
+        programs.OLD_VITEST = True
         return not hook.heavy(cmd, cwd) and not _watch_off(cwd)
     except Exception:
         return False
     finally:
-        programs.TERMINAL = before
+        programs.TERMINAL, programs.OLD_VITEST = before
 
 
 def _watch_off(cwd):
     for name in os.listdir(cwd):
         if re.match(r"(vitest|vite)\.config\.[cm]?[jt]s$", name):
-            with open(os.path.join(cwd, name), encoding="utf-8", errors="replace") as f:
-                if WATCH_OFF.search(f.read()):
-                    return True
+            if WATCH_OFF.search(system.start_of(os.path.join(cwd, name))):
+                return True
     return False
 
 
@@ -371,13 +370,23 @@ def _compared(entry, seen):
     return out + (" <- too low: %s" % ", ".join(low) if low else "")
 
 
+# A file at the top of a repository -> a command that somebody there may want to list
+EXAMPLES = (("package.json", "npm run build"), ("Cargo.toml", "cargo build --release"), ("go.mod", "go test ./..."), ("tox.ini", "tox"),
+            ("CMakeLists.txt", "cmake --build build"), ("pyproject.toml", "pytest"))
+
+
+def _example(folder):
+    name = next((command for file, command in EXAMPLES if os.path.exists(os.path.join(folder, file))), EXAMPLES[0][1])
+    return {name: {"cpu": 4, "ram": "6GB"}}
+
+
 def candidates(folder):
     """Commands that this repository may have been built with. (What was learned is stored under hashes, so it can only be
     asked about a command, not listed.)"""
     out, scripts = [], []
     try:
-        with open(os.path.join(folder, "package.json"), encoding="utf-8") as f:
-            scripts = [s for s in json.load(f)["scripts"] if len(s.split()) == 1 and len(s) < 60 and s.isprintable()][:50]
+        scripts = json.loads(system.start_of(os.path.join(folder, "package.json")))["scripts"]
+        scripts = [s for s in scripts if len(s.split()) == 1 and len(s) < 60 and s.isprintable()][:50]
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         pass
     for s in scripts:
@@ -389,7 +398,7 @@ def candidates(folder):
                     if n.endswith((".sh", ".py")) and " " not in n and n.isprintable()][:50]
         except OSError:
             pass
-    out += ["make test", "make build", "make all", "make check", "./gradlew build", "./gradlew test"]
+    out += ["make test", "make build", "make all", "make check", "./gradlew build", "./gradlew test", "just test", "just build", "just check", "just ci", "tox"]
     if os.path.exists(os.path.join(folder, "pom.xml")):
         out += ["%s %s" % (m, goal) for m in ("mvn", "./mvnw") for goal in (
             "verify", "clean verify", "install", "clean install", "test", "clean test", "package", "clean package")]
@@ -420,7 +429,7 @@ def init(api, cwd):
                 found[name] = {"cpu": int(s.cpu), "ram": "%gGB" % s.ram}
     if not found:
         print("loadcap has not learned a size for this repository's usual commands yet. That takes a run of 10 s or more that ends well:\n"
-              "`loadcap run -- <command>` in %s. Or write the file by hand:\n%s" % (run_wait.plain(folder, 300), _dump({"npm run build": {"cpu": 4, "ram": "6GB"}})))
+              "`loadcap run -- <command>` in %s. Or write the file by hand:\n%s" % (run_wait.plain(folder, 300), _dump(_example(folder))))
         return 1
     text = _dump(found)
     print(text)

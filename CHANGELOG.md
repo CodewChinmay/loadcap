@@ -7,6 +7,59 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-31
+
+Three security repairs, and on Windows the commands that Claude Code runs in Git Bash now queue. If you saved a hook file for Cursor, Antigravity, Copilot, Cline or Qwen Code, delete it
+after the upgrade and run `loadcap hook NAME --write` again. The plugin is updated separately (`claude plugin marketplace update loadcap`, then `claude plugin update loadcap@loadcap`).
+
+### Added
+
+- The agents' hook looks into `Makefile` and `justfile`: `make test` and `just ci` wait for their turn when they start something heavy.
+- Builds that IntelliJ IDEA or Android Studio start with Gradle can wait in the queue too: [one file](packaging/integrations/ide/README.md) for `~/.gradle/init.d`. There are also
+  tasks and settings for VS Code and Cursor.
+
+### Changed
+
+- First steps: `loadcap init` is shorter, the plugin's hint names the line that installs loadcap, `loadcap doctor` says when Codex doesn't trust the plugin's hook yet, the agents'
+  hook names the worktree it waits for, and `loadcap init` offers Codex again after its plugin was removed.
+- `loadcap project init` shows an example that fits the project, not `npm run build` in every one.
+- The agents' hook also queues `turbo run build --summarize true`, `tsc -b -v`, a whole project of Vitest, and `npm run build` or `npm test` when nobody knows what is in them.
+
+- **Windows:** the hook also queues what Claude Code runs in Git Bash, not only in PowerShell. It sees permission rules given as options, and works in apps such as T3 Code and Zed.
+  `loadcap init` asks whether to set up your agents there. After the upgrade, run `loadcap init` or `loadcap agents install --claude --hooks` once more.
+
+### Security
+
+- A repository could fill the memory or keep `loadcap run` waiting for ever, with special files, patterns or scripts (0.6.0 and 0.6.1).
+- While loadcap was off, another user of the same computer with a program on its port could make `loadcap run` overwrite a `.json` file of yours.
+- The hook files for Cursor, Antigravity, Copilot, Cline and Qwen Code could start a program called `loadcap` from the project's `.venv` (0.6.0 and 0.6.1). **If you saved
+  one with `loadcap hook NAME --write`, delete that file and run the command again.**
+
+### Fixed
+
+- With Vitest before 3.2, an agent's `npm test` never ended and kept its place in the queue. The hook now leaves it alone, and `loadcap run` says to add `--run`.
+- Windows: `loadcap cap` holds. Before, the jobs could get about 15 % more than you allowed.
+- A command ends too when its `loadcap run` is killed right after it has started it, and the history says so.
+- `loadcap report --days 0` says which numbers are allowed, before it asks the coordinator (thanks to @jamalstingray).
+- `loadcap fan` on Linux without fan readings says that a driver may be missing (thanks to @jamalstingray).
+- `loadcap agents show | head -1`, and every other command whose reader stops early, no longer ends with "Exception ignored ... BrokenPipeError".
+- With `limits_locked`, `loadcap limits --turns off` said that it can't be undone. It can, and it now prints how.
+- `loadcap status --line` said "loadcap needs a restart" when another program has loadcap's port. It says "loadcap off".
+- `cargo nextest run -j 4 --build-jobs 4` asks for 4 cores, not for half of the machine's.
+- `loadcap sizes on` says that learning is on.
+- Dashboard, with many jobs and long names:
+  - On a phone, long commands in Sessions were cut off at the edge.
+  - The names of tests and paths break after `::`, `/` or `_` instead of in the middle of a word.
+  - A session's command is written once, not twice, and sessions of one name have one colour everywhere.
+  - On a phone a waiting job takes less room: its menu stands beside the name.
+- The dashboard said "est. 10 min run" for every command although nobody had estimated anything. It now shows only what `--est` says.
+- `loadcap agents uninstall` gives back an `AGENTS.md`, `CLAUDE.md` or `GEMINI.md` byte for byte if you haven't changed it since. It used to add a last line end, drop empty lines at
+  the start and end, make mixed line ends the same, and delete a file that had been empty. (Where 0.5.1 or older
+  added the rules, line ends and empty lines may still differ; a copy stays then.)
+- It also leaves less behind: no copies (`*.loadcap-backup-*`) that are the same as your file or hold only loadcap's text, and no empty folders, such as a `~/.gemini` that
+  `loadcap init` then took for Gemini CLI. Copies that differ stay and are named.
+- `loadcap agents uninstall --all` deletes the files that `loadcap hook NAME --write` saved. One that you have changed, or that another version wrote, stays and is named.
+
 ## [0.6.1] - 2026-12-31
 
 Heavy commands of Claude Code now take their turn in T3 Code, Paseo, Zed and similar apps as well, without a setting. After upgrading, run `loadcap doctor` and then the lines it

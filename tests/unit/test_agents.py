@@ -83,10 +83,67 @@ def test_uninstall_removes_a_file_that_held_only_the_rules(home):
     assert not p.exists() and any("removed %s (it held only" % p in line for line in out), out
     real = home / "dotfiles.md"             # (behind a link it stays, empty)
     real.write_text("")
+    p.parent.mkdir()                        # (it was made for the rules, and went with them)
     p.symlink_to(real)
     install("codex")
     uninstall("codex")
     assert p.is_symlink() and real.read_text() == ""
+
+
+@pytest.mark.parametrize("text", [b"mine\n", b"mine", b"\n\nmine\n\n\n", b"", b"\n", b"\xef\xbb\xbfmine\n", b"a\r\nb", b"a\r\nb\nc\n", b"a  \n  \n"])
+def test_uninstall_gives_back_the_exact_bytes_and_leaves_no_copies(home, text):
+    p = home / ".claude" / "CLAUDE.md"
+    p.parent.mkdir()
+    p.write_bytes(text)
+    install("claude")
+    install("claude")
+    p.write_bytes(p.read_bytes().replace(b"Put `loadcap run", b"Put  `loadcap run"))       # (rules of another version)
+    install("claude")
+    uninstall("claude")
+    assert p.read_bytes() == text
+    assert [b.read_bytes().count(b"Put  `loadcap") for b in backups(p)] == [1]          # (the update's: not the same as the file)
+    assert os.listdir(str(p.parent)) and not (p.parent / "skills").exists()
+
+
+def test_what_was_written_after_the_install_is_kept(home):
+    p = put(home / ".codex" / "AGENTS.md", "mine")
+    install("codex")
+    p.write_text(p.read_text() + "\nnew\n")
+    out = uninstall("codex")
+    assert p.read_text() == "mine\n\nnew\n" and len(backups(p)) == 2
+    assert any("2 copies that loadcap made" in line for line in out), out
+
+
+def test_nothing_is_left_of_agents_and_projects_that_had_nothing(home, tmp_path):
+    """Before, an empty ~/.gemini made `loadcap init` offer to set up Gemini CLI, and each file of ours left a copy behind."""
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    install("codex", "claude", "gemini", cursor_dir=str(proj))
+    for n in agent_hooks.AGENTS:
+        agent_hooks.install(n, say=lambda *_: None)
+    old = home / ".claude" / "loadcap-skill.loadcap-backup-20261201-101010"
+    put(old / "SKILL.md", (home / ".claude" / "skills" / "loadcap" / "SKILL.md").read_text())
+    uninstall("codex", "claude", "gemini", cursor_dir=str(proj))
+    for n in agent_hooks.AGENTS:
+        agent_hooks.uninstall(n, say=lambda *_: None)
+    assert os.listdir(str(proj)) == [] and [n for n in (".codex", ".claude", ".gemini") if (home / n).exists()] == []
+
+
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a file that can't be read")
+def test_a_copy_that_cannot_be_read_does_not_stop_the_uninstall(home):
+    p = put(home / ".codex" / "AGENTS.md", "")
+    install("codex")
+    backups(p)[0].chmod(0)
+    out = uninstall("codex")
+    assert not p.exists() and len(backups(p)) == 1, out
+
+
+def test_a_folder_that_a_variable_names_stays(home, monkeypatch):
+    """Codex doesn't start when CODEX_HOME is not there."""
+    monkeypatch.setenv("CODEX_HOME", str(home / "codex"))
+    install("codex")
+    uninstall("codex")
+    assert os.listdir(str(home / "codex")) == []
 
 
 def test_windows_line_ends_stay(home):
@@ -110,7 +167,7 @@ def test_markers_that_are_no_pair_are_no_block(home, original, why):
     text = p.read_text()
     assert text.count(agents.BEGIN) == 2 and text.count(agents.END) == 1 + original.count(agents.END) and "MY OWN NOTES" in text
     uninstall("codex")
-    assert p.read_text() == original and len(backups(p)) == 2
+    assert p.read_text() == original and len(backups(p)) == 1      # (the install's says the same as the file: gone)
 
 
 def test_cursor_rule_is_written_into_the_project(home, tmp_path):

@@ -19,6 +19,14 @@ Bug reports, tests on other hardware, better documentation and small pull reques
 You can use a coding agent. Say so in the pull request, and check yourself that the change does what the issue asks.
 For a problem or an idea that isn't listed, [open an issue](#filing-issues) first. Larger projects are in the [roadmap](docs/ROADMAP.md).
 
+### After it is merged
+
+- **Another one?** Take the next open task. If you want something larger, say so in your pull request, with what you like to work on: we look for
+  a part that fits and write down what we know about it. Tasks marked "help wanted" without "good first issue" are the larger ones.
+- **Do you run several agents, or builds in several terminals?** Then [try loadcap](README.md#quickstart) with your own project. What got in your way is
+  worth as much as code: tell us in the [discussion](https://github.com/Ibrahem-al/loadcap/discussions/103), one sentence is enough. If you want to
+  repair it yourself, that is your next task.
+
 ## Development setup
 
 You need Git, Python 3.9 or newer and about 100 MB. It takes a minute or two, and nothing is installed outside the folder. On macOS or Linux:
@@ -83,9 +91,12 @@ In a second terminal, use the path behind `home`, without the bracket:
 ```bash
 export LOADCAP_PORT=7801 LOADCAP_HOME=/tmp/loadcap-test-abc123
 unset LOADCAP_URL
-.venv/bin/loadcap status
+.venv/bin/loadcap limits --jobs 1
+.venv/bin/loadcap run -- sleep 10 &
 .venv/bin/loadcap run -- echo "it works"
 ```
+
+The last command says what it waits for, and starts when the `sleep` has ended. That is what loadcap does for the builds of several agents.
 
 Ctrl-C in the first terminal stops the coordinator and removes its folder.
 

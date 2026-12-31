@@ -1,0 +1,138 @@
+// Gradle builds wait in loadcap's queue, whoever starts them: IntelliJ IDEA, Android Studio, VS Code or a terminal.
+// Copy it to ~/.gradle/init.d/loadcap.init.gradle. To undo it, delete it. How it works and what it can't: README.md next to this file.
+//
+// The first task that compiles or tests starts `loadcap run -- sh -c 'echo started; cat'` and waits for its "started". That job holds the
+// place until its stdin ends: when the build is over, and also when the Gradle daemon dies. If anything goes wrong, the build runs without the queue.
+import groovy.json.JsonSlurper
+import java.util.concurrent.TimeUnit
+import org.gradle.api.Task
+import org.gradle.api.provider.Property
+import org.gradle.api.provider.Provider
+import org.gradle.api.services.BuildService
+import org.gradle.api.services.BuildServiceParameters
+import org.gradle.api.specs.Spec
+
+abstract class LoadcapPlace implements BuildService<LoadcapPlace.Params>, AutoCloseable {
+    interface Params extends BuildServiceParameters {
+        Property<String> getLabel()
+        Property<String> getFolder()
+        Property<Integer> getWorkers()
+    }
+    private static final int REFUSED = 1        // (also when somebody cancels the waiting job)
+    private static final String TOKEN = 'org.gradle.initialization.BuildCancellationToken'
+    private Process job
+    private boolean without         // no loadcap, or it refused: ask once in a build
+
+    synchronized void take(Task task) {
+        if (job != null || without) return
+        // inside `loadcap run -- ./gradlew build` the outer command has the place already, and waits for this one
+        def around = (System.getenv('LOADCAP_RUN') ?: '').split(':')[0]
+        def outer = System.getenv('LOADCAP_JOB_ID') && around.isLong() && ProcessHandle.of(around.toLong()).present
+        def program = outer || System.getenv('LOADCAP_GRADLE') == 'off' ? null : find()
+        without = true
+        if (program == null) return
+        // the usual size of a Gradle build, at most what jobs may have here (unknown until loadcap runs: then, if refused, what loadcap chooses)
+        int all = Runtime.runtime.availableProcessors()
+        def most = most()
+        def cpu = [parameters.workers.get(), Math.max(4, all.intdiv(2)), all, most ? most[0] : all].min()
+        def ram = most ? [6, most[1]].min() : 6
+        if (start(task, program, ['--cpu', "$cpu", '--ram', "$ram"]) == REFUSED && !most) start(task, program, [])
+        without = job == null
+    }
+
+    private static String find() {
+        def home = System.getProperty('user.home')
+        // a program that was started from the Dock doesn't have the PATH of a terminal
+        def folders = (System.getenv('PATH') ?: '').split(File.pathSeparator).toList() +
+            ["$home/.local/bin", '/opt/homebrew/bin', '/usr/local/bin', '/home/linuxbrew/.linuxbrew/bin']
+        folders.findAll { it }.collect { new File(it.toString(), 'loadcap') }.find { it.file && it.canExecute() }?.path
+    }
+
+    private static List<Number> most() {
+        try {
+            def url = new URL("http://127.0.0.1:${System.getenv('LOADCAP_PORT') ?: '7777'}/line")
+            def line = new JsonSlurper().parseText(url.getText(connectTimeout: 500, readTimeout: 2000))
+            return [line.cores[1], line.ram_gb[1]]
+        } catch (Exception ignored) {
+            return null
+        }
+    }
+
+    // the exit code of a `loadcap run` that ended without a start, or 0
+    private int start(Task task, String program, List size) {
+        def command = [program, 'run', '--label', parameters.label.get()] + size + ['--', 'sh', '-c', 'echo started; cat >/dev/null']
+        def p = null
+        try {
+            def builder = new ProcessBuilder(command.collect { it.toString() }).directory(new File(parameters.folder.get()))
+            builder.environment().keySet().removeAll(['LOADCAP_JOB_ID', 'LOADCAP_RUN', 'LOADCAP_SESSION_ID', 'LOADCAP_MAX_WAIT'])
+            p = builder.start()
+            Thread.startDaemon { try { p.errorStream.eachLine { println it } } catch (IOException ignored) { } }
+            while (p.inputStream.available() == 0) {        // (reading would not notice that the build was cancelled)
+                if (cancelled(task)) return 0
+                if (p.waitFor(100, TimeUnit.MILLISECONDS) && p.inputStream.available() == 0) return p.exitValue()
+            }
+            job = p
+            return 0
+        } catch (IOException ignored) {
+            return 0
+        } finally {
+            if (job == null) p?.destroy()
+        }
+    }
+
+    // Gradle has no public way to ask. If this one goes away, a cancelled build stays in the queue until its turn, and then ends.
+    private static boolean cancelled(Task task) {
+        try { task.services.get(LoadcapPlace.classLoader.loadClass(TOKEN)).cancellationRequested } catch (Exception ignored) { false }
+    }
+
+    synchronized void give() {
+        job?.outputStream?.close()
+        job = null
+    }
+
+    @Override void close() { give() }
+}
+
+// A condition isn't an input of the task, so it changes nothing for the build cache, and the configuration cache keeps it.
+class LoadcapAsk implements Spec<Task> {
+    static final String HEAVY = '(?i)(?!process|clean).*(compile|test|kapt|ksp|dex|minify|lint|link|native|javadoc|dokka|detekt|webpack|bundle|package).*(?<!classes)'
+    Provider<LoadcapPlace> place
+    boolean heavy
+
+    static void add(Project project) {
+        def start = project.gradle.startParameter
+        def requested = start.taskNames.collect { it.tokenize(':') }.findAll { it }.collect { it.last() }
+        def place = project.gradle.sharedServices.registerIfAbsent('loadcapPlace', LoadcapPlace) {
+            it.parameters.label.set("gradle ${requested.join(' ')}".trim().take(80))
+            it.parameters.folder.set((start.projectDir ?: start.currentDir).path)
+            it.parameters.workers.set(start.maxWorkerCount)
+        }
+        project.tasks.configureEach { task ->
+            // `gradle run` and `bootRun` go on for as long as the program does
+            def endless = task.name in requested && (task instanceof JavaExec || task.name ==~ /(?i).*(run|dev|server|serve|watch)/)
+            def heavy = task instanceof AbstractCompile || task instanceof Test || task.name ==~ HEAVY
+            if (endless || heavy) {
+                task.usesService(place)
+                task.onlyIf(new LoadcapAsk(place: place, heavy: !endless))
+            }
+        }
+    }
+
+    boolean isSatisfiedBy(Task task) {
+        try {
+            heavy ? place.get().take(task) : place.get().give()
+        } catch (InterruptedException e) {
+            throw e
+        } catch (Exception e) {
+            println "loadcap: this build runs without the queue: $e"
+        }
+        true
+    }
+}
+
+// Included builds and buildSrc don't ask: the outer build may hold a place already, and waits for them.
+// (`lifecycle` came with Gradle 8.8, and only it works with isolated projects.)
+if (gradle.parent == null) {
+    if (gradle.hasProperty('lifecycle')) gradle.lifecycle.beforeProject { LoadcapAsk.add(it) }
+    else gradle.allprojects { LoadcapAsk.add(it) }
+}

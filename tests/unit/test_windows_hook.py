@@ -37,7 +37,7 @@ def test_no_shell_is_involved(settings, monkeypatch):
     assert agent_hooks.install("claude", **quiet) == "added"
     g, = groups(settings)
     h, = g["hooks"]
-    assert g["matcher"] == "PowerShell" and h["command"] == "C:\\Program Files\\Python\\python.exe" and h["onFailure"] == "continue"
+    assert g["matcher"] == "Bash|Monitor|PowerShell" and h["command"] == "C:\\Program Files\\Python\\python.exe" and h["onFailure"] == "continue"
     assert h["args"][:3] == ["-I", "-S", "-c"] and h["args"][4:] == [agent_hooks.SCRIPT, "claude", "loadcap:hook:3"]
     assert agent_hooks.install("claude", **quiet) == "unchanged"
     assert agent_hooks.uninstall("claude", **quiet) == "removed" and not settings.exists()
@@ -48,7 +48,7 @@ def test_no_shell_is_involved(settings, monkeypatch):
 def test_uninstall_gives_back_the_exact_bytes(settings, text):
     settings.write_bytes(text.encode("utf-8"))
     agent_hooks.install("claude", **quiet)
-    assert agent_hooks.installed("claude")["matcher"] == "PowerShell" and agent_hooks.install("claude", **quiet) == "unchanged"
+    assert agent_hooks.installed("claude")["matcher"] == "Bash|Monitor|PowerShell" and agent_hooks.install("claude", **quiet) == "unchanged"
     agent_hooks.uninstall("claude", **quiet)
     assert settings.read_bytes() == text.encode("utf-8")
 
@@ -180,10 +180,69 @@ def test_init_sees_a_hook_that_is_there_without_rules(codex, settings):
     assert init_asks.new_agents() == []
 
 
+@pytest.fixture
+def console(home, monkeypatch):
+    """Somebody at a terminal on Windows. typed: what they have typed that nobody has read yet."""
+    typed = []
+    for k in init_asks.NOBODY:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(init_asks, "person_reads", lambda: True)
+    monkeypatch.setattr(system, "can_ask", lambda: not typed, raising=False)
+    if os.name != "nt":             # (what the question must not touch there: Windows doesn't have it)
+        monkeypatch.delattr(os, "tcgetpgrp")
+    monkeypatch.setitem(sys.modules, "termios", None)
+    return typed
+
+
+@pytest.mark.parametrize("answer, early, want", [("y", False, ["claude"]), ("", False, []), ("y", True, [])])
+def test_init_asks_about_the_agents_on_windows_too(settings, console, monkeypatch, capsys, answer, early, want):
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda question: asked.append(question) or answer)
+    console += ["y"] * early
+    assert init_asks.ask() == want and asked == ["Set up Claude Code too? [y/N] "] * (not early)
+    assert early or "hook   %s" % os.path.join("~", ".claude", "settings.json") in capsys.readouterr().out
+
+
+@real
+@pytest.mark.parametrize("stdin", ["console", "NUL"])
+def test_init_asks_in_a_real_console(home, tmp_path, stdin):
+    (tmp_path / "ask.py").write_text("""
+import builtins, ctypes, json, msvcrt, sys
+from loadcap import init_asks
+sys.stdin, sys.stdout = open("CONIN$" if sys.argv[2] == "console" else "NUL"), open("CONOUT$", "w")
+for number, stream in ((-10, sys.stdin), (-11, sys.stdout)):
+    ctypes.windll.kernel32.SetStdHandle(number, ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno())))
+builtins.input = lambda question: "y"
+got = [init_asks.ask()]
+msvcrt.ungetch(b"y")
+got.append(init_asks.ask())
+json.dump(got, open(sys.argv[1], "w"))
+""")
+    (home / ".claude").mkdir(exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if k not in init_asks.NOBODY}
+    env["PYTHONPATH"] = os.path.dirname(os.path.dirname(check.__file__))
+    subprocess.run([sys.executable, str(tmp_path / "ask.py"), str(tmp_path / "got"), stdin], env=env, timeout=60, check=True,
+                   creationflags=subprocess.CREATE_NEW_CONSOLE)
+    assert json.loads((tmp_path / "got").read_text()) == [["claude"] if stdin == "console" else [], []]
+
+
+def test_init_updates_a_hook_that_leaves_git_bash_alone(settings, monkeypatch, capsys):
+    agent_hooks.install("claude", **quiet)
+    now = settings.read_text()
+    settings.write_text(now.replace("Bash|Monitor|PowerShell", "PowerShell"))
+    agent_hooks.renew()
+    assert settings.read_text() == now and "updated the loadcap hook" in capsys.readouterr().out
+    agent_hooks.renew()
+    other = now.replace("Bash|Monitor|PowerShell", "PowerShell").replace(json.dumps(sys.executable), '"another python.exe"')
+    settings.write_text(other)      # (of another installation)
+    agent_hooks.renew()
+    assert settings.read_text() == other and not capsys.readouterr().out
+
+
 def test_doctor_knows_when_codexs_sandbox_keeps_the_queue_away(codex, monkeypatch):
     agent_hooks.install("codex", **quiet)
     config = codex.parent / "config.toml"
-    monkeypatch.setattr(check, "try_hook", lambda name, handler: ("loadcap run -- x", ""))
+    monkeypatch.setattr(check, "try_hook", lambda *_a: ("loadcap run -- x", ""))
     config.write_text('[windows]\nsandbox = "elevated"\n')
     state, words = check.agent("codex")
     assert state == check.NOTE and 'leaves every command alone: with its sandbox "elevated"' in words
@@ -231,7 +290,23 @@ def test_the_installed_hook_answers_for_its_own_agent(monkeypatch, name, depth):
 
 def test_which_tool_the_matcher_must_name():
     assert [check.for_shell_commands(m, "PowerShell") for m in ("PowerShell", "Bash|PowerShell", "*", "Power.*", "Bash", "Power")] == [True] * 4 + [False] * 2
-    assert (agent_hooks.tool("claude"), agent_hooks.tool("codex")) == ("PowerShell", "Bash")
+    assert (agent_hooks.tools("claude"), agent_hooks.tools("codex")) == (("PowerShell", "Bash"), ("Bash",))
+
+
+@pytest.mark.parametrize("up", [True, False])
+def test_a_hook_that_leaves_git_bash_alone_is_named_and_updated(settings, monkeypatch, up):
+    """0.6.1 and older wrote it so: where Claude Code has only its tool Bash, no command ever waited, and `doctor` said "ready"."""
+    tried = []
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.setattr(check, "try_hook", lambda _name, _handler, tool: tried.append(tool) or ("loadcap run -- x", ""))
+    agent_hooks.install("claude", **quiet)
+    now = settings.read_text()
+    settings.write_text(now.replace("Bash|Monitor|PowerShell", "PowerShell"))
+    state, words = check.agent("claude", up)
+    assert state == check.NOTE and tried == ["PowerShell"] * up
+    assert not up or "but isn't called for those of Bash: loadcap agents install --claude --hooks" in words
+    assert agent_hooks.install("claude", **quiet) == "updated" and settings.read_text() == now
+    assert check.agent("claude", up)[0] == (check.OK if up else check.NOTE) and tried == ["PowerShell", "PowerShell", "Bash"] * up
 
 
 @pytest.mark.parametrize("line,program", [
@@ -270,7 +345,71 @@ def test_doctor_tries_it(settings, monkeypatch, tmp_path):
                            os.pathsep + os.environ["PATH"])
         monkeypatch.setattr(check, "_get", lambda path: {})
         agent_hooks.install("claude", **quiet)
-        assert check.agent("claude") == (check.OK, "ready: the hook that queues heavy commands works, for commands of its PowerShell tool only, not of Bash")
-        settings.write_text(settings.read_text().replace('"PowerShell"', '"Bash"'))
+        assert check.agent("claude") == (check.OK, "ready: the hook that queues heavy commands works, in PowerShell and in Git Bash")
+        settings.write_text(settings.read_text().replace('"Bash|Monitor|PowerShell"', '"Edit"'))
         state, words = check.agent("claude")
-        assert state == check.TODO and 'set its "matcher" to "PowerShell"' in words
+        assert state == check.TODO and 'set its "matcher" to "Bash|Monitor|PowerShell"' in words
+
+
+@pytest.fixture
+def started_by(monkeypatch):
+    """The module, with its own processes(), which conftest.py has taken away."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("started_by_here", os.path.join(os.path.dirname(agent_hooks.SCRIPT), "started_by.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod.sys, "platform", "win32")
+    return mod
+
+
+ZED = ["C:\\Program Files\\nodejs\\node.exe", "C:\\x\\node_modules\\@agentclientprotocol\\claude-agent-acp\\dist\\index.js"]
+APP = ["C:\\Users\\me\\.local\\bin\\claude.exe", "--permission-prompt-tool", "stdio", "--disallowedTools", "Bash(cargo build)", "PowerShell(cargo:*)"]
+
+
+def test_how_claude_code_was_started_is_read_on_windows_too(started_by, monkeypatch):
+    """The rules in its options, and the app that shows its questions to a person."""
+    there = {os.getpid(): ([], 40, 9), 40: (["C:\\lc\\python.exe", "-I"], 30, 8), 30: (APP, 20, 7), 20: (["C:\\Windows\\System32\\cmd.exe", "/c", "x"], 10, 6), 10: (ZED, 0, 5)}
+    monkeypatch.setattr(started_by, "windows", lambda pid: there[pid])
+    monkeypatch.setattr(started_by.os, "getppid", lambda: 40)
+    assert started_by.processes() == [there[n][0] for n in (40, 30, 20, 10)]
+    assert [r for option, s in started_by.settings() for r in s["permissions"]["deny"]] == ["Bash(cargo build)", "PowerShell(cargo:*)"]
+    assert started_by.who_answers({}) == "person"
+
+
+def test_a_number_that_windows_has_given_to_another_process_is_no_parent(started_by, monkeypatch):
+    there = {os.getpid(): ([], 40, 9), 40: (["cmd.exe"], 30, 8), 30: (APP, 0, 20)}
+    monkeypatch.setattr(started_by, "windows", lambda pid: there[pid])
+    monkeypatch.setattr(started_by.os, "getppid", lambda: 40)
+    assert started_by.processes() == [["cmd.exe"]]
+
+
+@real
+@pytest.mark.parametrize("tool, rule", [("Bash", "Bash(cargo build:*)"), ("PowerShell", "PowerShell(cargo build:*)")])
+def test_a_rule_that_claude_code_got_as_an_option_counts(home, monkeypatch, tmp_path, tool, rule):
+    """With a stand-in for Claude Code that starts the hook as it does, from a folder with letters of other languages."""
+    from test_git_bash import NPM_CMD       # (any batch file; the hook only looks for programs)
+    sys.path.insert(0, os.path.join(agent_hooks.HERE, "..", "tests"))
+    from instance import Instance
+    fake = tmp_path / "J\u00fcrgen \u65e5" / "claude-code" / "cli.py"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("import json, subprocess, sys\nsubprocess.run(json.load(open(sys.argv[1], encoding='utf-8')))\n")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "cargo.exe").write_text(NPM_CMD)
+    h = agent_hooks.handler("claude", 0)
+    (tmp_path / "hook.json").write_text(json.dumps([h["command"]] + h["args"]), encoding="utf-8")
+    loadcap = os.path.join(os.path.dirname(sys.executable), "Scripts") + os.pathsep + os.path.dirname(sys.executable)
+    if not shutil.which("loadcap", path=loadcap):
+        pytest.skip("loadcap is not installed here as a command")
+    event = {"tool_name": tool, "tool_input": {"command": "cargo build --release"}, "cwd": str(tmp_path), "permission_mode": "default"}
+    with Instance() as inst:
+        env = dict(inst.env(), PATH=str(tmp_path / "bin") + os.pathsep + loadcap + os.pathsep + os.environ["PATH"], CLAUDE_CODE_SESSION_ATTENDED="1")
+
+        def queued(*options):
+            p = subprocess.run([sys.executable, str(fake), str(tmp_path / "hook.json")] + list(options), input=json.dumps(event).encode(), env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            assert not p.stderr, p.stderr
+            return b"updatedInput" in p.stdout
+        assert queued("--disallowedTools", "Bash(git push *)") and not queued("--disallowedTools", "Edit", rule)
+        # an app that takes the questions itself, without a terminal: known by what it gives Claude Code
+        env.update(CLAUDE_CODE_SESSION_ATTENDED="0", CLAUDE_CODE_ENTRYPOINT="t3-code")
+        assert queued("--permission-prompt-tool", "stdio") and not queued("-p", "say --permission-prompt-tool=stdio")

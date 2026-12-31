@@ -282,6 +282,8 @@ function Sessions() {
       <ul className="sessions">
         {list.map((s) => {
           const st = sessionStatus(s, now, arr(state.jobs), state.queue), waits = arr(state.queue).some((l) => l && l.session_id === s.id);
+          // (`loadcap run` gives its command as the task and as what the session holds: said once)
+          const holding = s.task && s.holding === s.task ? '' : s.holding;
           const granted = arr(s.leases).map((id) => leasesById[id]).filter((l) => l && l.status === 'granted');
           return (
             <li key={s.id} className={`session ${controls && s.status !== 'ended' ? 'has-ctl' : ''}`}>
@@ -308,10 +310,10 @@ function Sessions() {
                       </span>
                     ))}
                   </span>
-                ) : <span><span className="muted">{waits && s.holding ? 'Waiting:' : 'Holding:'}</span> {s.holding || 'nothing'}</span>}
+                ) : (holding || !waits) && <span><span className="muted">{waits ? 'Waiting:' : 'Holding:'}</span> {holding ? <Keep>{holding}</Keep> : 'nothing'}</span>}
                 {granted.length > 0 && (() => {
-                  const extra = holdingExtra(s.holding, granted.map((l) => [backendName(l.backend), ...leaseParts(l, state.cloud)].join(' ')).join(' '));
-                  return extra ? <span className="hold-extra muted">{extra}</span> : null;
+                  const extra = holdingExtra(holding, granted.map((l) => [backendName(l.backend), ...leaseParts(l, state.cloud)].join(' ')).join(' '));
+                  return extra ? <span className="hold-extra muted"><Keep>{extra}</Keep></span> : null;
                 })()}
                 {arr(s.tab_ids).map((t) => <TabLink key={t} tabId={t} />)}
                 <span className="muted">Last check-in {ago(s.last_heartbeat, now)}</span>

@@ -26,6 +26,7 @@ Nobody from outside has audited loadcap. This page says what the code does and w
 
 **What remains.** Every program on this computer can use the API: those of other users too, and an agent whose sandbox lets it reach `127.0.0.1`. It can
 
+- while loadcap is off, answer in its place on its port. It then sees the folder and label of each `loadcap run`, and can keep it waiting
 - see your jobs with their folders and commands, and the token of each cloud job, stop them, and change your limits
 - make loadcap signal a process of yours by reporting it as its own
 - have a notebook folder pushed to your Kaggle account, if the `kaggle` command is signed in. This needs no permission for relaunch
@@ -123,10 +124,11 @@ files, so also `~/.loadcap/state.db`, which has everything.
 | Getting around a permission rule of your agent | The hook leaves a command alone that one of your rules names. `"never"` doesn't count for a command that a rule names behind `loadcap run`. |
 | Hiding a command such as `rm -rf` from the agent's own checks | The hook queues only scripts of the project and common build and test tools. `rm`, `git`, `curl`, `sudo`, `docker push`, `cd` and the like are never wrapped because of the file. |
 | A file from somebody else | Only from the current folder up to the top of its Git repository, never in the home folder. |
-| Links, pipes, huge or broken files, control characters | Only a regular file of at most 64 KB and 200 commands. Names are printed as plain characters. |
+| Keeping `loadcap run` or the hook busy for ever, or filling the memory: a `package.json`, `pnpm-workspace.yaml` or `CMakeCache.txt` that is a link to `/dev/zero`, patterns and scripts that go in circles | To guess how large a command is, they read only regular files (at most 1 MB, `CMakeCache.txt` 16 MB) and do a limited number of steps. After that the command runs without a guess, and the hook leaves it alone. |
+| Links, pipes, huge or broken files, control characters in `.loadcap.json` | Only a regular file of at most 64 KB and 200 commands. Names are printed as plain characters. |
 
 **What remains.** A hostile project can ask for the whole computer for its own commands, and take a slot whose name another project uses too, so others wait longer. `--cpu`, `--ram` and `--slot`
-count more than the file. On Windows the hook doesn't see rules that Claude Code got as options (`--disallowedTools`). A program outside a sandbox can write the yes
+count more than the file. Where an app hands Claude Code its rules in another way than as options or files, the hook doesn't see them. A program outside a sandbox can write the yes
 itself.
 
 <a id="the-hook-that-starts-the-coordinator"></a>
@@ -137,7 +139,7 @@ The hook runs outside the agent's sandbox, as you. A sandboxed command can write
 | Threat | What prevents it |
 |---|---|
 | A false `python3` in the project | The system's folders come first. A folder from `PATH` counts only outside the project and the temporary folders. In a project that is your home folder, `.venv`, `venv` and `node_modules` don't count. The MCP server of the Gemini CLI extension starts the same way. |
-| A false `loadcap` in the project | To start the coordinator, the hook takes only the folder of its own Python, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and `/opt/local/bin` (on Windows the first two, and `Scripts` in the first). The hook files of other agents search as for `python3`. |
+| A false `loadcap` in the project | To start the coordinator, the hook takes only the folder of its own Python, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and `/opt/local/bin` (on Windows the first two, and `Scripts` in the first). The hook files of other agents search as for `python3`; where they are not started in the project, `.venv`, `venv` and `node_modules` never count. |
 | Python modules from the project | The coordinator starts in loadcap's own folder, with a fixed `PATH` and without `PYTHONPATH`. |
 | The agent's keys live on in the coordinator | Only a fixed list of variables is passed on, and those that begin with `LOADCAP_`, `LC_` or `XDG_`. |
 | Starting it against your will | Not after `loadcap shutdown`, not where loadcap was never used, not in a CI step or a sandbox, and after a failure not for 5 minutes. |
@@ -205,5 +207,5 @@ normal database. It doesn't read the relay token or call `kaggle` unless you all
 |---|---|
 | API, signals, snapshot, relay | `tests/test_review_fixes.py`, `tests/test_fast_throttle.py`, `tests/unit/test_watchdog.py`, `tests/harness/` |
 | Sandbox queue, short status | `tests/unit/test_sandbox_queue.py`, `tests/unit/test_sandbox_status.py` |
-| Project file, hook | `tests/unit/test_project_file.py`, `tests/unit/test_agent_hook.py`, `tests/unit/test_other_agents.py` |
+| Project file, hook | `tests/unit/test_project_file.py`, `tests/unit/test_hostile_projects.py`, `tests/unit/test_agent_hook.py`, `tests/unit/test_other_agents.py` |
 | Shims, `loadcap disk`, CI, leftovers | `tests/unit/test_shims.py`, `test_disk_cmd.py`, `test_run_ci.py`, `test_leftovers.py` |

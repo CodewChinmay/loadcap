@@ -43,7 +43,7 @@ On Linux, with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) and 
 pipx install git+https://github.com/Ibrahem-al/loadcap
 ```
 
-This page describes 0.6.1 (`loadcap --version` shows yours).
+This page describes 0.6.2 (`loadcap --version` shows yours).
 [Windows (experimental)](docs/faq.md#does-it-run-on-windows) · [uv and upgrades](#other-installs-and-upgrades) · [Linux servers, containers, WSL](docs/faq.md#does-it-run-on-linux) · [`loadcap: command not found`](docs/faq.md#loadcap-command-not-found) · [Uninstall](#uninstall)
 
 ## Quickstart
@@ -78,7 +78,7 @@ One that waits says for what. You get its output and [exit code](docs/run.md#how
 `loadcap status` shows what runs and waits. `loadcap shutdown` ends the trial.
 [If it does not start](docs/faq.md#it-does-not-start-or-loadcap-run-says-coordinator-unavailable)
 
-<a id="keep-it-running"></a>**To keep it, run `loadcap init`.** loadcap then starts at every login. On macOS and Linux it also offers to
+<a id="keep-it-running"></a>**To keep it, run `loadcap init`.** loadcap then starts at every login. It also offers to
 [set up your agents](#how-agents-use-it). An agent in a sandbox, such as Codex, needs this most: a `loadcap run` in there can't start loadcap.
 
 **If loadcap can't be reached, your command still runs**, without the queue, and says so. With
@@ -205,13 +205,13 @@ The [Homebrew command](#install) works on Linux too. With [mise](https://mise.jd
 
 ### Uninstall
 
-1. `loadcap agents uninstall --all` removes the rules and hooks of Codex, Claude Code and Gemini CLI. The copies it made of your files
-   (`*.loadcap-backup-*`, next to them) stay. If you used them:
+1. `loadcap agents uninstall --all` removes the rules and hooks of Codex, Claude Code and Gemini CLI, and the files that `loadcap hook` saved.
+   It names what it leaves: files that you have changed, and copies of yours (`*.loadcap-backup-*`) that differ from the file now. If you used them:
    - Cursor rule: `loadcap agents uninstall --cursor .` in that project
    - plugin: [two commands](docs/agent-integration.md#install-it) for Codex or Claude Code, `gemini extensions uninstall loadcap` for Gemini CLI,
      `qwen extensions uninstall loadcap` for Qwen Code
    - MCP server: `codex mcp remove loadcap`, `claude mcp remove --scope user loadcap` or `gemini mcp remove --scope user loadcap`
-   - `loadcap hook`: delete [the file it saved](docs/works-with.md#set-up-a-hook-and-check-it)
+   - `loadcap hook NAME --file`: take loadcap's entry out of [your file](docs/works-with.md#set-up-a-hook-and-check-it) again
    - shims: `loadcap shims remove`, and take their folder out of `PATH` where you added it
 2. End the agents' open sessions: a `loadcap run` there would start loadcap again.
 3. `loadcap uninstall` removes the service, with `--purge` also history and settings, for good.

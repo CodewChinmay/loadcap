@@ -7,6 +7,8 @@ import urllib.request
 
 import psutil
 
+from loadcap import run_endings
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RUN = [sys.executable, "-c", "import sys; sys.path.insert(0, %r); from loadcap.cli import main; main()" % ROOT, "run"]
 
@@ -28,6 +30,12 @@ def until(f, what="it", seconds=45):
             return got
         time.sleep(0.05)
     raise AssertionError("waited %d s for %s" % (seconds, what() if callable(what) else what))
+
+
+def own_words(err):
+    """stderr of a command that fails, for a test that compares all of it: without the line that memory ran out meanwhile. Linux counts
+    that for the whole computer, and tests that run beside this one make it happen on purpose (test_max_ram.py)."""
+    return "".join(l for l in err.splitlines(True) if not l.startswith(run_endings.PART_BY_SYSTEM.partition("(")[0]))
 
 
 def cmdline(process):

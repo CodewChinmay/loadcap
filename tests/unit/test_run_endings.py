@@ -202,6 +202,16 @@ sys.exit(cli.main(sys.argv[1:]))
     assert real.until(lambda: real.ask("GET", "/leases") == [])
 
 
+def test_an_estimate_is_only_shown_when_somebody_gave_one(real):
+    real.ask("PUT", "/settings", {"max_cpu_cores": 2})
+    for label, given in (("no estimate", ()), ("with one", ("--est", "7"))):
+        real.popen([sys.executable, "-m", "loadcap", "run", "--cpu", "1", "--ram", "0", "--label", label, *given, "--", "sleep", "30"],
+                   env=real.inst.env())
+        j = real.until(lambda: real.job(label))
+        lease = real.until(lambda: next((x for x in real.ask("GET", "/leases") if x["job_id"] == j["id"]), None))
+        assert lease["est_minutes"] == (7 if given else None)
+
+
 def endings(inst):
     return os.path.join(inst.home, "run", "endings-%d" % inst.port)
 

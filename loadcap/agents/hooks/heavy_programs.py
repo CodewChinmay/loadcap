@@ -183,7 +183,7 @@ def _ng(prog, args):
 
 
 TURBO_VALUED = ("--filter", "-F", "--concurrency", "--cache-dir", "--cwd", "--output-logs", "--log-order", "--log-prefix", "--env-mode",
-                "--token", "--team", "--api", "--ui", "--cache-workers")
+                "--token", "--team", "--api", "--ui", "--cache-workers", "--remote-cache-timeout")
 TYPES = Pattern(r"(type-?check|check[-:]types|types[-:]check)(?![a-z])")        # (`check-types`: as create-turbo writes it)
 LERNA_VALUED = ("--scope", "--ignore", "--concurrency", "--since", "--exclude-dependents", "--npm-client", "--loglevel")
 
@@ -204,7 +204,7 @@ def _monorepo(prog, args):
     elif prog == "lerna":                   # `lerna run build,test`
         tasks = words[1].split(",") if words[:1] == ["run"] and len(words) > 1 else []
     else:
-        tasks = [t.split("#")[-1] for t in (words[1:] if words[:1] == ["run"] else words)]
+        tasks = [t.split("#")[-1] for t in (words[1:] if words[:1] == ["run"] else words) if t not in ("true", "false")]      # (`--summarize true`)
     if not all(ENDING.match(t) and not _endless(t) for t in tasks) or (tasks and set(tasks) <= LIGHT_TARGETS):
         return None                         # (`nx run-many -t clean`: seconds, as with make)
     name = many or next((n for n in (ENDING.match(t).group(1) for t in tasks) if n in ("build", "test")), "")
@@ -235,7 +235,9 @@ def _go(prog, args):
     if any(re.match(r"--?fuzz(=|$)", a) for a in args) and not any(re.match(r"--?fuzztime(=|$)", a) for a in args):
         return None                         # (it goes on for ever)
     options = args[:args.index("-args")] if name == "test" and "-args" in args else args
-    return name and any(a.endswith("...") for a in args) and _hit("go " + name, _count(prog, options), MAY_BE_SHORT if name == "vet" else ())
+    # (`$(go list ./... | grep -v e2e)`, as many Makefiles say it)
+    many = any(a.endswith("...") or re.match(r"\$\(go list [^)]*\.\.\.", a) for a in args)
+    return name and many and _hit("go " + name, _count(prog, options), MAY_BE_SHORT if name == "vet" else ())
 
 
 def _gotestsum(prog, args):
@@ -415,10 +417,11 @@ PYTEST_FEW = Pattern(r"-[xqvsl]*k|-[xqvsl]*f$|-V+$|--(lf|last-failed|sw|stepwise
                      r"setup-plan|cache-show|looponfail)\b|[^-].*(\.py$|::)")
 # `-m "not slow"` leaves some tests out and runs the rest: nearly everything
 PYTEST_BUT = Pattern(r"not \w+( and not \w+)*$")
-VITEST_SOME = Pattern(r"-t|-v$|-p\b|--(testNamePattern|changed|related|project|dir|mergeReports|standalone|inspect|lastFailed|sinceLastRun|"
+VITEST_SOME = Pattern(r"-t|-v$|--(testNamePattern|changed|related|dir|mergeReports|standalone|inspect|lastFailed|sinceLastRun|"
                       r"tagsFilter|listTags|clearCache)")
 VITEST_VALUED = {"-c", "--config", "-r", "--root", "--reporter", "--outputFile", "--environment", "--pool", "--maxWorkers", "--mode",
                  "--testTimeout", "--hookTimeout", "--retry", "--bail", "--shard", "--exclude", "--coverage.reporter", "--coverage.provider",
+                 "-p", "--project",         # (as in "vitest --project unit*", often all there is but the browser tests. A quick one starts at once)
                  "--coverage.reportsDirectory", "--maxConcurrency", "--sequence.seed"}
 JEST_SOME = Pattern(r"-[tof]|--(testNamePattern|testPathPatterns?|onlyChanged|onlyFailures|findRelatedTests|runTestsByPath|"
                     r"changedSince|lastCommit|selectProjects|listTests|collectTests|showConfig|init|clearCache)\b")
@@ -588,16 +591,32 @@ def _zig(prog, args):
     return set(steps) <= {"install", "test"} and _hit("zig build", _count(prog, args))
 
 
-def _vitest_watches(args):
+OLD_VITEST = True       # does it count? (project_file.watches() asks what would be without)
+
+
+def _old_vitest(cwd):
+    """Is the project's Vitest older than 3.2? It waits for changes without a terminal too."""
+    while OLD_VITEST and cwd:
+        try:
+            # (never more than this much, and no waiting: a hostile project may have a link to /dev/zero or a pipe there)
+            path = os.path.join(cwd, "node_modules", "vitest", "package.json")
+            with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)), encoding="utf-8") as f:
+                major, minor = json.loads(f.read(100000))["version"].split(".")[:2]
+                return (int(major), int(minor)) < (3, 2)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            cwd = os.path.dirname(cwd) if os.path.dirname(cwd) != cwd else None
+    return False
+
+
+def _vitest_watches(args, cwd):
     """In a terminal, Vitest without `run` waits for changes when it is done."""
     once = _words(args, VITEST_VALUED)[:1] in (["run"], ["related"]) or {"--run", "--watch=false", "--no-watch"} & set(args) or os.environ.get("CI")
-    return TERMINAL and not once
+    return not once and (TERMINAL or _old_vitest(cwd))
 
 
 def _vitest(prog, args):
-    """Without `run` too: where an agent runs commands there is no terminal, and then vitest runs once and ends."""
-    if _vitest_watches(args):
-        return None
+    """Without `run` too: where an agent runs commands there is no terminal, and then vitest runs once and ends. (heavy() has
+    asked _vitest_watches() before)"""
     if _words(args, VITEST_VALUED)[:1] == ["run"]:      # (also `vitest --testTimeout 8000 run`)
         at = args.index("run")
         args = args[:at] + args[at + 1:]
@@ -606,7 +625,7 @@ def _vitest(prog, args):
 
 def _tsc(prog, args):
     projects = {"-b", "--build"} & set(args)        # (then the words are projects, else single files)
-    args = [a for a in args if a not in ("true", "false")]          # (`--pretty false`)
+    args = [a for a in args if a not in ("true", "false") and not (projects and a == "-v")]         # (`--pretty false`; `-b -v` says more)
     whole = not any(TSC_SOME.match(a) for a in args) if projects else _whole(args, TSC_SOME, TSC_VALUED)
     return whole and _hit(prog, short=MAY_BE_SHORT)
 

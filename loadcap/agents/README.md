@@ -21,8 +21,7 @@ loadcap init
 To add the plugin in Claude Code, in a shell:
 
 ```bash
-claude plugin marketplace add Ibrahem-al/loadcap
-claude plugin install loadcap@loadcap
+claude plugin install loadcap --marketplace Ibrahem-al/loadcap
 ```
 
 For Codex:
@@ -47,7 +46,7 @@ coordinator can't be reached or started, your commands run as usual.
 - **One hook** before shell commands, `hooks/pre_tool_use.py`. It uses only Python's standard library. It looks at the
   command, and at `package.json`, `deno.json` or `composer.json` when the command is a script such as `npm run build`. It puts
   `loadcap run` in front of commands it knows to be heavy, such as `cargo build`, `next build`, `npm test`, `pytest` or `docker build`. Everything else stays as it is.
-- **One hint** from the same hook while loadcap is not installed: when a heavy command runs, one line tells you about the setup.
+- **One hint** from the same hook while loadcap is not installed: when a heavy command runs, it tells you how to install it.
   You see it once per session and three times in all, and it isn't sent to the model. For each hint the hook puts an empty file in the
   plugin's own data folder.
 - **Four more lines**: while the queue is busy, what a command waits for; once per project, that a permission rule of yours keeps a build out of the queue, or that the hook
@@ -63,7 +62,7 @@ reads `qwen-extension.json` there: it skips Gemini CLI's hook, whose event it do
 
 The hook never blocks a command and never approves one. Claude Code shows you the changed command in its permission
 prompt. If one of your own permission rules names a command, the hook leaves that command alone. It reads those rules from the
-settings files, and on macOS and Linux from Claude Code's options too. On Windows it can't see rules given with `--allowedTools` or `--disallowedTools`.
+settings files, and from Claude Code's options.
 
 ## Privacy
 

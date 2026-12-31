@@ -62,9 +62,9 @@ def windows_line(argv):
     return system.CMD_EXE + " /d /c call " + " ".join('"%s"' % a if re.search(r"[^\w.:\\/-]", a) else a for a in argv)
 
 
-def tool(name):
-    """What the agent calls the tool that the hook is for. Claude Code's other one on Windows, Bash (Git Bash), is left alone."""
-    return "PowerShell" if system.WINDOWS and name == "claude" else "Bash"
+def tools(name):
+    """What the agent calls the tools that the hook is for. Claude Code has two on Windows, or only one of them: Bash is Git Bash there."""
+    return ("PowerShell", "Bash") if system.WINDOWS and name == "claude" else ("Bash",)
 
 
 def handler(name, depth):
@@ -85,7 +85,7 @@ def is_current(name, there, depth):
 def group(name, depth):
     # Claude Code calls a hook for "Bash" for its Monitor tool too, names the tool Bash there and ignores the changed command.
     # Only with Monitor in the matcher does the hook see which one it is, and says nothing about waiting.
-    return {"matcher": "Bash|Monitor" if tool(name) == "Bash" and name == "claude" else tool(name), "hooks": [handler(name, depth)]}
+    return {"matcher": "|".join(("Bash", "Monitor") + tools(name)[:-1]) if name == "claude" else "Bash", "hooks": [handler(name, depth)]}
 
 
 def _mark(h):
@@ -213,7 +213,7 @@ def _update_hook(text, name, path):
     if not is_current(name, _decode(text, start)[0], depth):        # (settings around it may differ)
         text = text[:start] + _dump(text, handler(name, depth), _indent_of(text, start)) + text[end:]
     at = _member(text, grp, "matcher")
-    if count == 1 and at is not None and _decode(text, at)[0] in ("Bash", "Bash|Monitor", "PowerShell"):     # (from another version or system)
+    if count == 1 and at is not None and _decode(text, at)[0] in ("Bash", "Bash|Monitor", "PowerShell", "Bash|Monitor|PowerShell"):     # (from another version or system)
         text = text[:at] + json.dumps(group(name, depth)["matcher"]) + text[_decode(text, at)[1]:]
     return text
 
@@ -343,10 +343,15 @@ def install(name, say=print):
 
 def renew():
     """After an upgrade that brought another Python, lib/python3.X in the hook's path is gone, and the hook lets every command
-    pass without a word. `loadcap init` writes such a hook anew; one whose script is there may belong to another installation."""
-    for name in AGENTS if not system.WINDOWS else ():       # (no Python version in the path there)
+    pass without a word. `loadcap init` writes such a hook anew; one whose script is there may belong to another installation.
+    (On Windows no Python version is in the path. There 0.6.1 and older left Claude Code's commands in Git Bash alone.)"""
+    for name in AGENTS:
         try:
             there = installed(name)
+            if system.WINDOWS:
+                if there and there["matcher"] == "PowerShell" and is_current(name, there["handler"], there["depth"]):
+                    install(name)
+                continue
             script = there and re.match(r"test -f (.+?) && ", str(there["handler"].get("command")))
             if script and not os.path.exists(shlex.split(script.group(1))[0]):
                 install(name)
@@ -364,8 +369,10 @@ def uninstall(name, say=print, quiet=False):
         if not quiet and not also:
             say("%s: no loadcap hook in %s (nothing to remove)" % (name, path))
         return "absent"
-    new = _remove_hook(old, path)
-    agents._backup(path, say)
+    new, there = _remove_hook(old, path), installed(name)
+    ours = is_current(name, there["handler"], there["depth"]) and there["matcher"] == group(name, 0)["matcher"]
+    if not ours or new is not None and new not in map(agents._raw, agents._backups(path)):       # (else nothing would be lost)
+        agents._backup(path, say)
     if new is None:
         os.remove(os.path.realpath(path))
         say("%s: removed %s (it held only the loadcap hook)" % (name, path))
@@ -377,4 +384,6 @@ def uninstall(name, say=print, quiet=False):
         behind = count - hi - 1 if count > 1 else len(json.loads(old)["hooks"]["PreToolUse"]) - gi - 1
         if name == "codex" and behind:
             say("codex: the hooks behind it have moved up, so Codex skips them until you trust them again (/hooks)")
+        agents.drop_same_backups(path, say)
+    agents.drop_empty(agents.config_dir(name), agents.config_dir(name))
     return "removed"

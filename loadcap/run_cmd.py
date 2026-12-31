@@ -54,7 +54,7 @@ class Run(object):
         self.ask = run_retry.Patient(self.api, args.quiet, self.limit)       # (never starts a coordinator: one that goes away is waited for)
         self.known = project_file.heavy(cmd, run_max_wait.here())
         self.named = bool(args.label or self.known)     # (else it is just the command line, which the public page doesn't show)
-        self.watches = bool(self.known) and project_file.watches(cmd, run_max_wait.here())
+        self.watches = project_file.watches(cmd, run_max_wait.here())
         self.label = args.label or (self.known[0] if self.known else shown(cmd))
         self.jid = self.lid = None      # the job and the lease
         self.sid = self.own = None      # the session, and the same if this run has opened it
@@ -291,7 +291,7 @@ class Run(object):
         self.note(sizes.line(lease))
         self.note(run_max_wait.back(lease))
         if self.watches:
-            self.note("loadcap run: in a terminal Vitest waits for changes and keeps its place in the queue until you quit it. "
+            self.note("loadcap run: this Vitest waits for changes when it is done, and keeps its place in the queue until you quit it. "
                       "To run the tests once, add --run (npm test -- --run)")
         return lease
 
@@ -411,7 +411,7 @@ class Run(object):
         self.oom_kills = run_endings.oom_kills()
         self.as_it_came()
         try:
-            self.proc = memory.popen(self.cmd, env)
+            self.proc = memory.popen(self.cmd, env, first=self.guard.naming(self.jid, service.url() if self.box is None else None, self.own))
         except (OSError, run_memory.CannotLimit) as e:
             raise NotRun(_not_started(self.cmd, e), end_reason="not_started", reason=why_not_started(self.cmd, e))
         # (only now: where a script protects the command from Ctrl-C, it has started that way. npm listens for it all the same. At once:
@@ -420,7 +420,7 @@ class Run(object):
         run_memory.goes_first(self.proc.pid)        # (at once: only what it starts from then on has it too)
         if self.box is None:
             run_endings.begun(self.jid, self.proc.pid)      # (at once: from here on this process may be killed)
-        self.guard.begin(self.proc.pid, self.jid, service.url() if self.box is None else None, self.own)
+        self.guard.begin(self.proc.pid)
         memory.follow = run_limits.Follow(memory, self.jid,
                                           tell=lambda word: self.api("POST", "/jobs/%s/memory-watch" % self.jid, {"state": word}, timeout=5))
         for s in self.early:

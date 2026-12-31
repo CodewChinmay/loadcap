@@ -3,7 +3,7 @@ import json
 import os
 import re
 
-from heavy_commands import _up
+from heavy_commands import _up, read_text
 from shell_line import ASSIGN, parse
 
 
@@ -248,8 +248,7 @@ def _codex_rules(cwd, queued=False):          # (all of them: has_rule() compare
                     yield Rule([None]).found("prefix_rules", "ask", path)
     for d in [base] + MANAGED["codex"] + [os.path.join(p, ".codex") for p in _rule_dirs(cwd)]:
         for path in glob.glob(os.path.join(glob.escape(d), "rules", "*.rules")):
-            with open(path, encoding="utf-8") as f:
-                patterns = _codex_patterns(f.read())
+            patterns = _codex_patterns(read_text(path))
             for words, text, decision in patterns:
                 decision = "prompt" if words == [None] else str(decision)
                 kind = {"forbidden": "deny", "prompt": "ask"}.get(decision, "allow")

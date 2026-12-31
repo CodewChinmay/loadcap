@@ -131,6 +131,7 @@ def lines(name, hook, cwd=None):
     """-> [words, ...] for the rules of agent `name`. hook: pre_tool_use.py as a module."""
     cwd, out = cwd or os.getcwd(), []
     commands, exe = _heavy_commands(hook, cwd), hook.find_loadcap() or "loadcap"
+    exe = hook.git_bash.call(exe) if hook.WINDOWS else exe
     # (`Bash(loadcap:*)` is only one word, and so doesn't say `loadcap run`. `Bash(/opt/homebrew/bin/*)` allows it without a word of it)
     alone = [r for r in hook.RULES[name](cwd) if len(r) == 1 and os.path.basename(str(r[0])) == "loadcap"
              or hook.misses(r, hook.quote(exe) + " run -- ", "")] if name == "claude" else []

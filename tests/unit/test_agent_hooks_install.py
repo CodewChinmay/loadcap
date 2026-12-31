@@ -34,7 +34,7 @@ def test_a_new_file_is_created_and_removed_again(home):
     g = json.loads(p.read_text())["hooks"]["PreToolUse"]
     assert len(g) == 1 and g[0]["matcher"] == "Bash" and g[0]["hooks"][0]["type"] == "command"
     assert agent_hooks.install("codex", **quiet) == "unchanged" and not backups(p)
-    assert agent_hooks.uninstall("codex", **quiet) == "removed" and not p.exists() and len(backups(p)) == 1
+    assert agent_hooks.uninstall("codex", **quiet) == "removed" and not p.parent.exists()        # (nothing in it was anybody else's)
     assert agent_hooks.uninstall("codex", **quiet) == "absent"
 
 

@@ -11,6 +11,7 @@ Fails open like pre_tool_use.py: any error means no output, and the command runs
 import pre_tool_use as hook     # (first: it makes the imports below cheap with Apple's Python)
 import agent_rules
 import heavy_programs
+from heavy_commands import read_text
 
 import glob
 import json
@@ -42,8 +43,7 @@ def _texts(cwd, *pattern):
     system = "/Library/Application Support/GeminiCli" if sys.platform == "darwin" else "/etc/gemini-cli"
     for d in [gemini_home(), system] + [os.path.join(p, ".gemini") for p in hook._rule_dirs(cwd)]:
         for path in glob.glob(os.path.join(glob.escape(d), *pattern)):
-            with open(path, encoding="utf-8") as f:
-                yield f.read()
+            yield read_text(path)
 
 
 def _toml_strings(text, key):

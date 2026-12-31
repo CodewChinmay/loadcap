@@ -1,7 +1,7 @@
 """What jobs report: state changes and progress, resume checks, relay drains and silent jobs."""
 import math
 
-from ..run_endings import DIRECT_REASON, RAN_OUT
+from ..run_endings import DIRECT_REASON, KILLED, RAN_OUT
 from . import nested
 from .base import ENDED
 from .config import (DRAIN_FRESH_S, END_REASONS, JOB_STATES, KAGGLE_FIRST_REPORT_S, NO_CHECKPOINT, OLDER_CHECKPOINT,
@@ -113,7 +113,10 @@ class ProgressMixin(object):
             again = st == "running" and not via_relay and not cloud and not (
                 b.get("pid") and j["pid"] and int(fnum(b["pid"], 0) or 0) == int(j["pid"]) and
                 j.get("pid_started") is not None and proc_started(j["pid"]) == j["pid_started"])
-            if st == "finished" and b.get("wrapper") and not via_relay and j["end_reason"] == "unknown" and \
+            # (or it was taken for one that had not started its command yet: its `loadcap run` was killed at the very moment when it did)
+            untold = j["end_reason"] == "unknown" or j["end_reason"] == "cancelled" and not j["pid"] and not j["cancel_requested"] and \
+                b.get("reason") == KILLED
+            if st == "finished" and b.get("wrapper") and not via_relay and untold and \
                     b.get("end_reason") in ("done", "failed", "stopped", "not_started"):
                 # how it ended was not known; now its `loadcap run` has said so after all, right when it ended
                 j = self._job_update(j, {"end_reason": b["end_reason"], "reason": text(b.get("reason"), 200) if b.get("reason") else None,

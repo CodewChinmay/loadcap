@@ -3,10 +3,36 @@ programs in heavy_programs.py. For the hook (pre_tool_use.py) and the shims (shi
 import json
 import os
 import re
+import stat
+import sys
 
 from heavy_programs import (ALL, COMPOSE_VALUED, ENDLESS, FILES_BEHIND, HEAVY, MAY_BE_SHORT, TURBO_VALUED, TYPE_CHECKERS, _after, _bun_test, _endless,
-                            _half, _program, _spelled, _sub, _vitest_watches, _watches, _words, never)
+                            _half, _program, _spelled, _sub, _vitest_watches, _watches, _words, never, usual)
 from shell_line import UNREADABLE, Pattern, Unsure, parse, without_variables
+
+
+# The files of a project may be written by somebody who wants this to hang or to fill the memory: before the user has agreed to anything
+# (the hook), and in `loadcap run` with nobody to end it. So a file has an end, and so has all that is done for one command: a large
+# workspace needs some hundred of these steps (each about 0.1 ms).
+MOST_TEXT, MOST_STEPS = 1 << 20, 20000
+_steps_left = [MOST_STEPS]
+
+
+def _spend(steps):
+    _steps_left[0] -= steps
+    if _steps_left[0] < 0:
+        raise Unsure("too much to look at")
+
+
+def read_text(path):
+    """A file that may come with a project. Raises Unsure for one without an end (a link to /dev/zero), a pipe that nobody writes to,
+    or a huge one, and FileNotFoundError."""
+    with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)), encoding="utf-8") as f:
+        text = f.read(MOST_TEXT + 1) if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else None
+    if text is None or len(text) > MOST_TEXT:
+        raise Unsure("not a file of the usual kind")
+    _spend(1 + len(text) // 5000)
+    return text
 
 
 class RunsOn(Unsure):
@@ -179,14 +205,14 @@ def _waits_for_somebody(words):
     return any(re.match(r"PWDEBUG=(?!0?$)", w) for w in words)
 
 
-def _runs_on(words):
+def _runs_on(words, cwd):
     """Does this command of a package script start a server or a watcher, which runs until somebody ends it?"""
     argv = unwrap(words)
     if not argv:
         return False
     prog = _program(argv[0])
     args = _spelled(prog, argv[1:])
-    if prog in SERVERS or (prog == "vite" and not _sub(args, "build", "optimize")) or (prog == "vitest" and _vitest_watches(args)):
+    if prog in SERVERS or (prog == "vite" and not _sub(args, "build", "optimize")) or (prog == "vitest" and _vitest_watches(args, cwd)):
         return True
     if prog == "webpack-bundle-analyzer":
         return not {"static", "json"} & {w for a in args for w in a.split("=")}
@@ -207,7 +233,7 @@ def _runs_on(words):
         return True
     if prog in PM_EXEC or prog in ("turbo", "nx", "lerna", "composer"):
         args = _behind_run(args)
-    if prog in PM_EXEC and args and args[0][:1] != "-" and _runs_on(args):      # (`bun run vite`)
+    if prog in PM_EXEC and args and args[0][:1] != "-" and _runs_on(args, cwd):      # (`bun run vite`)
         return True
     if prog in TASKS and any(_endless(a) for a in _words(args, ("-C", "-f"))[1 if prog == "mise" else 0:]):
         return True
@@ -223,6 +249,7 @@ def _behind_run(args):
 def _script_commands(script, extra=()):
     """The words of each command in a package script. extra: words from the command line, which go to the last one."""
     out = []
+    _spend(1 + len(script) // 50)
     for c in parse(script):
         words = [w.text for w in c.words]
         if _waits_for_somebody(words):
@@ -231,13 +258,16 @@ def _script_commands(script, extra=()):
     return out[:-1] + [out[-1] + list(extra)] if out else out
 
 
-def _steps(script, cwd, depth, extra=()):
-    """(what heavy() says about each command of a package script that is heavy, does the script surely end?)"""
+def _steps(script, cwd, depth, extra=(), trusted=False):
+    """(what heavy() says about each command of a package script that is heavy, does the script surely end?) trusted: its name says so."""
     hits, ends = [], True
     for words in _script_commands(script, extra):
-        if _runs_on(words):
+        if words[:1] == ["cd"] and len(words) == 2 and cwd is not None and os.path.isdir(os.path.join(cwd, words[1])):
+            cwd = os.path.normpath(os.path.join(cwd, words[1]))         # (`cd web && npm run build`)
+            continue
+        if _runs_on(words, cwd):
             raise RunsOn()
-        hit = heavy(words, cwd, depth + 1)
+        hit = heavy(words, cwd, depth + 1, trusted)
         if hit:
             hits.append(hit)
         # What comes before a build has to end, or nobody would ever get the build. What comes after it may be a server
@@ -267,6 +297,8 @@ def _ends(words, cwd, depth):
     if prog == "composer" and depth <= 3:
         name, commands = _composer_script(args, cwd) or ("", "")
         return bool(name) and (_trusted(name) or all(_ends(w, cwd, depth + 1) for w in _script_commands(commands)))
+    if prog in RECIPES and depth <= 3:
+        return _recipe(prog, args, cwd, depth + 1)[1]
     if prog not in PM_EXEC or depth > 3:
         return prog in ENDS or prog in ("jest", "vitest", "pytest", "svelte-check") + TYPE_CHECKERS       # (also `jest src/a`, which isn't heavy)
     args = _behind_run(args)
@@ -274,6 +306,29 @@ def _ends(words, cwd, depth):
     script = scripts.get(args[0]) if args else None
     # (a known server in it is no question here: heavy() has looked into it before and said RunsOn)
     return bool(script) and (_trusted(args[0]) or all(_ends(w, d, depth + 1) for w in _script_commands(script)))
+
+
+# In a script called `build` or `test` these take a moment. (ENDS has more of them, and `node -e "..."` is one too)
+MOMENT = {"exit", "test", "[", "export", "set", "unset", "sleep", "printf", "git", "find", "sed", "ln", "node-gyp-build", "husky", "publint"}
+
+
+def _unknown_work(words, cwd, depth):
+    """Does this command of a package script start something that nobody here knows: `node scripts/build.js`, `./build.sh`, `mocha`?"""
+    argv = unwrap(words)
+    if not argv or depth > 3:
+        return False
+    prog, args = _program(argv[0]), argv[1:]
+    if prog in RUN_ALL or prog in PM_EXEC:
+        name = (_behind_run(args) or [""])[0]
+        if prog == "bun" and re.search(r"\w\.[cm]?[jt]sx?$", name):
+            return True                     # (`bun run build.ts`)
+        started = _started_by(prog, args, cwd) if prog in RUN_ALL else _script_commands(_package_scripts(cwd)[1].get(name) or "")
+        return any(_unknown_work(w, cwd, depth + 1) for w in started or ())
+    if prog in SHELLS:
+        return bool(args) and not any(re.match(r"-[a-z]*c$", a) for a in args)
+    if prog in INTERPRETERS or prog.startswith("python"):
+        return "--test" in args or bool(_words(args)) and not {"-e", "--eval", "-p", "--print", "-c"} & set(args)
+    return prog not in ENDS and argv[0] not in MOMENT and prog not in BUNDLERS and prog not in HEAVY and prog not in ENDS_WITH and prog != "composer"
 
 
 def _up(folder):
@@ -286,8 +341,7 @@ def _up(folder):
 
 def _package_json(folder):
     try:
-        with open(os.path.join(folder, "package.json"), encoding="utf-8") as f:
-            return json.load(f)
+        return json.loads(read_text(os.path.join(folder, "package.json")))
     except FileNotFoundError:
         return None
 
@@ -316,8 +370,8 @@ def _workspace(cwd):
     """(folder, patterns) of the workspace around cwd, or None."""
     for d in _up(cwd):
         try:
-            with open(os.path.join(d, "pnpm-workspace.yaml"), encoding="utf-8") as f:
-                block = re.search(r"^packages:[ \t]*\n((?:[ \t]*(?:-.*|#.*)?(?:\n|$))+)", f.read(), re.M)
+            text = read_text(os.path.join(d, "pnpm-workspace.yaml"))
+            block = re.search(r"^packages:[ \t]*\n((?:[ \t]*(?:-.*|#.*)?(?:\n|$))+)", text, re.M)
             return d, re.findall(r"^[ \t]*-[ \t]*['\"]?([^'\"#\s]+)", block.group(1) if block else "", re.M)
         except FileNotFoundError:
             found = (_package_json(d) or {}).get("workspaces")
@@ -335,15 +389,28 @@ def _npm_child(folder, cwd, selector, from_root):
     return bool(parent) and not child.startswith(".") and parent in (re.sub(r"/+", "/", selector.rstrip("/")), from_root)
 
 
+def _folders(root, pattern):
+    """The folders with a package.json that a pattern of the workspace names, one level after another. (glob.glob() for the whole of
+    `*/../*/../*`, or of `*/*/*` where a link leads back, can go on for ever.)"""
+    import glob
+    found = [root]
+    for part in os.path.normpath(pattern).split(os.sep) + ["package.json"]:
+        some = []
+        for d in found:
+            some += glob.glob(os.path.join(glob.escape(d), part))
+            _spend(1 + len(some) // 100)
+        found = some
+    return map(os.path.dirname, found)
+
+
 def _chosen(prog, names, cwd):
     """(folder, scripts) of the packages with these names, folders or simple patterns (names None: of all), or None when
     that can't be said for sure."""
     import fnmatch
-    import glob
     root, patterns = _workspace(cwd) or (None, ())
     if not patterns or any("**" in p for p in patterns if p[:1] != "!"):        # (`**` could mean to search node_modules)
         return None
-    found = [os.path.dirname(f) for p in patterns if p[:1] != "!" for f in glob.glob(os.path.join(glob.escape(root), p, "package.json"))]
+    found = [f for p in patterns if p[:1] != "!" for f in _folders(root, p)]
     found = sorted({os.path.normpath(f) for f in found if not any(
         fnmatch.fnmatchcase(os.path.relpath(f, root).replace(os.sep, "/"), p[1:]) for p in patterns if p[:1] == "!")})
     if len(found) > MOST_PACKAGES:
@@ -466,11 +533,15 @@ def _package_script(argv, cwd, depth):
     try:
         for d, scripts in packages:
             if scripts.get(name):
-                more, ends = _steps(scripts[name], d, depth, extra)
+                more, ends = _steps(scripts[name], d, depth, extra, _trusted(name))
                 before, after = _around(scripts, name, d, depth)
                 if not (after and ends) and not _trusted(name):
                     return None
-                hits.append(_largest(name, more + before))
+                hit = _largest(name, more + before)
+                if not hit and name in ("build", "test") and not extra and any(
+                        _unknown_work(w, d, depth) for w in _script_commands(scripts[name])):
+                    hit = (name,) + usual("npm run build") + MAY_BE_SHORT       # (a guess by its name: a quick one starts at once)
+                hits.append(hit)
     except RunsOn:
         if depth:
             raise                           # (the script that runs this one must not be queued either)
@@ -519,15 +590,16 @@ def _started_by(prog, args, cwd):
 RUN_ALL = {"run-s", "run-p", "npm-run-all", "npm-run-all2", "concurrently"}
 
 
-def _run_all(prog, args, cwd, depth):
-    """Several scripts one after another or at once. Heavy when one is and all of them surely end."""
+def _run_all(prog, args, cwd, depth, trusted=False):
+    """Several scripts one after another or at once. Heavy when one is and all of them surely end, or when the script around them
+    is trusted to: `"build": "run-s db:migrate build:next"` is `npm run db:migrate && npm run build:next`."""
     if cwd is None or depth > 3 or (prog == "concurrently" and {"-k", "--kill-others"} & set(args)):
         return None                         # (-k: it ends when the first one does, `concurrently -k -s first "vite preview" "playwright test"`)
     started, hits = _started_by(prog, args, cwd), []
     for words in started or ():
-        if _runs_on(words):
+        if _runs_on(words, cwd):
             raise RunsOn()
-        hits.append(heavy(words, cwd, depth + 1) or (None if _ends(words, cwd, depth + 1) else False))
+        hits.append(heavy(words, cwd, depth + 1) or (None if trusted or _ends(words, cwd, depth + 1) else False))
     return None if False in hits else _largest(prog, [h for h in hits if h])
 
 
@@ -535,11 +607,12 @@ def _deno_json(folder):
     """The deno.json or deno.jsonc of a folder. Both may have comments, and a comma behind the last entry."""
     for name in ("deno.json", "deno.jsonc"):
         try:
-            with open(os.path.join(folder, name), encoding="utf-8") as f:
-                text = re.sub(r'("(?:[^"\\]|\\.)*")|//[^\n]*|/\*.*?\*/', lambda m: m.group(1) or " ", f.read(), flags=re.S)
+            # (a text or comment without an end goes on to the end of the file: else every other quote would be tried up to there)
+            text = re.sub(r'("(?:\\.|[^"])*"?)|//[^\n]*|/\*.*?(?:\*/|\Z)', lambda m: m.group(1) or " ",
+                          read_text(os.path.join(folder, name)), flags=re.S)
         except FileNotFoundError:
             continue
-        return json.loads(re.sub(r'("(?:[^"\\]|\\.)*")|,(?=\s*[}\]])', lambda m: m.group(1) or "", text))
+        return json.loads(re.sub(r'("(?:\\.|[^"])*"?)|,(?=\s*[}\]])', lambda m: m.group(1) or "", text))
     return {}
 
 
@@ -566,7 +639,7 @@ def _deno(args, cwd, depth):
         return None
     name, d, command, before = found
     try:
-        if any(_runs_on(w) for w in before):
+        if any(_runs_on(w, d) for w in before):
             raise RunsOn()
         first = [heavy(w, d, depth + 1) for w in before]
         hits, ends = _steps(command, d, depth, args[2:])
@@ -588,8 +661,7 @@ def _composer_script(args, cwd):
     """(name, its commands as one shell line) of `composer test` and `composer run test`, or None. Words behind the name go to each command."""
     args = _skip_options(_behind_run(_skip_options(args, COMPOSER)), COMPOSER)
     try:
-        with open(os.path.join(cwd, "composer.json"), encoding="utf-8") as f:
-            script = (json.load(f).get("scripts") or {}).get(args[0]) if args else None
+        script = (json.loads(read_text(os.path.join(cwd, "composer.json"))).get("scripts") or {}).get(args[0]) if args else None
     except FileNotFoundError:
         return None
     if not script:
@@ -623,6 +695,40 @@ def _composer(args, cwd, depth):
     return _largest("composer " + found[0], hits) if ends or _trusted(found[0]) else None
 
 
+RECIPES = ("make", "gmake", "just")
+CHECKS = {"check", "ci", "lint", "verify"}      # names of targets that end too, as `make test` does (see _trusted)
+
+
+def _recipe(prog, args, cwd, depth):
+    """(what heavy() says about `make test` or `just build`, does it surely end?), from the lines of the target and of all that it
+    depends on. As with a package script, something after the heavy part that may run for ever keeps all of it out."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import recipes                          # (only now: most commands need none of it)
+    if not depth:
+        recipes.reads = 0
+        recipes.files.clear()
+    found = recipes.read(prog, args, cwd) if cwd is not None and depth <= 3 else None
+    if not found:
+        return None, False
+    label, names, lines, at_once = found
+    if any("loadcap" in (line or "") for _, line in lines):
+        return None, False                  # (it takes its places in the queue itself)
+    hits, ends = [], True
+    for folder, line in lines:
+        try:
+            more, end = _steps(line, folder, depth) if line is not None else ([], False)
+        except RunsOn:
+            raise
+        except UNREADABLE:
+            more, end = [], False
+        hits += more
+        ends = end if more else ends and end
+    ends = ends or bool(names) and all(_trusted(n) or CHECKS & set(re.split(r"[:_.-]+", n)) and not _endless(n) for n in names)
+    return _largest(label, hits, ALL if at_once is None else at_once) if ends else None, ends
+
+
 def _around(scripts, name, cwd, depth):
     """(what is heavy in the script that npm runs before this one, does the one after it end?) As in _steps(): the one before
     has to end, unless it is a server."""
@@ -636,9 +742,11 @@ def _around(scripts, name, cwd, depth):
     return steps("pre" + name)[0], steps("post" + name)[1]
 
 
-def heavy(argv, cwd, depth=0):
+def heavy(argv, cwd, depth=0, trusted=False):
     """(label, cores, GB) when argv is a heavy command, with MAY_BE_SHORT behind it for some, else None. The label never
-    quotes the arguments."""
+    quotes the arguments. trusted: it stands in a package script that _trusted() knows."""
+    if not depth:
+        _steps_left[0] = MOST_STEPS
     if (not depth and _timed(argv)) or _waits_for_somebody(argv):       # (inside a package script it only counts what runs)
         return None
     argv = unwrap(argv)
@@ -661,10 +769,19 @@ def heavy(argv, cwd, depth=0):
         return _composer(args, cwd, depth)
     if prog in RUN_ALL:
         try:
-            return _run_all(prog, args, cwd, depth)
+            return _run_all(prog, args, cwd, depth, trusted)
         except RunsOn:
             if depth:
                 raise
             return None
+    if prog == "vitest" and _vitest_watches(mine, cwd):
+        return None
     rule = HEAVY.get(prog)
-    return (rule(prog, mine) or None) if rule else None
+    hit = rule(prog, mine) or None if rule else None
+    if not hit and prog in RECIPES:         # (`make -j8 test` is heavy whatever is in the Makefile)
+        try:
+            hit = _recipe(prog, args, cwd, depth)[0]
+        except RunsOn:
+            if depth:
+                raise
+    return hit

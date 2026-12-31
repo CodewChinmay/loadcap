@@ -90,7 +90,8 @@ def test_the_table_is_matched_by_program_and_subcommand(cores, gb, lines):
     (2, 2, ["xargs -n1 ./a.sh", "xargs cp -P", "parallel ./a.sh ::: a b"]),
     # no number of workers for the whole command: the table counts
     (4, 4, ["pytest -n 0", "make -j" + "9" * 400]),
-    (6, 4, ["cargo nextest run -j 1", "go test -parallel 9 ./...",      # (tests at once, inside each package)
+    (4, 4, ["cargo nextest run -j 4 --build-jobs 4", "cargo nextest run --build-jobs=4 --test-threads 2", "cargo nextest run --build-jobs 1 -j4"]),
+    (6, 4, ["cargo nextest run -j 1", "cargo nextest run --build-jobs 2", "cargo nextest run -j num-cpus --build-jobs 2", "go test -parallel 9 ./...",      # (tests at once, inside each package)
             "bazel build --jobs=200 //..."]),                           # (for builds on other machines)
 ])
 def test_parallelism_in_the_command_sets_cpu(cores, gb, lines):

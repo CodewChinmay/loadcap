@@ -817,6 +817,18 @@ def test_vitest_that_watches_says_so_and_teaches_no_cores(loadcap_run, monkeypat
     assert not sys.modules["heavy_programs"].TERMINAL
 
 
+def test_an_old_vitest_watches_without_a_terminal_and_says_so(loadcap_run, monkeypatch, tmp_path):
+    in_a_terminal(monkeypatch, tmp_path, False)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    (tmp_path / "node_modules" / "vitest").mkdir(parents=True)
+    (tmp_path / "node_modules" / "vitest" / "package.json").write_text('{"version": "2.1.9"}')
+    vitest = stand_in(tmp_path / "vitest")
+    assert "add --run" in loadcap_run("--", *vitest)[2] and "add --run" not in loadcap_run("--", *vitest, "run")[2]
+    assert sys.modules["heavy_programs"].OLD_VITEST
+    (tmp_path / "vitest.config.ts").write_text("export default { test: { watch: false } }\n")
+    assert "add --run" not in loadcap_run("--", *vitest)[2]
+
+
 def test_what_does_not_watch_in_a_terminal_is_not_called_vitest(loadcap_run, monkeypatch, tmp_path):
     in_a_terminal(monkeypatch, tmp_path)
     (tmp_path / ".git").mkdir()
@@ -1089,14 +1101,15 @@ def test_an_older_loadcap_loses_nothing_to_sandboxed_runs(core, clock, monkeypat
 # ----------------------------------------------------------------------------------- what the hook asks before it queues
 def test_what_a_command_would_wait_for(core, clock):
     core.mac.update(cores=8)
+    shop = os.path.abspath("/w/shop")
     ahead = lambda cpu, ram, **kw: core.wait_ahead(dict({"cpu_cores": str(cpu), "ram_gb": str(ram)}, **kw))  # noqa: E731
     assert ahead(4, 4) == {"waits": False}
-    j = core.create_job({"session_id": core.sid, "backend": "mac", "label": "next build"})["job_id"]
+    j = core.create_job({"session_id": core.sid, "backend": "mac", "label": "next build", "cwd": shop})["job_id"]
     ask(core, job_id=j, cpu_cores=6, ram_gb=4)
     clock["now"] += 90
     assert ahead(2, 2) == {"waits": False}
     r = ahead(4, 4)
-    assert r["waits"] and r["ahead"] == 0 and r["holder"]["label"] == "next build" and "CPU cores" in r["reason"]
+    assert r["waits"] and r["ahead"] == 0 and r["holder"] == {"label": "next build", "for_s": 90, "cwd": shop} and "CPU cores" in r["reason"]
     ask(core, cpu_cores=4, ram_gb=4)
     first, rows = dict(core._guess_first), core.db.q("SELECT * FROM leases")
     r = ahead(1, 1, guessed=True)           # it would fit, but one is in front of it

@@ -90,7 +90,7 @@ def test_heavy_commands_get_a_prefix_and_nothing_else_changes(env, command, labe
     'pytest -m "slow and not gpu"', 'pytest -m "not slow or gpu"', 'pytest -m "not slow" tests/test_a.py', 'pytest -m "not slow" -k login',
     "pytest --unknown tests/x", "pytest --fixtures", "pytest $FILES",
     "vitest run src/a.test.ts", "vitest run -t login", "vitest watch", "vitest --watch", "vitest --ui", "vitest related src/a.ts", "vitest bench",
-    "vitest list", "vitest run --changed", "vitest run --project unit",
+    "vitest list", "vitest run --changed", "vitest run --project unit -t adds",
     "jest src/a.test.ts", "jest -t login", "jest --watch", "jest --watchAll", "jest --listTests", "jest --findRelatedTests a.ts", "jest -o",
     "jest --testNamePattern=login", "tsc --watch", "tsc -w", "tsc --init", "tsc a.ts", "tsc --version", "tsc -v", "tsc -b --clean", "tsc --showConfig",
     "make -j1", "make -n -j8", "docker ps", "docker run x", "docker compose up",
@@ -701,6 +701,18 @@ def test_it_says_what_a_command_waits_for(says, monkeypatch, env):
         assert says("cargo build") == (None, True), answers         # queued all the same
 
 
+@pytest.mark.parametrize("there, here, label, words", [
+    ("/w/shop-cart", "/w/shop-login", "cargo build", "'cargo build' in shop-cart has"),
+    ("/w/shop-cart/web", "/w/shop-login/web", "cargo build", "'cargo build' in shop-cart has"),
+    ("/w/shop", "/w/shop/web", "cargo build", "'cargo build' in shop has"),
+    ("/w/shop", "/w/shop", "cargo build", "'cargo build' has"), (None, "/w/shop", "cargo build", "'cargo build' has"),
+    ("/w/shop-cart", "/w/shop-login", "next build", "'next build' has")])
+def test_the_same_command_in_another_worktree_is_named_with_its_folder(monkeypatch, there, here, label, words):
+    monkeypatch.setattr(hook, "_get", lambda path, timeout: {"waits": True, "reason": "r", "ahead": 0, "holder": {"label": label, "for_s": 2, "cwd": there}})
+    monkeypatch.setattr(hook, "may_talk", lambda agent: True)
+    assert hook.waits_for("claude", ("cargo build", 4, 4), here) == "loadcap: this command may wait for its turn: %s run for 2 s." % words
+
+
 def test_a_command_that_may_pass_the_queue_is_not_said_to_wait(says, monkeypatch, env):
     monkeypatch.setattr(hook, "_get", lambda path, timeout: {"waits": True, "reason": "r", "ahead": 0, "holder": None})
     assert "may wait for its turn unless its last runs took only seconds: r." in says("pytest")[0]
@@ -1013,6 +1025,28 @@ def test_the_plugin_says_once_per_session_that_loadcap_is_missing(env, tmp_path,
     assert sorted(os.listdir(data)) == ["hint-s1", "hint-s2", "hint-s3"]
     monkeypatch.delenv("CLAUDE_PLUGIN_DATA")
     assert say("s5") is None                            # the hook of `loadcap agents install --hooks`
+
+
+@pytest.mark.parametrize("system, here, on_path, line", [
+    ("darwin", ("brew", "pipx", "uv"), False, "brew install ibrahem-al/tap/loadcap && loadcap init"),
+    ("linux", ("brew", "pipx", "uv"), True, "pipx install git+https://github.com/Ibrahem-al/loadcap && loadcap init"),
+    ("linux", ("uv",), False, "uv tool install git+https://github.com/Ibrahem-al/loadcap && ~/.local/bin/loadcap init"),
+    ("darwin", (), False, None)])
+def test_the_hint_has_the_line_to_paste(tmp_path, monkeypatch, system, here, on_path, line):
+    """One line instead of a round with the agent. Every part of it stands in the plugin's README too."""
+    monkeypatch.setattr(hook, "find_loadcap", lambda: None)
+    monkeypatch.setattr(hook, "may_talk", lambda agent: True)
+    monkeypatch.setattr(hook, "_installed_in", lambda: ["/nowhere"])
+    monkeypatch.setattr(sys, "platform", system)
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "data"))
+    for name in here:
+        program(tmp_path / "bin" / name, "#!/bin/sh\n")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path / "bin")] + [os.path.expanduser("~/.local/bin")] * on_path))
+    words = hook.hint("claude", {"session_id": "s1"})["systemMessage"]
+    assert words.endswith("run this in a terminal: `%s`. Or type /loadcap:setup and the agent helps you" % line if line else "To set it up, type /loadcap:setup")
+    if line:
+        with open(os.path.join(os.path.dirname(os.path.dirname(hook.__file__)), "README.md"), encoding="utf-8") as f:
+            assert "\n%s\n" % line.split(" && ")[0] in f.read()
 
 
 def test_a_rewritten_command_runs_through_a_real_coordinator(env, tmp_path, monkeypatch):

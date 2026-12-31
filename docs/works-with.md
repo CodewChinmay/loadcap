@@ -46,7 +46,7 @@ Claude Code, Codex and Gemini CLI have commands of their own, below. For the oth
 loadcap hook NAME --write
 ```
 
-It saves one file and says where. To undo it, delete what it names. It never writes over another file: if you have one already, `loadcap hook NAME --file` prints
+It saves one file and says where. To undo it, delete what it names (`loadcap agents uninstall --all` does that too, if the file is unchanged). It never writes over another file: if you have one already, `loadcap hook NAME --file` prints
 loadcap's, and you add its entry to yours.
 
 Then start a new session, let the agent run a heavy command *without* `loadcap run`, such as `cargo build`, and look for it in `loadcap status` meanwhile.

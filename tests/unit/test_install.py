@@ -195,6 +195,24 @@ def test_uninstall_names_the_files_that_loadcap_hook_saved(home, monkeypatch, ca
         assert ".copilot" not in text
 
 
+def test_uninstall_all_deletes_what_loadcap_hook_saved_unless_it_was_changed(home, monkeypatch, capsys):
+    for k in ("CLINE_DIR", "COPILOT_HOME", "KILO_CONFIG_DIR", "OPENCODE_CONFIG_DIR", "QWEN_HOME", "XDG_CONFIG_HOME"):
+        monkeypatch.delenv(k, raising=False)
+    others = shims.other_agents()
+    (home / ".config").mkdir()
+    (home / ".qwen").mkdir()
+    (home / ".qwen" / "settings.json").write_text("{}")
+    assert [others.write(n) for n in others.FILES] == [0] * len(others.FILES)
+    mine = home / ".cursor" / "hooks.json"
+    mine.write_text(mine.read_text() + "\n")
+    (home / ".cline" / "hooks" / "mine.sh").write_text("")
+    with pytest.raises(SystemExit):
+        cli.main(["agents", "uninstall", "--all"])
+    left = sorted(os.path.relpath(os.path.join(d, n), str(home)).replace(os.sep, "/") for d, dirs, names in os.walk(str(home)) for n in names + [x for x in dirs if not os.listdir(os.path.join(d, x))])
+    assert [n for n in left if "loadcap-home" not in n] == [".cline/hooks/mine.sh", ".config", ".cursor/hooks.json", ".qwen/settings.json"]
+    assert "Delete what `loadcap hook` saved (if it has hooks of your own, only loadcap's): %s\n" % mine in capsys.readouterr().out
+
+
 def test_what_a_running_coordinator_uses_is_not_deleted(home, monkeypatch):
     """`loadcap serve` in another terminal: it went on without its database, and later runs hung for a minute."""
     data, said = home / "lc", []

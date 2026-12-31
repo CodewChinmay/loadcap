@@ -330,6 +330,8 @@ def cmd_sizes(args):
         return 0
     if args.action in ("on", "off"):
         api("PUT", "/settings", {"learn_sizes": args.action == "on"})
+        if args.action == "on" and not args.json:
+            print("learning is on: `loadcap run` without --cpu/--ram asks for what the command used before")
     from . import top
     st = api("GET", "/sizes")
     folders = top.folders([{"id": i, "cwd": s.get("cwd")} for i, s in enumerate(st["sizes"])])
@@ -608,13 +610,18 @@ def cmd_agents(args):
         return _agent_hooks(names, "install") if args.hooks else 0
     if not args.hooks:          # with --hooks: only the hooks go, the rules stay
         agents.uninstall(names, cursor_dir=args.cursor)
+    if args.all:
+        for path in shims.other_agents().remove():
+            print("removed %s (saved by `loadcap hook`)" % path)
+    if not args.hooks:
         for line in filter(None, (shims.left(), args.all and shims.other_agents().left())):
             print(line)
     return _agent_hooks(names, "uninstall", quiet=not args.hooks)
 
 
-def _agent_hooks(names, action, quiet=False):
-    from . import agent_hooks
+def _agent_hooks(names, action, quiet=False, asked=False):
+    """asked: after the question of `loadcap init`, which has named the files, and whose check at the end says what is left to do."""
+    from . import agent_hooks, init_asks
     rc, done = 0, []
     for n in names:
         if n not in agent_hooks.AGENTS:
@@ -625,14 +632,16 @@ def _agent_hooks(names, action, quiet=False):
             continue
         try:
             if action == "install":
-                agent_hooks.install(n)
+                agent_hooks.install(n, say=init_asks.after_yes if asked else print)
                 done.append(n)
             else:
                 agent_hooks.uninstall(n, quiet=quiet)
         except agent_hooks.HookFileError as e:
             print("%s: hook not changed: %s" % (n, e), file=sys.stderr)
             rc = 1
-    if "codex" in done:
+    if asked and service.has_service():
+        return rc
+    if "codex" in done and not asked:
         from . import check
         trust = check.codex_trust_now()
         if trust == "off":
@@ -640,9 +649,10 @@ def _agent_hooks(names, action, quiet=False):
         elif trust != "trusted":        # (a hook that has not changed is still trusted)
             print("codex: the next time you start Codex it asks to review the hook: trust it (also under /hooks,\n"
                   "  or in the desktop app: Settings > Hooks). Until then Codex skips it.")
+    if "codex" in done:
         print("codex: in Codex's default sandbox, commands queue only while the coordinator runs: loadcap start (after an upgrade, first\n"
               "  loadcap shutdown)")
-    if "claude" in done:
+    if "claude" in done and not asked:
         print("claude: the hook works in new sessions; /hooks lists it")
     return rc
 
@@ -689,10 +699,13 @@ def cmd_init(args):
         names = init_asks.ask()
         hooks, t0 = bool(names), t0 + time.time() - asked       # (the time to think is not ours)
     if names:
-        agents.install(names)
-        if hooks and _agent_hooks(names, "install"):
+        said_yes = not args.agents
+        agents.install(names, say=init_asks.after_yes if said_yes else print)
+        if hooks and _agent_hooks(names, "install", asked=said_yes):
             print("\nThe agents' hook is not set up: see above. loadcap itself is.", file=sys.stderr)
             return 1
+        if said_yes:
+            print("%s: set up" % init_asks.called(names))
     elif ok and (found or not agents.detected()):       # (else all that are here have it)
         print("Agents use loadcap when their instructions say so. To add a short block of rules (`loadcap agents show`")
         print("prints it; a backup of each file is written first):")
@@ -841,7 +854,7 @@ def build_parser():
                       help="wait until this much disk space is free on the volume of this folder, next to what running jobs asked "
                            "for. A check before the command starts, not a limit on what it writes. Can't be checked: exit code %d"
                            % run_max_wait.EX_NO_QUEUE)
-    rare.add_argument("--est", type=_amount("--est"), default=10.0, metavar="MINUTES", help="expected minutes (default 10)")
+    rare.add_argument("--est", type=_amount("--est"), metavar="MINUTES", help="how long it will take, for whoever looks at the queue")
 
     r.add_argument("--priority", type=int, default=2, choices=(1, 2, 3),
                    help="1 = someone is waiting, 2 = normal, 3 = background")
@@ -1046,6 +1059,9 @@ def main(argv=None):
         print("loadcap %s" % e, file=sys.stderr)
         sys.exit(2)
     except (OSError, http.client.HTTPException, json.JSONDecodeError) as e:     # (OSError: urllib's errors too)
+        if isinstance(e, BrokenPipeError) and args.fn is not cmd_run:       # (one from a request comes as a URLError)
+            system.reader_gone()
+            sys.exit(141)           # (128 + SIGPIPE, as a shell says it of other programs)
         gone = isinstance(e, FileNotFoundError) and e.filename is None     # (from os.getcwd())
         print("loadcap: %s" % ("the current folder has been deleted: cd to another one" if gone else connection_error_text(e)), file=sys.stderr)
         sys.exit(1)

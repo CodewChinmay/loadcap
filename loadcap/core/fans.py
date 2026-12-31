@@ -7,7 +7,7 @@ import psutil
 from .. import system
 from .config import (CPU_DUTY_FLOOR, CPU_RECOVER_STEP, FAN_PRESETS, HEAT_ATLIMIT_S, HEAT_COOL_STEP_S,
     HEAT_DUTY, HEAT_LIMIT_OVER_MIN_RPM, HEAT_MARGIN_RPM, HEAT_MIN_MARGIN_RPM, HEAT_NODATA_S, HEAT_OVER_S, HEAT_PAUSE_S, HEAT_RESUME_S,
-    HEAT_STALE_S, HEAT_STEP_S, LOCAL, LOG, LOW_HOLD_S, NO_JOBS_CAP, THE_MACHINE)
+    HEAT_STALE_S, HEAT_STEP_S, LOCAL, LOG, LOW_HOLD_S, NO_JOBS_CAP, RATE_HOLD_S, THE_MACHINE)
 from .procs import group_members, now, one_look
 from .real_use import cpu_times, spent
 from .validate import (ApiError, fnum)
@@ -267,7 +267,9 @@ class FansMixin(object):
         machine (system.limit_cpu). Whatever other programs leave of the cap is divided among the jobs, every second:
         one that uses less than an equal share gets what it uses and some room, the others divide the rest. So
         together they cannot go over the cap, also when one of them suddenly wants more. jobs_limit: the target for the jobs
-        alone, where what other programs use plays no part."""
+        alone, where what other programs use plays no part.
+        A limit is written as seldom as possible, because Windows starts counting afresh each time: written every second, 40 % let 46 %
+        through, and five times a second 88 % (measured on GitHub's computers, December 2026; left alone 40 %)."""
         c, m = self.cpu_cap, self._cpu_cap
         cores = max(1, int(self.mac.get("cores") or os.cpu_count() or 1))
         jobs, most = {}, {}                     # most: jobs with a limit of their own (--max-cpu), in percent of the machine
@@ -300,6 +302,7 @@ class FansMixin(object):
                     except OSError as e:
                         LOG.warning("CPU limit of group %d: %s", g, e)
             m.pop("last", None)
+            m.pop("others", None)
             if c["action"] != stuck or c["active"] and not stuck:
                 c.update(NOT_SLOWED, active=bool(stuck), action=stuck)
                 self.changed()
@@ -309,16 +312,17 @@ class FansMixin(object):
         busy_s, last, new = system.machine_cpu_seconds(), m.get("last"), [g for g in jobs if self._rates[g]["cpu_s"] is None]
         for g in new:
             self._rates[g]["cpu_s"] = jobs[g]
-        used, total, others = {}, float(self.mac.get("cpu_pct") or 0.0), last[2] if last else 0.0
+        used, total = {}, float(self.mac.get("cpu_pct") or 0.0)
         if last and t - last[0] >= 0.2:
             full_s = (t - last[0]) * cores / 100.0          # CPU seconds in one percent of the machine
             total = min(100.0, (busy_s - last[1]) / full_s)
             used = {g: min(100.0, (jobs[g] - self._rates[g]["cpu_s"]) / full_s) for g in jobs if g not in new}
             if not new:                         # (what a new one has used so far is not known)
-                others = max(total - sum(used.values()), 0.7 * others)      # (up at once, down slowly)
+                m["others"] = [x for x in m.get("others", ()) if t - x[0] < RATE_HOLD_S] + [(t, total - sum(used.values()))]
         elif last:
             return
-        m["last"] = (t, busy_s, others)
+        m["last"] = (t, busy_s)
+        others = max([x[1] for x in m.get("others", ())] + [0.0])       # (their most in the last seconds: it varies all the time)
         for g in jobs:
             self._rates[g]["cpu_s"] = jobs[g]
         ctrl = min(total, sum(used.values()))
@@ -335,11 +339,13 @@ class FansMixin(object):
         if jobs and self._watchdog_sync():      # (first who lifts them if this process goes)
             for g, share in shares.items():
                 share = min(most.get(g, 100.0), share + rest / len(jobs))
-                # (up only from half a percent on; down always: together they must not go over the cap)
-                if self._rates[g]["pct"] is None or not 0 <= share - self._rates[g]["pct"] <= 0.5:
+                r, up = self._rates[g], share - (self._rates[g]["pct"] or 0.0)
+                # (down at once, but for half a percent of all together. Up a little: only now and then)
+                if r["pct"] is None or r["pct"] > most.get(g, 100.0) or up < -0.5 / len(jobs) or \
+                        up > 0.5 and (up > 0.25 * r["pct"] or t - r.get("at", 0.0) >= RATE_HOLD_S):
                     try:
                         system.limit_cpu(g, share)
-                        self._rates[g]["pct"] = share
+                        r.update(pct=share, at=t)
                     except OSError as e:
                         failed = str(e)
         elif jobs:

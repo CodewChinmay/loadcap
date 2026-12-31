@@ -33,17 +33,23 @@ function hashHue(s) {
   h ^= h >>> 16; h = Math.imul(h, 0x45d9f3b) >>> 0; h ^= h >>> 16;
   return (h >>> 0) % 6;
 }
-// Two sessions never share a hue while there are free ones: oldest first, each gets its hashed hue or the next free one, so the colours are the same in both builds.
+// Two names never share a hue while there are free ones: oldest first, each gets its hashed hue or the next free one, so the colours are the same in both builds.
+// Sessions of one name share theirs: every `loadcap run` is a session of its own, and "codex in shop" is one agent to the reader.
 const HUES = new WeakMap();
 function hueMap(sessions) {
   const list = arr(sessions);
   if (HUES.has(list)) return HUES.get(list);
   const m = new Map();
-  const used = new Set();
+  const used = new Set(), named = new Map();
   [...list].filter((x) => x && x.id != null).sort((a, b) => (a.created_at ?? 0) - (b.created_at ?? 0) || String(a.id).localeCompare(String(b.id))).forEach((x) => {
-    let h = hashHue(txt(x.id));
-    if (used.size < 6) while (used.has(h)) h = (h + 1) % 6;
-    used.add(h); m.set(txt(x.id), h);
+    const name = txt(x.name) || txt(x.id);
+    let h = named.get(name);
+    if (h === undefined) {
+      h = hashHue(name);
+      if (used.size < 6) while (used.has(h)) h = (h + 1) % 6;
+      used.add(h); named.set(name, h);
+    }
+    m.set(txt(x.id), h);
   });
   if (Array.isArray(sessions)) HUES.set(sessions, m);
   return m;
@@ -129,7 +135,7 @@ export function leaseParts(l) {
   // (never in a snapshot: slots, {name: value} or names, and the disk space it asked for)
   if (!import.meta.env.VITE_PUBLIC && l.slots) p.push(...(Array.isArray(l.slots) ? l.slots : Object.keys(l.slots)).map((n) => `slot ${n}`));
   if (!import.meta.env.VITE_PUBLIC && isNum(l.disk_gb) && l.disk_gb > 0) p.push(`${gb(l.disk_gb)} disk`);
-  // est_minutes is the session's own estimate of the whole run, sent with the lease: say so
+  // est_minutes is the estimate of the whole run that somebody gave with the request: say so
   if (isNum(l.est_minutes) && l.est_minutes > 0) p.push(`est. ${duration(l.est_minutes * 60)} run`);
   return p;
 }

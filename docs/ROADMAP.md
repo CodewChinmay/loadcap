@@ -10,7 +10,7 @@ What is planned next. Nothing here has a date. The [open issues](https://github.
 
 ## More platforms and deployment targets
 
-- Windows beyond the [experimental first version](faq.md#does-it-run-on-windows): the queue inside Codex's sandbox, the hook for Git Bash,
+- Windows beyond the [experimental first version](faq.md#does-it-run-on-windows): the queue inside Codex's sandbox,
   `loadcap leftovers`, `loadcap awake`, pausing before sleep, relaunching jobs, the training client, and days of real use.
 - A relay that runs on other hosts than Vercel, such as a plain Node server.
 

@@ -10,7 +10,7 @@ loadcap chose itself is measured to choose the next one: a command held to the g
 import os
 import re
 
-from . import run_sizes
+from . import run_sizes, system
 
 OFF = "LOADCAP_WORKER_LIMITS"           # "0": never limit
 SET = "LOADCAP_WORKERS_SET"             # for the command: what loadcap set, "NAME=N NAME=N"
@@ -78,7 +78,10 @@ def _cargo_config_has(setting, cwd, env):
     """(Python 3.9 has no TOML parser.)"""
     folders = [os.path.join(d, ".cargo") for d in _up_from(cwd)]
     folders.append(env.get("CARGO_HOME") or os.path.join(os.path.expanduser("~"), ".cargo"))
-    return _in_a_file(r"^[^#\n]*" + setting, [os.path.join(d, name) for d in folders for name in ("config.toml", "config")])
+    # (only the first place in a line where the setting may be, \1: a line can name it a thousand times)
+    name, equals, value = setting.partition("=")
+    return _in_a_file(r"^(?=([^#\n]*?%s))\1%s" % (name + equals, value),
+                      [os.path.join(d, name) for d in folders for name in ("config.toml", "config")])
 
 
 def _up_from(folder):
@@ -93,9 +96,8 @@ def _in_a_file(line, paths):
     """Does one of these files have a line that matches?"""
     for path in paths:
         try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                if re.search(line, f.read(1 << 20), re.M):
-                    return True
+            if re.search(line, system.start_of(path), re.M):
+                return True
         except OSError:
             pass
     return False
@@ -106,7 +108,7 @@ def _limits_gradle(argv, cwd, env):
     if run_sizes.program(argv[0]) not in TOOLS["GRADLE_OPTS"] or any(GRADLE in w for w in argv):
         return False
     folders = [env.get("GRADLE_USER_HOME") or os.path.join(os.path.expanduser("~"), ".gradle")] + _up_from(cwd)[:-1]      # (not /)
-    return not _in_a_file(r"^\s*" + re.escape(GRADLE), [os.path.join(d, "gradle.properties") for d in folders])
+    return not _in_a_file(r"^[ \t]*" + re.escape(GRADLE), [os.path.join(d, "gradle.properties") for d in folders])
 
 
 def _builds_dotnet(argv):
@@ -119,8 +121,8 @@ def _cmake_generator(argv, cwd):
     if argv[1:2] != ["--build"] or len(argv) < 3:
         return ""
     try:
-        with open(os.path.join(cwd, argv[2], "CMakeCache.txt"), encoding="utf-8", errors="replace") as f:
-            return next((line.partition("=")[2].strip() for line in f if line.startswith("CMAKE_GENERATOR:INTERNAL=")), "")
+        m = re.search(r"^CMAKE_GENERATOR:INTERNAL=(.*)", system.start_of(os.path.join(cwd, argv[2], "CMakeCache.txt"), 1 << 24), re.M)
+        return m.group(1).strip() if m else ""
     except OSError:
         return ""
 

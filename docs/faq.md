@@ -8,6 +8,7 @@
 - **Where it runs:** [Linux](#does-it-run-on-linux) · [Windows](#does-it-run-on-windows) · [CI runners](#can-several-ci-runners-on-one-machine-share-it) ·
   [several people](#can-several-people-use-loadcap-on-one-mac-or-server)
 - **Is it for me:** [a lock file, `make -j4`, containers and others](#why-not-make--j4-nice-systemd-run-gnu-parallel-or-a-semaphore) ·
+  [sharing cores while builds run](#do-running-builds-share-the-cores-among-themselves) ·
   [can I trust the hook](#can-i-trust-the-hook) · [who makes it, and with AI?](#who-makes-it-and-is-it-written-by-ai)
 
 ## Trouble
@@ -32,7 +33,7 @@ Run `loadcap --version` first. If the command and the coordinator are both old, 
 - On Windows, `where.exe loadcap` lists the copies. The first one counts.
 - If you installed a Git tag such as `@v0.4.0`, pipx and uv keep that version when you ask them to upgrade.
   To follow the default branch, use the command for your installer.
-  To pin a newer release instead, add its tag at the end of the URL, for example `@v0.6.1`.
+  To pin a newer release instead, add its tag at the end of the URL, for example `@v0.6.2`.
 
   - pipx — `pipx install --force git+https://github.com/Ibrahem-al/loadcap`
   - uv — `uv tool install --force git+https://github.com/Ibrahem-al/loadcap`
@@ -83,7 +84,7 @@ Run `loadcap doctor`. It tries the queue and the hooks of Codex, Claude Code and
 
 - Codex skips the hook until you trust it, without a message.
 - The session was open before you installed the rules or the hook.
-- On Windows, Claude Code [runs its commands in Git Bash](agent-integration.md#on-windows), or the line isn't a simple one.
+- On Windows, the hook is from 0.6.1 or older and [leaves Claude Code's commands in Git Bash alone](agent-integration.md#on-windows), or the line isn't a simple one.
 - One of your permission rules [names the command](agent-integration.md#a-rule-that-keeps-a-command-out).
 - The hook [doesn't know the command](agent-integration.md#what-counts-as-heavy).
 
@@ -251,8 +252,8 @@ loadcap doctor
 loadcap run -- npm run build
 ```
 
-To keep it, run `loadcap init`: loadcap then starts at every login (an entry under Settings > Apps > Startup). It doesn't ask about your agents there;
-[one line sets up Codex and Claude Code](../README.md#how-agents-use-it).
+To keep it, run `loadcap init`: loadcap then starts at every login (an entry under Settings > Apps > Startup). It also asks whether to set up your
+agents. If it doesn't, as in Git Bash's own window, [one line does it for Codex and Claude Code](../README.md#how-agents-use-it).
 
 **Why experimental:** builds, the queue, pause, stop and limits were tried on one Windows 11 desktop and on GitHub's test machines. The hook ran in the real
 Codex CLI and Claude Code, but with a stand-in for the model. Not tried yet: a real model, the start after a restart of the
@@ -274,7 +275,7 @@ computer, a computer that really runs short of memory or goes to sleep, and week
 
 | | On Windows |
 |---|---|
-| The hook | Changes only [simple PowerShell lines](agent-integration.md#on-windows). Claude Code's commands in Git Bash, and those in [Codex's `elevated` and `mxc` sandboxes](agent-integration.md#codexs-sandbox-on-windows), don't queue. |
+| The hook | Changes only [simple PowerShell lines](agent-integration.md#on-windows), and in Claude Code also those for Git Bash. Commands in [Codex's `elevated` and `mxc` sandboxes](agent-integration.md#codexs-sandbox-on-windows) don't queue. |
 | Limits | Windows itself holds `loadcap cap`, `--max-cpu` and `--max-ram`. `--max-ram` counts [committed memory](run.md#a-hard-memory-limit), which can be much more than a program uses. For a running job it can't be changed. |
 | Stop, and the memory guard | End a job with exit code 143. It gets no chance to save. Stop does it at once. The guard goes by free memory, not by swap. It first asks, which a plain command doesn't notice, and ends the job 45 seconds later if memory is still short. |
 | Ctrl-C with npm and other `.cmd` programs | The program ends, then cmd.exe may ask `Terminate batch job (Y/N)?`. In cmd it does so without loadcap too, in PowerShell only with it. `loadcap run` waits until you answer. |
@@ -330,15 +331,26 @@ agents or terminals that don't know of each other, and the next one should wait 
 They combine: `loadcap run -- make -j4`. The table comes from the tools' own manuals; nothing was measured against loadcap.
 [Queues made for agents, tried](comparison.md)
 
+### Do running builds share the cores among themselves?
+
+No. loadcap decides when a build starts and, [if you name a number](run.md#workers-inside-a-command), how many workers it starts. To move cores from
+one running build to another, all of them need one [GNU make jobserver](https://www.gnu.org/software/make/manual/html_node/Job-Slots.html). We built that,
+measured it and left it out:
+
+- **Few tools take part:** Cargo, make, and [Ninja since 1.13](https://ninja-build.org/manual.html). Go, Xcode, npm tools and
+  pytest don't, nor do make and Ninja with a `-j` of their own.
+- **It is no wall:** each build starts its first compiler without asking, so three builds on two cores run three.
+- **It gains little** over a good number: see [workers](run.md#workers-inside-a-command).
+
 ### Can I trust the hook?
 
 It changes the command that your agent wrote, so look at what it does first: [examples and rules](agent-integration.md#what-the-hook-does).
 
 - It never approves or blocks a command. If it fails, or can't read a line with certainty, the line runs as the agent wrote it.
-- So it also **misses builds**: those in scripts, Makefiles and loops, and any command that
+- So it also **misses builds**: those in scripts and loops, in a Makefile or justfile that it can't read, and any command that
   [one of your permission rules names](agent-integration.md#a-rule-that-keeps-a-command-out). "Yes, and don't ask again" in Claude Code writes such a rule.
   `loadcap status` shows whether yours are in the queue.
-- On Windows it can't see rules that you give only as options, such as `--disallowedTools`. A command forbidden only there
+- It can't see rules that an app hands to Claude Code in another way than in files or options. A command forbidden only there
   [can run in its changed form](agent-integration.md#permission-prompts-timeouts). Put such a rule into the agent's settings.
 
 You can do without it: `loadcap agents install --codex --claude` adds only the rules that ask the agent to write

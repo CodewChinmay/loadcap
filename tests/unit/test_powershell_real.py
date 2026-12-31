@@ -188,7 +188,8 @@ def test_the_script_answers_claude_code_and_the_changed_line_runs(env, tools, co
     assert line.endswith(" -- cargo build 'a b' exit5") and "loadcap.exe" in line
     p = run_tree(["powershell", "-NoProfile", "-Command", line + "; exit $LASTEXITCODE"], env=e, cwd=str(tmp_path), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=60)
     assert (p.returncode, p.stdout.split()) == (5, [b"[build]", b"[a", b"b]", b"[exit5]"])
-    assert ask(tool_name="Bash") is None and ask(permission_mode="dontAsk") is None and ask(tool_input={"command": "cargo --version"}) is None
+    assert "loadcap.exe" not in ask(tool_name="Bash")["updatedInput"]["command"]        # (Git Bash gets a line of its own: test_git_bash_real.py)
+    assert ask(permission_mode="dontAsk") is None and ask(tool_input={"command": "cargo --version"}) is None
 
 
 def test_powershell_reads_a_quoted_text_as_it_was(tmp_path):

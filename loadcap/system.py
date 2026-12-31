@@ -11,6 +11,7 @@ import atexit
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -74,10 +75,10 @@ else:
             pass
         return tuple(out)
 
-    def start(cmd, env=None, own_group=True, fds=()):
-        """Start a command, by default as the leader of a new session and process group. fds: open files it gets too.
-        -> its Popen"""
-        return subprocess.Popen(cmd, env=env, start_new_session=own_group, pass_fds=fds, stdin=keyboard(own_group))
+    def start(cmd, env=None, own_group=True, fds=(), first=None):
+        """Start a command, by default as the leader of a new session and process group. fds: open files it gets too. first: called in
+        the new process before it is the command. -> its Popen"""
+        return subprocess.Popen(cmd, env=env, start_new_session=own_group, pass_fds=fds, stdin=keyboard(own_group), preexec_fn=first)
 
     def in_own_group(_proc):
         """Did start() manage to give it a group that the coordinator can reach?"""
@@ -211,11 +212,33 @@ else:
             sys.stdout.reconfigure(errors="backslashreplace")
 
 
+def reader_gone():
+    """Does nobody read our output any more, as after `loadcap agents show | head -1`? Then the rest goes nowhere, also what Python
+    itself writes at its end: it would complain about a broken pipe."""
+    try:
+        sys.stdout.flush()
+    except BrokenPipeError:
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nowhere, sys.stdout.fileno())
+        os.close(nowhere)
+        return True
+    except (AttributeError, OSError, ValueError):       # (no stdout, or a full disk: Python says that itself)
+        pass
+    return False
+
+
 def private_folder(path):
     """Make a folder for this user alone. Not with 0o700 on Windows: there Python 3.12.4 and newer then lets in only the owner and
     administrators, and what a program makes that runs as administrator belongs to the administrators. After that the same user could
     not open it from an ordinary terminal. (A folder in the user's own is private there anyway.)"""
     os.makedirs(path, 0o777 if WINDOWS else 0o700, exist_ok=True)
+
+
+def start_of(path, most=1 << 20):
+    """The text at the beginning of a file that comes with a project, "" for anything but a file: a link to /dev/zero has no end, and
+    nobody may ever write to a pipe. OSError when it isn't there."""
+    with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)), encoding="utf-8", errors="replace") as f:
+        return f.read(most) if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else ""
 
 
 def newline_of(path):

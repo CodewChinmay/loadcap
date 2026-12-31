@@ -55,9 +55,11 @@ import started_by  # noqa: E402
 from heavy_programs import _program  # noqa: E402,F401
 from permission_rules import Rule, _claude_rules, _rule_dirs, _same_prefix, _session, changed, fits, has_rule, pattern_rule, windows_names  # noqa: E402,F401
 from shell_line import without_variables  # noqa: E402,F401
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    import git_bash  # noqa: E402
 sys.path.pop(0)
 
-WINDOWS = os.name == "nt"
 # After one of these the PATH may differ from the one this hook sees.
 CHANGES_PATH = {"source", ".", "export", "eval", "conda", "mamba", "micromamba", "nvm", "workon", "module"}
 # Variables that would change loadcap itself (a Python program), not only the command behind it.
@@ -335,12 +337,13 @@ def front(exe, options, hit, st, rest="", rules=()):
 
 
 def quote(s):
-    return s if re.match(r"[A-Za-z0-9_./+-]+$", s) else "'" + s.replace("'", "'\"'\"'") + "'"
+    # (`C:/Users/me/.local/bin/loadcap` in Git Bash)
+    return s if re.match(r"([A-Za-z]:/)?[A-Za-z0-9_./+-]+$", s) else "'" + s.replace("'", "'\"'\"'") + "'"
 
 
-def _insertion(cmd, line, cwd, path_changed, agent, kept):
+def _insertion(cmd, line, cwd, path_changed, agent, kept, added=()):
     """(position, text to put after `--`, what to_queue() says) for one heavy command of a line, else None. kept: gets the
-    rules of the user that keep it out of the queue."""
+    rules of the user that keep it out of the queue. added: folders that the line has put in front of the PATH (Git Bash on Windows)."""
     words = cmd.words
     k = 1 if words and words[0].text == "time" else 0
     first = k
@@ -349,6 +352,14 @@ def _insertion(cmd, line, cwd, path_changed, agent, kept):
     if k >= len(words) or not (words[k].static or IN_HOME.match(words[k].text)):        # (`~/.cargo/bin/cargo build`)
         return None
     argv = [w.text for w in words[k:]]
+    kind = None
+    if WINDOWS:
+        # (`PATH=... cargo build`: looked up elsewhere)
+        moved = path_changed or any(w.text.startswith(("PATH=", "PATH+=")) for w in words[first:k])
+        kind = None if moved else git_bash.program(argv[0], cwd, added)
+        if not git_bash.takes(kind, words[k + 1:]):
+            return None
+        argv[0] = git_bash.short(argv[0])
     entry, label = listed(argv, cwd)
     forms = []                              # (a rule can name any of them: `npx next build`, `next build`, ...)
     forms.append(unwrap(argv, forms))
@@ -360,7 +371,7 @@ def _insertion(cmd, line, cwd, path_changed, agent, kept):
     names = [w.text.split("=")[0] for w in words[first:k]]
     if any(n.startswith(OURS_TOO) and not n.startswith("PYTHON") for n in names) or _waits_for_somebody(w.text for w in words[first:k]):
         return None
-    if not path_changed and "/" not in argv[0] and not {"PATH", "PATH+"} & set(names) and not _which(argv[0]):
+    if not kind and not path_changed and "/" not in argv[0] and not {"PATH", "PATH+"} & set(names) and not _which(argv[0]):
         return None                         # an alias, a shell function or a typo: loadcap could not run it
     # (...and `time CI=1 npx next build`, `CI=1 npx next build`)
     forms += [[w.text for w in words], [w.text for w in words[first:]]]
@@ -379,6 +390,8 @@ def _insertion(cmd, line, cwd, path_changed, agent, kept):
         # PYTHONPATH=src pytest: meant for the command, not for loadcap, which is a Python program too
         if not all(w.static for w in words[first:k]) or any(n.endswith("+") for n in names):
             return None                     # (`A+=x` adds to the shell's variable; for env it is a variable named `A+`)
+        if WINDOWS and not git_bash.takes("own", words[first:k] + words[k + 1:]):
+            return None                     # (env is a program of Git Bash)
         return words[first].start, "env ", hit
     return words[k].start, "", hit
 
@@ -392,11 +405,11 @@ def rewrite(command, cwd, agent, env=os.environ, options="", settings=None, kept
     session_in(cwd, env)
     kept = [] if kept is None else kept
     line, folder, cmds = command, cwd, parse(command)
-    path_changed, found, unread = False, [], []
+    path_changed, found, unread, added = False, [], [], []
     for c in cmds:
         name = c.words[0].text if c.words else ""
         try:
-            hit = _insertion(c, line, cwd, path_changed, agent, kept)
+            hit = _insertion(c, line, cwd, path_changed, agent, kept, added)
         except UNREADABLE:                  # (a package script with a loop, say: that command stays as it is, the others don't mind)
             hit = None
             unread.append(c.pipeline)
@@ -406,12 +419,15 @@ def rewrite(command, cwd, agent, env=os.environ, options="", settings=None, kept
             target = c.words[1] if len(c.words) == 2 else None
             at_home = target and not target.static and IN_HOME.match(target.text)          # (`cd ~/web && npm run build`)
             to = os.path.expanduser("~") + target.text[at_home.end(1):] if at_home else target.text if target and target.static else "-"
+            to = git_bash.folder(to) or "-" if WINDOWS else to
             cwd = os.path.normpath(os.path.join(cwd or "", to)) if to != "-" and (cwd or os.path.isabs(to)) else None
         elif name in ("pushd", "popd"):
             cwd = None
         elif name == "export" and any(w.text.startswith(OURS_TOO) for w in c.words[1:]):
             return None
-        path_changed = path_changed or name in CHANGES_PATH or name.startswith(("PATH=", "PATH+="))
+        venv = WINDOWS and git_bash.activated(c.words, cwd)
+        added = [venv] + added if venv else added
+        path_changed = path_changed or (name in CHANGES_PATH and not venv) or name.startswith(("PATH=", "PATH+="))
     pipelines = [c.pipeline for c, _ in found]
     pipelines += {c.pipeline for c in cmds if QUEUED.search(" ".join(w.text for w in c.words))} & set(pipelines)
     pipelines += set(unread) & set(pipelines)       # (it may have a lease of its own)
@@ -420,6 +436,7 @@ def rewrite(command, cwd, agent, env=os.environ, options="", settings=None, kept
     exe = find_loadcap()
     if not exe:
         raise NotInstalled()
+    exe = git_bash.call(exe) if WINDOWS else exe
     st = settings() if settings else settings_started()
     if not st:
         return None
@@ -512,7 +529,17 @@ def _ago(seconds):
     return "%d s" % seconds if seconds < 60 else "%d min" % (seconds // 60) if seconds < 7200 else "%d h" % (seconds // 3600)
 
 
-def waits_for(agent, hit):
+def _elsewhere(there, here):
+    """" in shop-login": the part of the holder's folder that differs from ours, as with worktrees. "" when it is the same folder."""
+    there, here = (os.path.normpath(p).split(os.sep) if isinstance(p, str) and os.path.isabs(p) else [] for p in (there, here))
+    if not there or not here or there == here:
+        return ""
+    same = next((i for i, (a, b) in enumerate(zip(there, here)) if a != b), min(len(there), len(here)))
+    name = "".join(c if c.isprintable() else " " for c in (there[same:] or there)[0 if there[same:] else -1])
+    return " in " + (name if len(name) <= 40 else name[:37] + "...") if name else ""
+
+
+def waits_for(agent, hit, cwd=None):
     """One line while the queue is busy: what this command waits for and how many are ahead. (Its own `loadcap run` says that
     too, but into the command's output: a person sees it late, and not at all behind `| tail`.) It may: this asks with a guess, and
     `loadcap run` can know from earlier runs that the command needs less, so that it starts at once. The command is queued with or without this line, so any error means: nothing is said."""
@@ -525,7 +552,9 @@ def waits_for(agent, hit):
         holder, more = r.get("holder"), int(r["ahead"])
         label = " ".join("".join(c if c.isprintable() else " " for c in str((holder or {}).get("label") or "a job")).split())
         label = label if len(label) <= 40 else label[:37] + "..."
-        why = "'%s' has run for %s" % (label, _ago(int(holder["for_s"]))) if holder else str(r["reason"])[:200]
+        # (two worktrees with the same build: "'npm run build' has run for 2 s" alone would sound as if it waited for itself)
+        where = _elsewhere(holder.get("cwd"), cwd) if holder and holder.get("label") == hit[0] else ""
+        why = "'%s'%s has run for %s" % (label, where, _ago(int(holder["for_s"]))) if holder else str(r["reason"])[:200]
         most = "up to " if "agents take turns" in str(r["reason"]) else ""      # (it may pass some of another agent's: core/order.py)
         ahead = ", and %s%d %s ahead in the queue" % (most, more, "job is" if more == 1 else "jobs are") if more else ""
         return "loadcap: this command may wait for its turn%s: %s%s." % (" unless its last runs took only seconds" if hit[3:] == MAY_BE_SHORT else "", why, ahead)
@@ -540,6 +569,19 @@ def not_running(agent, event, why):
     return {"systemMessage": NOT_RUNNING[why]}
 
 
+def install_line():
+    """The line of README.md that installs and starts loadcap with what is here, or None."""
+    at = os.environ.get("PATH", "").split(os.pathsep) + _installed_in()
+    pipx, uv, brew = ("pipx", "pipx install git+https://github.com/Ibrahem-al/loadcap"), \
+        ("uv", "uv tool install git+https://github.com/Ibrahem-al/loadcap"), ("brew", "brew install ibrahem-al/tap/loadcap")
+    for name, line in (brew, pipx, uv) if sys.platform == "darwin" else (pipx, uv, brew):
+        if _which(name, at):
+            # (both put it into ~/.local/bin, which a new computer doesn't have in PATH)
+            there = name == "brew" or os.path.expanduser("~/.local/bin") in at[:-len(_installed_in())]
+            return "%s && %s init" % (line, "loadcap" if there else "~/.local/bin/loadcap")
+    return None
+
+
 def hint(agent, event):
     """One line for the person (systemMessage: the model doesn't get it) when a heavy command runs and loadcap is not
     installed. At most once per session and three times in all: an empty file in the plugin's own data folder stands for
@@ -551,17 +593,18 @@ def hint(agent, event):
     if len([n for n in os.listdir(data) if n.startswith("hint-")]) >= 3:
         return None
     os.close(os.open(os.path.join(data, "hint-" + session), os.O_CREAT | os.O_EXCL))      # (there already: an error, so no output)
-    return {"systemMessage": "loadcap is not installed on this computer, so heavy commands don't wait for their turn. "
-                             "To set it up, type %sloadcap:setup" % ("$" if agent == "codex" else "/")}
+    line, ask = install_line(), "type %sloadcap:setup" % ("$" if agent == "codex" else "/")
+    return {"systemMessage": "loadcap is not installed on this computer, so heavy commands don't wait for their turn. To set it up, " +
+                             ("run this in a terminal: `%s`. Or %s and the agent helps you" % (line, ask) if line else ask)}
 
 
 def answer(agent, event):
     """The hook's answer to one PreToolUse event, or None for "no opinion"."""
     tool_input = event.get("tool_input")
-    # (Codex says Bash whatever the shell. Claude Code has two tools on Windows, and its Bash there, Git Bash, is left alone.
-    # Its Monitor is too: it ends the command after a time that Claude chose, and waiting would use that up)
-    tool = "PowerShell" if os.name == "nt" and agent == "claude" else "Bash"
-    if event.get("tool_name") != tool or not isinstance(tool_input, dict) or not isinstance(tool_input.get("command"), str):
+    # (Codex says Bash whatever the shell. Claude Code has two tools on Windows: PowerShell, and Bash, which is Git Bash there.
+    # Its Monitor is left alone: it ends the command after a time that Claude chose, and waiting would use that up)
+    tools = ("PowerShell", "Bash") if WINDOWS and agent == "claude" else ("Bash",)
+    if event.get("tool_name") not in tools or not isinstance(tool_input, dict) or not isinstance(tool_input.get("command"), str):
         return None
     if event.get("tool_target_is_remote") or event.get("review_only"):
         return None                         # (Codex) runs on another machine, or is only being reviewed
@@ -572,7 +615,7 @@ def answer(agent, event):
     import time
     kept, sizes, cwd, began = [], [], event.get("cwd") or None, time.time()
     try:
-        if os.name == "nt":
+        if WINDOWS and not (agent == "claude" and event["tool_name"] == "Bash"):
             import powershell_line
             new = powershell_line.rewrite(tool_input["command"], cwd, sys.modules[__name__], agent, sizes=sizes)
         else:
@@ -587,7 +630,7 @@ def answer(agent, event):
         return {"systemMessage": LEFT_ALONE[alone]} if told else None
     says = [kept_out(agent, cwd, kept)]
     if new and time.time() - began < 1.5:           # (else it is too busy to be asked again: respond() has 5 seconds)
-        says += [waits_for(agent, hit) for hit in sizes[:1]]
+        says += [waits_for(agent, hit, cwd) for hit in sizes[:1]]
     says = {"systemMessage": "\n".join(s for s in says if s)} if any(says) else {}
     if not new:
         return says or None

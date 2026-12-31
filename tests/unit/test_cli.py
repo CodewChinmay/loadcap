@@ -44,6 +44,24 @@ def test_version_flag(capsys):
     assert "loadcap " in capsys.readouterr().out
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no SIGPIPE")
+@pytest.mark.parametrize("unbuffered, code", [("", 0), ("1", 141)])         # (noticed at the end, or in the middle)
+def test_no_complaint_when_nobody_reads_the_rest(tmp_path, unbuffered, code):
+    """`loadcap agents show | head -1`"""
+    r, w = os.pipe()
+    os.close(r)
+    p = subprocess.run([sys.executable, "-m", "loadcap", "agents", "show"], stdout=w, stderr=subprocess.PIPE, timeout=60,
+                       env=dict(os.environ, HOME=str(tmp_path), PYTHONUNBUFFERED=unbuffered))
+    os.close(w)
+    assert (p.stderr, p.returncode) == (b"", code)
+
+
+def test_sizes_on_says_that_it_is_on(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "api", lambda method, path, body=None: {"on": True, "sizes": []})
+    assert run_cli("sizes", "on") == 0
+    assert capsys.readouterr().out.startswith("learning is on: ")
+
+
 def test_external_cap_reader(tmp_path):
     p = tmp_path / "cap.json"
     assert external_cap.read(str(p)) == (1.0, False)

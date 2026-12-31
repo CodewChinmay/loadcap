@@ -96,8 +96,10 @@ def _parallel_jobs(words):
     flags = WORKERS.get(prog, ())
     if set(ONE_WORKER.get(prog, ())) & set(words[1:]):
         return 1.0
-    if prog == "cargo" and "nextest" in words:          # (tests at once: the build before them uses every core)
-        return None
+    if prog == "cargo" and "nextest" in words:          # (-j: tests at once. The build before them uses every core, unless --build-jobs says less)
+        build, tests = (re.findall(r" (?:%s)[ =]?([1-9]\d{0,5})(?= )" % names, " %s " % " ".join(words))
+                        for names in ("--build-jobs", "-j|--jobs|--test-threads"))
+        return max(float(build[-1]), float(tests[-1])) if build and tests else None
     jobs = None
     for w, after in zip(words[1:], words[2:] + [""]):
         if w in flags:

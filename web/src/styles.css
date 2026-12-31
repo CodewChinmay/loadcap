@@ -558,7 +558,9 @@ td.job-label .small { white-space: normal; font-weight: 400; }
 }
 
 .nw { white-space: nowrap; }
-.job-open > .nw, .job-name .nw { display: inline-block; max-width: 100%; white-space: normal; word-break: break-all; }   /* one long word of a command must not widen the page */
+.job-open > .nw, .job-name .nw { display: inline-block; max-width: 100%; white-space: normal; word-break: break-all; }   /* a word must not widen the page */
+.long-word { white-space: normal; overflow-wrap: anywhere; }   /* breaks after its separators first (LongWord) */
+.session-meta > * { min-width: 0; }
 .seps { display: inline; }
 .publish-status { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
@@ -3535,3 +3537,10 @@ nav.chipnav .secnav-scroll, nav.chipnav .jump-scroll { position: relative; min-w
   .lim-job .btn-primary { align-self: flex-start; }
 }
 @media (max-width: 720px) { .lim-job .btn-primary { min-height: 44px; justify-content: center; } }
+/* phone: a job without a number to show has no line for it */
+@media (max-width: 640px) { table.jobs-compact td.cell-progress:has(> .progress-none) { display: none; } }
+/* phone: a waiting job has only the menu, so it stands beside the name and not in an empty row of its own */
+@media (max-width: 720px) {
+  .app:not(.is-readonly) #sec-queue .q-list > li.q-row.jrow.has-pos:not(:has(.ctl-main, .q-help)) { grid-template-areas: "title act" "info info" "prog prog" "meta meta" "mods mods"; }
+  .app:not(.is-readonly) #sec-queue .q-list > li.q-row.jrow.has-pos:not(:has(.ctl-main, .q-help)) > .jrow-act { width: auto; margin: -6px -7px 0 0; align-self: start; justify-self: end; }
+}
