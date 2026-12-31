@@ -1,0 +1,71 @@
+nested@1.0.0 
+├── @biomejs/biome@2.6.12
+├── @swc/core@1.16.32
+├── @swc/jest@0.2.39
+├── @types/jest@30.0.0
+├── eslint@10.17.0
+├── jest@30.5.2
+├── knip@6.59.0
+├── oxlint@1.100.0
+├── prettier@3.10.3
+├── stylelint-config-standard@41.1.0
+├── stylelint@18.3.0
+├── typescript-eslint@8.79.0
+├── typescript@6.0.3
+├── vite@8.4.6
+└── vitest@5.1.2
+
+Main checkout, no worktrees
+  eslint       23 files,   0 of them in worktrees  0 errors 
+  prettier     26 files,   0 of them in worktrees  (lists only files it would change)
+  tsc          20 files,   0 of them in worktrees  
+  jest         10 files,   0 of them in worktrees  
+  vitest       10 files,   0 of them in worktrees  
+  stylelint     1 files,   0 of them in worktrees  
+  knip          0 files,   0 of them in worktrees  (lists only files it calls unused)
+  oxlint       23 files
+  biome      exit code 0: Checked 28 files
+
+Main checkout, three worktrees in .claude/worktrees/, which .gitignore names
+  eslint       92 files,  69 of them in worktrees  92 errors Parsing error: No tsconfigRootDir was set, and multiple candidate TSConfigRootDirs are present:
+  prettier     26 files,   0 of them in worktrees  (lists only files it would change)
+  tsc          20 files,   0 of them in worktrees  
+  jest         40 files,  30 of them in worktrees  
+  vitest       40 files,  30 of them in worktrees  
+  stylelint     1 files,   0 of them in worktrees  
+  knip          0 files,   0 of them in worktrees  (lists only files it calls unused)
+  oxlint       23 files
+  biome      exit code 1: Found a nested root configuration, but there's already a root configuration.
+
+Inside .claude/worktrees/a
+  eslint       23 files,   0 of them in worktrees  0 errors 
+  prettier     26 files,   0 of them in worktrees  (lists only files it would change)
+  tsc          20 files,   0 of them in worktrees  
+  jest         10 files,   0 of them in worktrees  
+  vitest       10 files,   0 of them in worktrees  
+  stylelint     1 files,   0 of them in worktrees  
+  knip          0 files,   0 of them in worktrees  (lists only files it calls unused)
+  oxlint       23 files
+  biome      exit code 0: Checked 28 files
+
+Main checkout, three worktrees in .claude/worktrees/, .gitignore does not name them
+  eslint       92 files,  69 of them in worktrees  92 errors Parsing error: No tsconfigRootDir was set, and multiple candidate TSConfigRootDirs are present:
+  prettier    104 files,  78 of them in worktrees  (lists only files it would change)
+  tsc          20 files,   0 of them in worktrees  
+  jest         40 files,  30 of them in worktrees  
+  vitest       40 files,  30 of them in worktrees  
+  stylelint     1 files,   0 of them in worktrees  
+  knip          9 files,   9 of them in worktrees  (lists only files it calls unused)
+  oxlint       92 files
+  biome      exit code 1: Found a nested root configuration, but there's already a root configuration.
+
+Main checkout, three worktrees in worktrees/ (no dot), which .gitignore names
+  eslint       92 files,  69 of them in worktrees  92 errors Parsing error: No tsconfigRootDir was set, and multiple candidate TSConfigRootDirs are present:
+  prettier     26 files,   0 of them in worktrees  (lists only files it would change)
+  tsc          80 files,  60 of them in worktrees  
+  jest         40 files,  30 of them in worktrees  
+  vitest       40 files,  30 of them in worktrees  
+  stylelint     4 files,   3 of them in worktrees  
+  knip          0 files,   0 of them in worktrees  (lists only files it calls unused)
+  oxlint       23 files
+  biome      exit code 1: Found a nested root configuration, but there's already a root configuration.

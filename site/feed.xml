@@ -24,6 +24,14 @@
 <summary>What 16 subagents cost in memory, measured, and what to set: how many run at once, fewer build workers, and no builds or tests inside subagents.</summary>
 </entry>
 <entry>
+<title>ESLint, Jest and Vitest also check your agents’ worktrees</title>
+<id>https://ibrahem-al.github.io/loadcap/eslint-jest-git-worktrees/</id>
+<link href="https://ibrahem-al.github.io/loadcap/eslint-jest-git-worktrees/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Claude Code keeps its worktrees inside your repository, and .gitignore does not stop every tool. Which nine tools look inside, and the setting for each.</summary>
+</entry>
+<entry>
 <title>Four agents build at once: what really happens</title>
 <id>https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/</id>
 <link href="https://ibrahem-al.github.io/loadcap/four-agents-build-at-once/"/>
@@ -126,6 +134,14 @@
 <published>2026-12-30T00:00:00Z</published>
 <updated>2026-12-30T00:00:00Z</updated>
 <summary>We read the AGENTS.md and CLAUDE.md files of 150 popular repositories: what they say about single tests, full runs, workers and time limits, with links.</summary>
+ </entry>
+ <entry>
+<title>How much memory tsc and ESLint need in several worktrees</title>
+<id>https://ibrahem-al.github.io/loadcap/typescript-eslint-memory-worktrees/</id>
+<link href="https://ibrahem-al.github.io/loadcap/typescript-eslint-memory-worktrees/"/>
+<published>2026-12-30T00:00:00Z</published>
+<updated>2026-12-30T00:00:00Z</updated>
+<summary>Every worktree type-checks alone, so the memory adds up. Measured: TypeScript 6 and 7, a cache a new worktree can reuse, and an ESLint flag that can double it.</summary>
 </entry>
 <entry>
 <title>Tests fail with “address already in use” when two runs overlap</title>

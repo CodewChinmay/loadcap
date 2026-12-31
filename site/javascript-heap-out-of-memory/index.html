@@ -135,6 +135,8 @@
 <p>Version 7 is a native program. For our test file it used 324 MB where version 6.0 used 789 MB, so upgrading can be the fix. If version 7 itself uses too much, lower its number of type-checkers, which is 4 by default. Microsoft says that <a href="https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/">more of them cost more memory</a>:</p>
 <div class="code"><pre tabindex="0"><code>npx tsc --noEmit --checkers 1</code></pre></div>
 
+<p>With several worktrees or agents, each check needs this memory again: <a href="/loadcap/typescript-eslint-memory-worktrees/">what <code>tsc</code> and ESLint need, measured</a>.</p>
+
 <h2 id="next-build">next build</h2>
 <p>The first lines of the output say whether it runs Turbopack or webpack. For webpack, raise the heap. If it stops at <code>Collecting page data</code> or <code>Generating static pages</code>, see <a href="/loadcap/next-build-out-of-memory/">which setting helps in which step</a>. In both cases the official guide to <a href="https://nextjs.org/docs/app/guides/memory-usage">memory usage in Next.js</a> has the settings that reduce the work, such as turning off source maps. This prints memory figures during the build:</p>
 <div class="code"><pre tabindex="0"><code>npx next build --experimental-debug-memory-usage</code></pre></div>

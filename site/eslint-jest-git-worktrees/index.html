@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESLint, Jest and Vitest also check your agents’ worktrees</title>
+<meta name="description" content="Claude Code keeps its worktrees inside your repository, and .gitignore does not stop every tool. Which nine tools look inside, and the setting for each.">
+<link rel="canonical" href="https://ibrahem-al.github.io/loadcap/eslint-jest-git-worktrees/">
+<meta property="og:url" content="https://ibrahem-al.github.io/loadcap/eslint-jest-git-worktrees/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="loadcap">
+<meta property="og:title" content="ESLint, Jest and Vitest also check your agents’ worktrees">
+<meta property="og:description" content="Claude Code keeps its worktrees inside your repository, and .gitignore does not stop every tool. Which nine tools look inside, and the setting for each.">
+<meta property="og:image" content="https://ibrahem-al.github.io/loadcap/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Five builds started at once go over the memory limit; the same five taking turns stay under it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#00463c">
+<link rel="icon" href="/loadcap/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/loadcap/assets/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/loadcap/assets/site.css">
+<script src="/loadcap/assets/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "ESLint, Jest and Vitest also check your agents’ worktrees",
+  "description": "Claude Code keeps its worktrees inside your repository, and .gitignore does not stop every tool. Which nine tools look inside, and the setting for each.",
+  "url": "https://ibrahem-al.github.io/loadcap/eslint-jest-git-worktrees/",
+  "image": "https://ibrahem-al.github.io/loadcap/og.png",
+  "datePublished": "2026-12-30",
+  "dateModified": "2026-12-30",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "Ibrahem-al",
+    "url": "https://github.com/Ibrahem-al"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/loadcap/"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="var(--lease)" d="M2 13h9v9H2zM13 16h9v6h-9z"/><path fill="currentColor" d="M0 8h24v2.5H0z"/></svg>loadcap</a>
+  <nav aria-label="Main">
+    <a href="/loadcap/#install">Install</a>
+    <a href="/loadcap/#how">How it works</a>
+    <a href="/loadcap/#guides">Guides</a>
+    <a href="https://github.com/Ibrahem-al/loadcap">GitHub</a>
+  </nav>
+</div></header>
+<main id="main" class="page"><article>
+<div class="head"><div class="wrap">
+<h1>ESLint, Jest and Vitest also check your agents’ worktrees</h1>
+<div class="answer">
+<p>Claude Code puts its git worktrees in <code>.claude/worktrees/</code>, inside your repository. <strong>ESLint, Jest and Vitest do not read <code>.gitignore</code>, so in your main checkout they lint and test every copy as well.</strong> For one run:</p>
+<div class="code"><pre tabindex="0"><code>npx eslint . --ignore-pattern '.claude/worktrees/'
+npx vitest run --exclude '.claude/worktrees/**'
+npx jest --testPathIgnorePatterns '&lt;rootDir&gt;/\.claude/worktrees/'</code></pre></div>
+<p>For good, use <a href="#settings">the settings below</a>. In Jest, do not leave out <code>&lt;rootDir&gt;</code>: without it, <a href="#jest">Jest finds no tests inside the worktrees</a>.</p>
+</div>
+</div></div>
+<div class="wrap cols">
+<nav class="toc" aria-labelledby="toc-h">
+<h2 id="toc-h">On this page</h2>
+<ul>
+<li><a href="#signs">How it shows</a></li>
+<li><a href="#which-tools">Which tools look inside</a></li>
+<li><a href="#settings">The setting for each tool</a></li>
+<li><a href="#outside">Or keep worktrees out of the repository</a></li>
+<li><a href="#check">Check your project</a></li>
+<li><a href="#where-loadcap-fits">Where loadcap fits</a></li>
+</ul>
+</nav>
+<div class="text">
+<h2 id="signs">How it shows</h2>
+<ul>
+<li>ESLint reports <code>No tsconfigRootDir was set, and multiple candidate TSConfigRootDirs are present</code> for every file, and nothing in your code has changed.</li>
+<li>Jest warns <code>duplicate manual mock found</code> and names a path in <code>.claude/worktrees/</code>.</li>
+<li>Biome stops with <code>Found a nested root configuration, but there's already a root configuration</code>.</li>
+<li>Lint or tests take several times as long as last week, or fail on a file of a branch that you are not on.</li>
+<li>CI is green, because no worktrees exist there.</li>
+</ul>
+<p>It adds up quickly. <a href="https://github.com/maximalcode/git-city/issues/230">One project</a> counted 672 test files instead of 112 and 27 minutes instead of 6, with five worktrees. <a href="https://github.com/TrueNorthIT/TrueTunes/issues/293">Another</a> had 35 worktrees and stopped its lint after about 17 minutes. Those are their numbers, not ours.</p>
+
+<h2 id="which-tools">Which tools look inside</h2>
+<p>We made a small TypeScript project with ten test files, added three worktrees, and counted the files that each tool looked at from the main checkout. “4×” means your files and three copies.</p>
+<div class="tablewrap"><table>
+<thead><tr><th scope="col">Tool</th><th scope="col">Folder in .gitignore</th><th scope="col">Folder not in .gitignore</th></tr></thead>
+<tbody>
+<tr><th scope="row">ESLint 10 and 9</th><td data-l="Folder in .gitignore"><strong>4×</strong></td><td data-l="Folder not in .gitignore"><strong>4×</strong></td></tr>
+<tr><th scope="row">Jest 30</th><td data-l="Folder in .gitignore"><strong>4×</strong></td><td data-l="Folder not in .gitignore"><strong>4×</strong></td></tr>
+<tr><th scope="row">Vitest 5</th><td data-l="Folder in .gitignore"><strong>4×</strong></td><td data-l="Folder not in .gitignore"><strong>4×</strong></td></tr>
+<tr><th scope="row">Biome 2, with a <code>biome.json</code></th><td data-l="Folder in .gitignore"><strong>Error</strong>, unless Biome is told to use <code>.gitignore</code></td><td data-l="Folder not in .gitignore"><strong>Error</strong></td></tr>
+<tr><th scope="row">Prettier 3</th><td data-l="Folder in .gitignore">Only yours</td><td data-l="Folder not in .gitignore"><strong>4×</strong></td></tr>
+<tr><th scope="row">Oxlint 1</th><td data-l="Folder in .gitignore">Only yours</td><td data-l="Folder not in .gitignore"><strong>4×</strong></td></tr>
+<tr><th scope="row">Knip 6</th><td data-l="Folder in .gitignore">Only yours</td><td data-l="Folder not in .gitignore">Calls files in the copies unused</td></tr>
+<tr><th scope="row"><code>tsc</code>, without <code>include</code></th><td data-l="Folder in .gitignore">Only yours</td><td data-l="Folder not in .gitignore">Only yours</td></tr>
+<tr><th scope="row">Stylelint 18, <code>**/*.css</code></th><td data-l="Folder in .gitignore">Only yours</td><td data-l="Folder not in .gitignore">Only yours</td></tr>
+</tbody></table></div>
+<p>So put the folder in <code>.gitignore</code> first, as <a href="https://code.claude.com/docs/en/worktrees">Claude Code’s documentation</a> recommends. That settles Prettier, Oxlint and Knip.</p>
+<p><strong>The dot matters.</strong> <code>tsc</code> and Stylelint’s pattern skip folders whose name begins with a dot. With the worktrees in <code>worktrees/</code> instead, both read all four copies, although <code>.gitignore</code> named the folder. For <code>tsc</code>, add it to <code>exclude</code> together with <code>node_modules</code>, because your own list replaces the default one:</p>
+<div class="code"><pre tabindex="0"><code>"exclude": ["node_modules", "worktrees"]</code></pre></div>
+
+<h2 id="settings">The setting for each tool</h2>
+<p>Commit these. A worktree has the configuration of its own branch, so older branches get them when they are merged or rebased.</p>
+<h3 id="eslint">ESLint</h3>
+<div class="code"><pre tabindex="0"><code>import { defineConfig, globalIgnores } from "eslint/config"
+
+export default defineConfig(
+  globalIgnores([".claude/worktrees/"]),
+  // your configuration
+)</code></pre></div>
+<p>The path counts from the configuration file. A lint started inside a worktree therefore still checked all of its files.</p>
+<p>The message about <code>tsconfigRootDir</code> suggests another repair: <a href="https://typescript-eslint.io/packages/parser/#tsconfigrootdir">setting <code>tsconfigRootDir</code></a>. That is good to have, but it does not solve this. ESLint 10 <a href="https://eslint.org/docs/latest/use/migrate-to-10.0.0">takes the configuration nearest to each file</a>, so the files in the worktrees went on failing until every branch had the setting. After that the error was gone, and all the copies were still linted. ESLint 9 gave no error in our test. It just linted four times as much.</p>
+<h3 id="vitest">Vitest</h3>
+<div class="code"><pre tabindex="0"><code>import { configDefaults, defineConfig } from "vitest/config"
+
+export default defineConfig({
+  test: { exclude: [...configDefaults.exclude, ".claude/worktrees/**"] },
+})</code></pre></div>
+<h3 id="jest">Jest</h3>
+<div class="code"><pre tabindex="0"><code>testPathIgnorePatterns: ["/node_modules/", "&lt;rootDir&gt;/\\.claude/worktrees/"],
+modulePathIgnorePatterns: ["&lt;rootDir&gt;/\\.claude/worktrees/"],</code></pre></div>
+<p>The first line keeps the tests out. The second also ends the warnings about duplicate mocks.</p>
+<p><strong>The trap:</strong> the shorter pattern <code>"/.claude/"</code>, without <code>&lt;rootDir&gt;</code>, looks right too. But Jest compares these patterns with the whole path, and inside a worktree every path contains <code>/.claude/</code>. There Jest then said <code>No tests found</code> and returned 1. With <code class="flag">--passWithNoTests</code> it returned <strong>0</strong>, so an agent in that worktree would hear that all is well. More on that: <a href="/loadcap/tests-pass-but-none-ran/">“All tests pass”, and no test ran</a>.</p>
+<h3 id="biome">Biome</h3>
+<div class="code"><pre tabindex="0"><code>{ "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true } }</code></pre></div>
+<p>With the folder in <code>.gitignore</code>, the main checkout and the worktree both worked.</p>
+
+<h2 id="outside">Or keep worktrees out of the repository</h2>
+<p>Then no tool needs a setting. If you create them yourself, one level up is enough:</p>
+<div class="code"><pre tabindex="0"><code>git worktree add ../myproject-login -b login</code></pre></div>
+<p>For Claude Code’s own worktrees, the location can be changed only with a <a href="https://code.claude.com/docs/en/worktrees#replace-worktree-creation-with-a-hook"><code>WorktreeCreate</code> hook</a>, which then does all the work of creating them. A copy outside the repository also stops Node from quietly using <a href="/loadcap/git-worktrees-parallel-agents/">the <code>node_modules</code> of your main checkout</a>.</p>
+
+<h2 id="check">Check your project</h2>
+<p>With at least one worktree in place, these should print nothing:</p>
+<div class="code"><pre tabindex="0"><code>npx eslint . --debug 2&gt;&amp;1 | grep 'Lint.*worktrees/'
+npx vitest list --filesOnly | grep worktrees/
+npx jest --listTests | grep worktrees/</code></pre></div>
+<p>Then go into the worktree and run the tests there. The number of tests should be the same as in the main checkout. Leftover worktrees cost disk space too: <a href="/loadcap/git-worktrees-disk-space/">what you can safely delete</a>.</p>
+
+<section class="with">
+<h2 id="where-loadcap-fits">Where loadcap fits</h2>
+<p>Not here. <a href="/loadcap/">loadcap</a>, our open-source tool, lets the builds and tests of several agents take turns. It cannot see that a test run checks the same code four times. Repair that first: the shortest queue is work that nobody has to do.</p>
+</section>
+<p class="meta">Measured on 30 December 2026 on macOS 27.2 with ESLint 10.17.0 and 9.39.5, typescript-eslint 8.79.0, Jest 30.5.2, Vitest 5.1.2, Biome 2.6.12, Prettier 3.10.3, Oxlint 1.100.0, Knip 6.59.0, Stylelint 18.3.0 and TypeScript 6.0.3. The worktrees were made with <code>git worktree add</code>, without an agent. <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/nested_worktrees.py">The script</a> repeats the count and <a href="https://github.com/Ibrahem-al/loadcap/blob/main/bench/results/nested-worktrees-20261230.txt">our result</a> has every number. Nothing was run on Linux or Windows. AI helped run the tests and write this page.</p>
+</div>
+</div>
+</article></main>
+<footer class="foot"><div class="wrap">
+  <p>loadcap is open source under Apache-2.0. This site has no trackers.</p>
+  <ul>
+    <li><a href="https://github.com/Ibrahem-al/loadcap">Source</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md">FAQ</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/configuration.md">Configuration</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/issues">Report a problem</a></li>
+    <li><a href="https://github.com/Ibrahem-al/loadcap/discussions/103">Tell us how you use it</a></li>
+  </ul>
+</div></footer>
+</body>
+</html>

@@ -29,6 +29,7 @@ A request reserves room in the queue; it is not a limit on what the command uses
 - [Cargo in Codex worktrees: a full disk, waiting builds and tests that lie](https://ibrahem-al.github.io/loadcap/codex-worktrees-cargo-target/): Why one shared `target` folder is a trap, and how to clone one for almost no space.
 - [Exit code 137 in Codex: who killed the command?](https://ibrahem-al.github.io/loadcap/codex-exit-code-137/): Memory, a timeout or the sandbox, and why Codex cannot tell you.
 - [Run several coding agents in git worktrees](https://ibrahem-al.github.io/loadcap/git-worktrees-parallel-agents/): Ports, `.env` files, `node_modules`, disk space and builds: what a worktree does not separate.
+- [ESLint, Jest and Vitest also check your agents’ worktrees](https://ibrahem-al.github.io/loadcap/eslint-jest-git-worktrees/): Nine tools tried with worktrees in `.claude/worktrees/`, the setting for each, and a trap in Jest’s.
 - [Git worktrees fill the disk: what you can safely delete](https://ibrahem-al.github.io/loadcap/git-worktrees-disk-space/): Which worktrees still hold work, and how to clear `node_modules` and builds without losing `.env`.
 
 ### Killed, crashed or out of memory
@@ -39,6 +40,7 @@ A request reserves room in the queue; it is not a limit on what the command uses
 - [“fork: Resource temporarily unavailable” and “too many open files”](https://ibrahem-al.github.io/loadcap/fork-resource-temporarily-unavailable/): Which limit is full, and why `ulimit` often changes nothing.
 - [JavaScript heap out of memory in next build, tsc or Vite](https://ibrahem-al.github.io/loadcap/javascript-heap-out-of-memory/): Raise the limit safely, and know when the flag does nothing.
 - [next build is killed or runs out of memory](https://ibrahem-al.github.io/loadcap/next-build-out-of-memory/): Which step ran out, why its workers ignore the heap flag, and which setting helps.
+- [How much memory tsc and ESLint need in several worktrees](https://ibrahem-al.github.io/loadcap/typescript-eslint-memory-worktrees/): Measured with TypeScript 6 and 7, a cache that a new worktree can reuse, and a flag that can double the memory.
 - [make -j or Ninja runs out of memory](https://ibrahem-al.github.io/loadcap/make-ninja-out-of-memory/): How many compile and link jobs fit, and why `-j4` can start twelve.
 - [Cargo runs out of memory while linking](https://ibrahem-al.github.io/loadcap/rust-linker-out-of-memory/): Whether the linker or `rustc` was killed, and what LLD, less debug info and `-j` save, measured.
 - [Why pytest-xdist workers crash or run out of memory](https://ibrahem-al.github.io/loadcap/pytest-xdist-worker-crashed/): What “node down” tells you, and why a session fixture can run more than once.

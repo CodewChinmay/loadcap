@@ -235,6 +235,7 @@ loadcap doctor</code></pre></div>
     <li><a href="/loadcap/codex-worktrees-cargo-target/">Cargo in Codex worktrees: a full disk, waiting builds and tests that lie</a><p>Why one shared <code>target</code> folder is a trap, and how to clone one for almost no space.</p></li>
     <li><a href="/loadcap/codex-exit-code-137/">Exit code 137 in Codex: who killed the command?</a><p>Memory, a timeout or the sandbox, and why Codex cannot tell you.</p></li>
     <li><a href="/loadcap/git-worktrees-parallel-agents/">Run several coding agents in git worktrees</a><p>Ports, <code>.env</code> files, <code>node_modules</code>, disk space and builds: what a worktree does not separate.</p></li>
+    <li><a href="/loadcap/eslint-jest-git-worktrees/">ESLint, Jest and Vitest also check your agents’ worktrees</a><p>Nine tools tried with worktrees in <code>.claude/worktrees/</code>, the setting for each, and a trap in Jest’s.</p></li>
     <li><a href="/loadcap/git-worktrees-disk-space/">Git worktrees fill the disk: what you can safely delete</a><p>Which worktrees still hold work, and how to clear <code>node_modules</code> and builds without losing <code>.env</code>.</p></li>
     </ul>
     <h3 class="group">Killed, crashed or out of memory</h3>
@@ -245,6 +246,7 @@ loadcap doctor</code></pre></div>
     <li><a href="/loadcap/fork-resource-temporarily-unavailable/">“fork: Resource temporarily unavailable” and “too many open files”</a><p>Which limit is full, and why <code>ulimit</code> often changes nothing.</p></li>
     <li><a href="/loadcap/javascript-heap-out-of-memory/">JavaScript heap out of memory in next build, tsc or Vite</a><p>Raise the limit safely, and know when the flag does nothing.</p></li>
     <li><a href="/loadcap/next-build-out-of-memory/">next build is killed or runs out of memory</a><p>Which step ran out, why its workers ignore the heap flag, and which setting helps.</p></li>
+    <li><a href="/loadcap/typescript-eslint-memory-worktrees/">How much memory tsc and ESLint need in several worktrees</a><p>Measured with TypeScript 6 and 7, a cache that a new worktree can reuse, and a flag that can double the memory.</p></li>
     <li><a href="/loadcap/make-ninja-out-of-memory/">make -j or Ninja runs out of memory</a><p>How many compile and link jobs fit, and why <code>-j4</code> can start twelve.</p></li>
     <li><a href="/loadcap/rust-linker-out-of-memory/">Cargo runs out of memory while linking</a><p>Whether the linker or <code>rustc</code> was killed, and what LLD, less debug info and <code>-j</code> save, measured.</p></li>
     <li><a href="/loadcap/pytest-xdist-worker-crashed/">Why pytest-xdist workers crash or run out of memory</a><p>What “node down” tells you, and why a session fixture can run more than once.</p></li>
