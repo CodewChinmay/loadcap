@@ -133,7 +133,7 @@
 <p>Run one build alone and note its peak memory. On a Mac put <code>/usr/bin/time -l</code> in front of it, on Linux <code>/usr/bin/time -v</code> (on Debian and Ubuntu, install the package <code>time</code> first). Read the line “maximum resident set size”: bytes on a Mac, kilobytes on Linux. Ignore “peak memory footprint” on a Mac, because it leaves out the processes that the command starts. Both report only the largest single process, so for a build with many workers <a href="/loadcap/see-what-is-using-memory-mac/">watch the total</a> as well. Then divide the memory that is free while your editor, browser and agents are open by that peak:</p>
 <div class="code"><pre tabindex="0"><code>10 GB free / 2.5 GB for one build = 4 fit, so allow 3
 10 GB free / 7.5 GB for one build = 1 fits, so take turns</code></pre></div>
-<p>If all of them fit, stop here. You do not need a queue.</p>
+<p>If all of them fit, stop here. You do not need a queue. <a href="/loadcap/how-many-coding-agents-at-once/">This page does the sum for you</a>, cores included.</p>
 <h3>2. Make each build smaller</h3>
 <p>Most test runners start about one worker for each core, and four agents start four times that. <a href="/loadcap/limit-test-and-build-workers/">Fewer workers</a> cost one build some speed and are often enough. This does not help when a single process takes the memory.</p>
 <h3>3. Take turns</h3>
