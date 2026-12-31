@@ -1,12 +1,23 @@
+import io
 import json
+import os
 import signal
 import socket
+import subprocess
+import sys
 import time
 import urllib.error
 
 import pytest
 
-from loadcap import cli, external_cap, system
+from loadcap import cli, external_cap, job_words, run_cmd, run_limits, run_memory, run_retry, sandbox_queue, service, system
+from loadcap.core import settings_table
+
+
+def run_cli(*argv):
+    with pytest.raises(SystemExit) as e:
+        cli.main(list(argv))
+    return e.value.code
 
 
 def test_run_cpu_and_ram_are_not_given_by_default():
@@ -20,18 +31,16 @@ def test_run_cpu_and_ram_are_not_given_by_default():
 @pytest.mark.parametrize("option, value", [("--cpu", "-1"), ("--ram", "nan"),
                                              ("--vram", "inf"), ("--est", "-inf")])
 def test_run_rejects_non_finite_or_negative_sizes_before_starting(monkeypatch, option, value):
-    monkeypatch.setattr(cli, "ensure_up", lambda: pytest.fail("the coordinator must not start"))
+    monkeypatch.setattr(run_cmd, "ensure_up", lambda: pytest.fail("the coordinator must not start"))
     assert run_cli("run", option, value, "--", "echo", "not started") == 2
 
 
 def test_screen_command_is_gone():
-    with pytest.raises(SystemExit):
-        cli.build_parser().parse_args(["screen", "shot"])
+    assert run_cli("screen", "shot") == 2
 
 
 def test_version_flag(capsys):
-    with pytest.raises(SystemExit):
-        cli.build_parser().parse_args(["--version"])
+    assert run_cli("--version") == 0
     assert "loadcap " in capsys.readouterr().out
 
 
@@ -68,15 +77,15 @@ def test_sysmon_sample_has_the_fields_the_guard_reads():
 
 
 def test_a_command_killed_by_a_signal_exits_128_plus_the_signal(monkeypatch):
-    monkeypatch.setattr(cli, "ensure_up", lambda: False)        # (no coordinator: the command runs directly)
-    assert cli.cmd_run(cli.build_parser().parse_args(["run", "--", "sh", "-c", "kill -TERM $$"])) == 143
-    assert cli.cmd_run(cli.build_parser().parse_args(["run", "--", "sh", "-c", "exit 42"])) == 42
-    assert cli.shell_rc(-9) == 137 and cli.shell_rc(0) == 0
+    monkeypatch.setattr(run_cmd, "ensure_up", lambda: False)        # (no coordinator: the command runs directly)
+    assert run_cli("run", "--", "sh", "-c", "kill -TERM $$") == 143
+    assert run_cli("run", "--", "sh", "-c", "exit 42") == 42
+    assert system.exit_code(-9) == 137 and system.exit_code(0) == 0
 
 
 @pytest.fixture
 def signals_restored():
-    saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, system.SIGHUP)}
+    saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, system.SIGHUP)}
     yield
     for s, h in saved.items():
         signal.signal(s, h)
@@ -99,13 +108,13 @@ def _fake_coordinator(monkeypatch, lease_status):
             return [dict(lease)] if lease["status"] in ("queued", "granted") else []
         return {}
 
-    monkeypatch.setattr(cli, "ensure_up", lambda: True)
+    monkeypatch.setattr(run_cmd, "ensure_up", lambda: True)
     monkeypatch.setattr(cli, "api", fake_api)
     return calls, lease
 
 
-def _job_reports(calls):
-    return [b for m, p, b in calls if (m, p) == ("POST", "/jobs/j_1/state")]
+def _last_report(calls):
+    return [b for m, p, b in calls if (m, p) == ("POST", "/jobs/j_1/state")][-1]
 
 
 def test_run_interrupted_while_queued_finishes_the_job(monkeypatch, signals_restored):
@@ -118,19 +127,37 @@ def test_run_interrupted_while_queued_finishes_the_job(monkeypatch, signals_rest
     with pytest.raises(KeyboardInterrupt):
         cli.cmd_run(cli.build_parser().parse_args(["run", "--", "echo", "hi"]))
 
-    reports = _job_reports(calls)
-    assert reports and reports[-1]["state"] == "finished" and reports[-1]["exited"] is True
-    assert reports[-1]["end_reason"] in ("cancelled", "refused")
+    report = _last_report(calls)
+    assert report["state"] == "finished" and report["exited"] is True and report["end_reason"] in ("cancelled", "refused")
+    assert ("DELETE", "/leases/l_1", None) in calls and ("DELETE", "/sessions/s_1", None) in calls
+
+
+@pytest.mark.parametrize("sig, ends", [(signal.SIGINT, KeyboardInterrupt), (signal.SIGTERM, SystemExit)])
+def test_a_signal_that_comes_twice_still_leaves_the_queue(monkeypatch, signals_restored, sig, ends):
+    """Under npm one Ctrl-C arrives twice, from the terminal and from npm. The entry stayed in the queue for some 10 s."""
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    calls, _lease = _fake_coordinator(monkeypatch, "queued")
+    monkeypatch.setattr(run_cmd, "AGAIN_S", 600)
+    monkeypatch.setattr(cli.time, "sleep", lambda _seconds: signal.raise_signal(sig))
+    clean_up = run_cmd.Run.clean_up
+
+    def again(self):
+        signal.raise_signal(sig)
+        clean_up(self)
+    monkeypatch.setattr(run_cmd.Run, "clean_up", again)
+
+    with pytest.raises(ends):
+        cli.cmd_run(cli.build_parser().parse_args(["run", "--", "echo", "hi"]))
+
+    assert _last_report(calls)["end_reason"] == "cancelled"
     assert ("DELETE", "/leases/l_1", None) in calls and ("DELETE", "/sessions/s_1", None) in calls
 
 
 def test_run_refused_lease_finishes_the_job(monkeypatch, signals_restored):
     calls, _lease = _fake_coordinator(monkeypatch, "refused")
 
-    assert cli.cmd_run(cli.build_parser().parse_args(["run", "--", "echo", "hi"])) == 1
-
-    reports = _job_reports(calls)
-    assert reports and reports[-1] == {"state": "finished", "exited": True, "end_reason": "refused"}
+    assert run_cli("run", "--", "echo", "hi") == 1
+    assert _last_report(calls) == {"state": "finished", "exited": True, "end_reason": "refused"}
 
 
 def test_report_state_keeps_a_refused_end_reason(tmp_path):
@@ -152,41 +179,77 @@ def test_cancel_is_a_command_and_job_actions_take_json():
 
 def test_job_actions_print_one_line_for_people():
     stopped = {"job_id": "j_1", "state": "pausing", "desired": "paused", "reason": "user"}
-    line = cli.job_line("stop", "j_1", stopped)
-    assert line.startswith("j_1: stop requested (now pausing)") and "loadcap cancel j_1" in line
-    assert cli.job_line("cancel", "j_1", {"job_id": "j_1", "state": "finished", "reason": "old"}) == "j_1: cancelled (now finished)"
-    off = cli.job_line("resume", "j_1", {"job_id": "j_1", "state": "needs_relaunch", "reason": "relaunch ... is off"})
+    line = job_words.answer("stop", "j_1", stopped)
+    assert line.startswith("j_1: stop requested (now stopping)") and "loadcap cancel j_1" in line
+    assert job_words.answer("cancel", "j_1", {"job_id": "j_1", "state": "finished", "reason": "old"}) == "j_1: cancelled (now finished)"
+    ending = {"job_id": "j_1", "state": "pausing", "desired": "paused", "reason": "user"}
+    assert job_words.answer("cancel", "j_1", ending) == "j_1: cancel requested (now stopping)"
+    off = job_words.answer("resume", "j_1", {"job_id": "j_1", "state": "needs_relaunch", "reason": "relaunch ... is off"})
     assert "needs_relaunch, relaunch ... is off" in off and "start the command again" in off
 
 
 def test_bad_cap_and_fan_values_are_usage_errors(capsys):
     for argv in (["cap", "nope"], ["fan", "loud"]):
-        with pytest.raises(SystemExit) as e:
-            cli.main(argv)
-        assert e.value.code == 2
+        assert run_cli(*argv) == 2
         err = capsys.readouterr().err
         assert err.startswith("loadcap %s: expected" % argv[0]) and "invalid literal" not in err, err
 
 
+def test_a_cap_in_cores_is_sent_to_the_right_command(capsys):
+    for value, more in (("4", ". For a limit of 4 cores for all jobs together: loadcap limits --cpu 4"), ("4%", ""), ("99", "")):
+        assert run_cli("cap", value) == 2
+        assert capsys.readouterr().err.endswith("from 10 to 95, or off (got %s)%s\n" % (value, more))
+
+
+def test_every_command_stands_once_in_the_help_on_one_line_of_a_terminal(capsys):
+    assert run_cli("--help") == 0
+    out = capsys.readouterr().out
+    listed = [l.split()[0] for l in out.split("Every day:")[1].splitlines() if l.startswith("  ")]
+    assert sorted(listed) == sorted(cli.build_parser().commands)
+    assert max(map(len, out.splitlines())) <= 80
+
+
+def test_the_help_of_each_command_says_what_it_does_and_where_an_id_comes_from():
+    for name, p in cli.build_parser().commands.items():
+        text = p.format_help()
+        assert p.description, name
+        assert "job_id" not in text or "as `loadcap status` shows it" in text, name
+
+
+def test_a_hook_typed_in_a_terminal_says_how_to_set_it_up_instead_of_waiting(monkeypatch, capsys):
+    if system.refuse("hook_command"):
+        pytest.skip("not here yet")
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(signal, "alarm", lambda seconds: 0)
+    assert run_cli("hook", "cursor") == 2
+    assert "loadcap hook cursor --write" in capsys.readouterr().err
+
+
+def test_what_zero_means_is_said_once(capsys):
+    """And it is true: the parser takes it, and `Limit` and the others treat it as none (their own tests)."""
+    args = cli.build_parser().parse_args(["run", "--cpu", "0", "--ram", "0", "--max-cpu", "0", "--max-ram", "0", "--max-wait", "0", "--disk", "0", "x"])
+    assert not any((args.cpu, args.ram, args.max_cpu, args.max_ram, args.max_wait, args.disk)) and args.cpu is not None
+    assert run_cli("run", "--help") == 0
+    out = " ".join(capsys.readouterr().out.split())
+    assert "0 means none. --cpu 0 and --ram 0 ask for nothing" in out and "0: no limit" not in out
+
+
 def test_http_errors_show_the_coordinators_message():
-    import io
-    import urllib.error
-    e = urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(b'{"error":"cpu_cap_pct must be 0 (off)"}'))
-    assert cli.http_error_text(e) == "cpu_cap_pct must be 0 (off)"
-    e = urllib.error.HTTPError("u", 502, "Bad Gateway", {}, io.BytesIO(b"<html>oops</html>"))
-    assert cli.http_error_text(e) == "HTTP 502: <html>oops</html>"
+    for code, body, text in ((400, b'{"error":"cpu_cap_pct must be 0 (off)"}', "cpu_cap_pct must be 0 (off)"),
+                             (502, b"<html>oops</html>", "HTTP 502: <html>oops</html>")):
+        assert run_retry.http_error_text(urllib.error.HTTPError("u", code, "Bad", {}, io.BytesIO(body))) == text
 
 
 def test_ensure_up_never_starts_a_coordinator_for_someone_elses_url(monkeypatch):
-    from loadcap import service
     monkeypatch.setattr(service, "healthy", lambda **k: False)
     monkeypatch.setattr(service, "start", lambda **k: "started")
     monkeypatch.setattr(service, "port", lambda: 7777)
     monkeypatch.setattr(service, "port_busy", lambda: False)
     monkeypatch.setenv("LOADCAP_URL", "http://127.0.0.1:77770")
-    assert cli.ensure_up() is False
+    assert run_cmd.ensure_up() is False
     monkeypatch.setenv("LOADCAP_URL", "http://127.0.0.1:7777/")
-    assert cli.ensure_up() == "started"
+    assert run_cmd.ensure_up() == "started"
 
 
 def test_default_ram_headroom_scales_with_the_machine():
@@ -209,72 +272,68 @@ def test_the_default_headroom_follows_the_machine_until_the_user_saves_one(tmp_p
     assert Core(c.db).settings()["ram_headroom_gb"] == 3         # (stored: a restart keeps it)
 
 
-@pytest.mark.parametrize("var", ["CODEX_SANDBOX_NETWORK_DISABLED", "SANDBOX_RUNTIME"])
-def test_no_coordinator_is_started_from_inside_an_agent_sandbox(monkeypatch, var):
+@pytest.mark.parametrize("var, value", [("CODEX_SANDBOX_NETWORK_DISABLED", "1"), ("SANDBOX_RUNTIME", "1"), ("SANDBOX", "sandbox-exec")])
+def test_no_coordinator_is_started_from_inside_an_agent_sandbox(monkeypatch, var, value):
     monkeypatch.setattr(cli.service, "healthy", lambda **_: False)
     monkeypatch.setattr(cli.service, "start", lambda **_: pytest.fail("must not start one"))
-    monkeypatch.setenv(var, "1")
-    assert cli.ensure_up() is False
+    monkeypatch.setenv(var, value)
+    assert run_cmd.ensure_up() is False
 
 
-def test_a_signal_that_arrives_while_the_command_is_started_ends_the_command(monkeypatch):
+def test_a_signal_that_arrives_while_the_command_is_started_ends_the_command(monkeypatch, signals_restored):
     """It used to end only `loadcap run`: the command ran on, with its cores and memory given back already."""
-    import os
-    import signal
-    import subprocess
     replies = {"/sessions": {"session_id": "s_1"}, "/jobs": {"job_id": "j_1"}, "/leases": {"lease_id": "l_1", "status": "granted"}}
     procs, calls, real = [], [], subprocess.Popen
 
     def api(method, path, body=None, **kw):
         calls.append((method, path, [p.poll() for p in procs]))
-        return replies.get(path, {})
+        return [] if (method, path) == ("GET", "/leases") else replies.get(path, {})
 
     def popen(*a, **kw):
-        procs.append(real(*a, **kw))
+        p = real(*a, **kw)
+        if a[0][0] != "sleep":                          # (the guard: run_guard.py)
+            return p
+        procs.append(p)
         os.kill(os.getpid(), signal.SIGTERM)            # before cmd_run even knows the process
-        return procs[0]
+        return p
 
-    handlers = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
-    monkeypatch.setattr(cli, "ensure_up", lambda: True)
+    monkeypatch.setattr(run_cmd, "ensure_up", lambda: True)
     monkeypatch.setattr(cli, "api", api)
-    monkeypatch.setattr(cli, "_keep_awake_while", lambda pid: None)
+    monkeypatch.setattr(run_cmd, "_keep_awake_while", lambda pid: None)
     monkeypatch.setattr(cli.subprocess, "Popen", popen)
     try:
-        assert cli.cmd_run(cli.build_parser().parse_args(["run", "--", "sleep", "60"])) == 143
+        assert run_cli("run", "--", "sleep", "60") == 143
         assert ("DELETE", "/leases/l_1", [-signal.SIGTERM]) in calls        # given back once the command had ended
     finally:
-        for s, h in handlers.items():
-            signal.signal(s, h)
         for p in procs:
             if p.poll() is None:
                 p.kill()
             p.wait()
 
 
-def run_cli(*argv):
-    with pytest.raises(SystemExit) as e:
-        cli.main(list(argv))
-    return e.value.code
+# ------------------------------------------------------------------------------------------------------------ awake
+@pytest.fixture
+def held_by(tmp_path, monkeypatch):
+    """held_by(command): it takes the place of caffeinate. -> (the file about the hold, the seconds that were asked for)"""
+    file, asked = tmp_path / "awake.json", []
+    monkeypatch.setattr(cli, "_awake_state", lambda: str(file))
+
+    def f(*command):
+        monkeypatch.setattr(cli, "_inhibitor", lambda seconds=None, pid=None: asked.append(seconds) or list(command))
+        return file, asked
+    return f
 
 
-@pytest.mark.parametrize("options", [(), ("--minutes", "5")])
-def test_awake_rejects_a_missing_command_after_separator(monkeypatch, capsys, options):
-    calls = []
-    monkeypatch.setattr(cli, "keep_awake", lambda minutes: calls.append(("awake", minutes)))
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda *a, **k: calls.append(("popen", a)))
-    assert run_cli("awake", *options, "--") == 2
-    assert "loadcap awake: missing command after --" in capsys.readouterr().err
-    assert calls == []
-
-
-@pytest.mark.parametrize("minutes", ["30", "0.5"])
-def test_awake_number_points_to_minutes_flag(monkeypatch, capsys, minutes):
-    calls = []
-    monkeypatch.setattr(cli, "keep_awake", lambda m: calls.append(("awake", m)))
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda *a, **k: calls.append(("popen", a)))
-    assert run_cli("awake", minutes) == 2
-    assert "loadcap awake: to keep the machine awake for %s minutes: loadcap awake -m %s" % (minutes, minutes) in capsys.readouterr().err
-    assert calls == []
+@pytest.mark.parametrize("options, said", [(o + ("--",), ["loadcap awake: missing command after --"]) for o in ((), ("--minutes", "5"))] + [
+    ((m,), ["loadcap awake: to keep the machine awake for %s minutes: loadcap awake -m %s" % (m, m)]) for m in ("30", "0.5")] + [
+    (("--minutes=" + m,) + command, ["--minutes", m]) for m in ("0", "-0", "-5", "nan", "inf", "-inf", "1e400", "soon")
+    for command in ((), ("--", "true"))])
+def test_awake_asked_wrongly_starts_nothing(monkeypatch, capsys, options, said):
+    monkeypatch.setattr(cli, "keep_awake", lambda minutes: pytest.fail("a hold was started"))
+    monkeypatch.setattr(cli.subprocess, "Popen", lambda *a, **k: pytest.fail("unexpected subprocess"))
+    assert run_cli("awake", *options) == 2
+    err = capsys.readouterr().err
+    assert all(s in err for s in said), err
 
 
 def test_awake_separator_still_runs_numeric_command(monkeypatch):
@@ -283,7 +342,7 @@ def test_awake_separator_still_runs_numeric_command(monkeypatch):
     class Proc:
         pid = 123
 
-        def wait(self):
+        def wait(self, timeout=None):
             return 0
 
     monkeypatch.setattr(cli, "keep_awake", lambda m: pytest.fail("unexpected keep_awake"))
@@ -303,36 +362,29 @@ def test_awake_without_a_command_keeps_the_requested_hold(monkeypatch, capsys, o
     assert "kept awake for %g min" % minutes in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("minutes", ["0", "-0", "-5", "nan", "inf", "-inf", "1e400", "soon"])
-@pytest.mark.parametrize("command", [(), ("--", "true")])
-def test_awake_rejects_minutes_that_are_not_a_positive_number(monkeypatch, capsys, minutes, command):
-    monkeypatch.setattr(cli, "keep_awake", lambda minutes: pytest.fail("a hold was started"))
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda *a, **k: pytest.fail("unexpected subprocess"))
-    assert run_cli("awake", "--minutes=" + minutes, *command) == 2
-    err = capsys.readouterr().err
-    assert "--minutes" in err and minutes in err
-
-
 @pytest.mark.parametrize("minutes,seconds", [("0.01", 1), ("0.5", 30), ("30", 1800)])
-def test_awake_holds_for_at_least_one_second(tmp_path, monkeypatch, minutes, seconds):
+def test_awake_holds_for_at_least_one_second(held_by, minutes, seconds):
     """0 seconds is "no limit" for caffeinate, so a very short time must not be rounded down to it."""
-    asked = []
-    monkeypatch.setattr(cli, "_awake_state", lambda: str(tmp_path / "awake.json"))
-    monkeypatch.setattr(cli, "_inhibitor", lambda seconds=None, pid=None: asked.append(int(seconds)) or ["true"])
+    _, asked = held_by("true")
     assert run_cli("awake", "-m", minutes) == 0
-    assert asked == [seconds]
+    assert list(map(int, asked)) == [seconds]
 
 
-@pytest.mark.parametrize("script,said", [("echo refused >&2; exit 1", "refused"),
-                                           ("exit 3", "exited with code 3")])
-def test_awake_says_so_when_the_inhibitor_refuses(tmp_path, monkeypatch, capsys, script, said):
-    """systemd-inhibit refused over SSH used to be reported as "kept awake" anyway."""
-    monkeypatch.setattr(cli, "_awake_state", lambda: str(tmp_path / "awake.json"))
-    monkeypatch.setattr(cli, "_inhibitor", lambda seconds=None, pid=None: ["sh", "-c", script])
+def test_awake_says_why_a_command_did_not_start(capsys):
+    assert run_cli("awake", "--", "no-such-command-here") == 127
+    assert capsys.readouterr().err == "loadcap awake: command not found: no-such-command-here\n"
+
+
+@pytest.mark.parametrize("script,said", [("echo Failed to inhibit: Access denied >&2; exit 1", "Failed to inhibit: Access denied"),
+                                         ("exit 3", "sh exited with code 3")])
+def test_awake_says_so_when_the_inhibitor_refuses(held_by, capsys, script, said):
+    """systemd-inhibit, refused over SSH, used to be reported as "kept awake" anyway."""
+    file, _ = held_by("sh", "-c", script)
     assert run_cli("awake", "-m", "30") == 1
     out, err = capsys.readouterr()
-    assert out == "" and "not kept awake" in err and said in err
-    assert not (tmp_path / "awake.json").exists()
+    assert out == "" and "not kept awake: " + said in err and not file.exists()
+    assert run_cli("awake", "--", "sh", "-c", "sleep 1; exit 3") == 3
+    assert "not kept awake: " in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("seconds, longer", [(3600, True), (303, False), (300, False)])
@@ -341,7 +393,7 @@ def test_awake_reports_an_existing_longer_hold(tmp_path, monkeypatch, capsys, se
     state = {"pid": 1, "until": time.time() + seconds}
     path.write_text(json.dumps(state))
     monkeypatch.setattr(cli, "_awake_state", lambda: str(path))
-    monkeypatch.setattr(cli, "_pid_is", lambda pid, cmd: True)
+    monkeypatch.setattr(cli, "_holder", lambda: state)
     monkeypatch.setattr(cli, "_inhibitor", lambda **kwargs: pytest.fail("unexpected new hold"))
 
     assert run_cli("awake", "-m", "5") == 0
@@ -354,38 +406,32 @@ def test_awake_reports_an_existing_longer_hold(tmp_path, monkeypatch, capsys, se
     assert json.loads(path.read_text()) == state
 
 
-def test_a_refused_awake_leaves_an_older_hold_alone(tmp_path, monkeypatch, capsys):
-    import subprocess
+def test_a_refused_awake_leaves_an_older_hold_alone(held_by, capsys):
     old = subprocess.Popen(["sleep", "60"])
     try:
+        file, _ = held_by("sh", "-c", "echo refused >&2; exit 1")
         state = {"pid": old.pid, "until": time.time() + 60, "since": time.time(), "cmd": "sleep"}
-        (tmp_path / "awake.json").write_text(json.dumps(state))
-        monkeypatch.setattr(cli, "_awake_state", lambda: str(tmp_path / "awake.json"))
-        monkeypatch.setattr(cli, "_inhibitor",
-                            lambda seconds=None, pid=None: ["sh", "-c", "echo refused >&2; exit 1"])
+        file.write_text(json.dumps(state))
         assert run_cli("awake", "-m", "30") == 1
         assert "not kept awake" in capsys.readouterr().err
-        assert json.loads((tmp_path / "awake.json").read_text()) == state
-        assert old.poll() is None
+        assert json.loads(file.read_text()) == state and old.poll() is None
     finally:
         old.terminate()
         old.wait()
 
 
-def test_awake_hold_goes_on_after_loadcap_ends(tmp_path, monkeypatch, capsys):
-    import os
-    import signal
-    monkeypatch.setattr(cli, "_awake_state", lambda: str(tmp_path / "awake.json"))
-    monkeypatch.setattr(cli, "_inhibitor", lambda seconds=None, pid=None: ["sleep", "30"])
+def test_awake_hold_goes_on_after_loadcap_ends(held_by, capsys):
+    file, _ = held_by("sleep", "30")
     assert run_cli("awake", "-m", "30") == 0
     assert "kept awake for 30 min" in capsys.readouterr().out
-    pid = json.loads((tmp_path / "awake.json").read_text())["pid"]
+    pid = json.loads(file.read_text())["pid"]
     try:
         os.kill(pid, 0)         # still there, holding, after loadcap itself has ended
     finally:
         os.kill(pid, signal.SIGTERM)
 
 
+# -------------------------------------------------------------------------------------------- what can be in the way
 def test_run_still_runs_the_command_when_the_data_folder_is_unusable(tmp_path, monkeypatch, capfd):
     (tmp_path / "file").write_text("")
     monkeypatch.setenv("LOADCAP_HOME", str(tmp_path / "file" / "lc"))
@@ -394,22 +440,95 @@ def test_run_still_runs_the_command_when_the_data_folder_is_unusable(tmp_path, m
     assert out == "it ran\n" and "running the command directly" in err and str(tmp_path / "file" / "lc") in err
 
 
+@pytest.mark.skipif(os.name == "nt", reason="its command is written for sh")
+@pytest.mark.parametrize("stderr", ["nobody reads", "full", "closed"])
+def test_run_runs_the_command_when_its_own_lines_cannot_be_written(tmp_path, stderr):
+    r, w = os.pipe()
+    if stderr == "full":
+        os.set_blocking(w, False)
+        with pytest.raises(BlockingIOError):
+            while True:
+                os.write(w, b"x" * 4096)
+    else:
+        os.close(r)
+    line = 'exec "$@"' + (" 2>&-" if stderr == "closed" else "")
+    p = subprocess.run(["sh", "-c", line, "sh", sys.executable, "-m", "loadcap", "run", "--", "sh", "-c", "echo ran; exit 7"],
+                       stdout=subprocess.PIPE, stderr=w, env=dict(os.environ, LOADCAP_NO_START="1", LOADCAP_HOME=str(tmp_path),
+                                                                             PYTHONPATH=os.path.dirname(os.path.dirname(cli.__file__))))
+    os.close(w)
+    if stderr == "full":
+        os.close(r)
+    assert (p.returncode, p.stdout) == (7, b"ran\n")
+
+
+def test_cd_behind_run_starts_nothing(capsys):
+    """macOS has a program named cd: it did nothing and succeeded, so `loadcap run -- cd web && npm run build` built in the wrong folder."""
+    assert run_cli("run", "--", "cd", "web") == 2
+    assert "cd web && loadcap run -- <command>" in capsys.readouterr().err
+
+
+def test_a_file_name_that_is_not_utf8_can_be_told_to_the_coordinator(monkeypatch):
+    """It answered 'bad input', and the command was not run."""
+    sent = []
+    monkeypatch.setattr(service, "urlopen", lambda req, timeout: sent.append(req.data) or io.BytesIO(b"{}"))
+    cli.api("POST", "/jobs", {"label": "cat caf\udce9 \U0001f600"})
+    assert json.loads(sent[0].decode("utf-8")) == {"label": "cat caf? \U0001f600"}
+    limit = run_memory.Limit(None, None, ["cat"], run_limits.Cpu(None, None, None), None)
+    assert limit.resume(["cat", "caf\udce9"]) == {} and limit.resume(["cat", "caf\xe9"])["resume_cmd"]
+    if os.name != "nt":
+        assert sandbox_queue.encode(1, 1, {"label": "caf\udce9"}) == sandbox_queue.encode(1, 1, {"label": "caf?"})
+
+
 def test_run_still_runs_the_command_when_the_coordinator_cannot_store_it(monkeypatch, capfd):
     """A full disk: /health is fine, every write is a 500."""
-    import urllib.error
 
     def api(method, path, *a, **k):
+        if method == "GET":
+            return []
         raise urllib.error.HTTPError("u", 500, "x", {}, None)
-    monkeypatch.setattr(cli, "ensure_up", lambda: True)
+    monkeypatch.setattr(run_cmd, "ensure_up", lambda: True)
     monkeypatch.setattr(cli, "api", api)
     assert run_cli("run", "--", "echo", "it ran") == 0
     assert capfd.readouterr().out == "it ran\n"
 
 
 def test_run_says_when_the_command_does_not_exist(monkeypatch, capfd):
-    monkeypatch.setattr(cli, "ensure_up", lambda: False)
+    monkeypatch.setattr(run_cmd, "ensure_up", lambda: False)
+    monkeypatch.setattr(service, "problem", "")         # (another test may have left its words there)
     assert run_cli("run", "--", "no-such-command-here") == 127
     assert "command not found: no-such-command-here" in capfd.readouterr().err
+    assert run_cli("run", "--", "NO_SUCH=secret", "true") == 127
+    err = capfd.readouterr().err
+    assert "(%s)" % system.ENV_HINT.format("NO_SUCH") in err and "secret" not in err.split("(")[1]
+
+
+@pytest.mark.skipif(system.WINDOWS, reason="Windows keeps a folder that a process is in")
+def test_a_deleted_folder_is_named_as_the_reason(tmp_path, monkeypatch, capfd):
+    """As when an agent removes the worktree that a terminal is in."""
+    _fake_coordinator(monkeypatch, "granted")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "gone").mkdir()
+    os.chdir(str(tmp_path / "gone"))
+    (tmp_path / "gone").rmdir()
+    assert run_cli("project") == 1
+    out, err = capfd.readouterr()
+    assert out == "" and "the current folder has been deleted: cd to another one" in err and "loadcap start" not in err
+
+
+def test_a_mistyped_option_shows_the_options_of_the_command(monkeypatch, capsys):
+    monkeypatch.setattr(run_cmd, "ensure_up", lambda: pytest.fail("the coordinator must not start"))
+    assert run_cli("run", "--memory", "4", "--", "echo", "hi") == 2
+    err = capsys.readouterr().err
+    assert err.startswith("usage: loadcap run ") and "--ram" in err
+    assert err.endswith("loadcap run: error: unrecognized arguments: --memory\n")
+
+
+@pytest.mark.parametrize("words", [("pause", "next build"), ("cancel", "build"), ("priority", "next build", "1")])
+def test_a_jobs_name_is_not_taken_for_its_id(monkeypatch, capsys, words):
+    monkeypatch.setattr(cli, "api", lambda *a, **k: pytest.fail("nothing to ask for"))
+    assert run_cli(*words) == 2
+    assert "expected the id of a job, as `loadcap status` shows it (got '%s')" % words[1] in capsys.readouterr().err
+    assert cli.build_parser().parse_args(["pause", " j_12ab "]).job_id == "j_12ab"
 
 
 def test_another_program_on_the_port_is_named(monkeypatch, capsys):
@@ -466,6 +585,12 @@ def test_init_does_not_offer_a_dashboard_that_is_not_there(home, monkeypatch, ca
     assert run_cli("init", "--hooks") == 2 and "--agents" in capsys.readouterr().err
 
 
+def status(monkeypatch, state):
+    """`loadcap status` when the coordinator answers this"""
+    monkeypatch.setattr(cli, "api", lambda method, path: state)
+    return cli.cmd_status(None)
+
+
 def test_status_shows_each_waiting_jobs_place_and_reason(monkeypatch, capsys):
     state = {
         "jobs": [
@@ -479,12 +604,37 @@ def test_status_shows_each_waiting_jobs_place_and_reason(monkeypatch, capsys):
             {"job_id": "j_third", "position": 2, "reason": "waiting for the jobs ahead of it"},
         ],
     }
-    monkeypatch.setattr(cli, "api", lambda method, path: state)
-    assert cli.cmd_status(None) == 0
+    assert status(monkeypatch, state) == 0
     lines = {line.split()[0]: line for line in capsys.readouterr().out.splitlines() if line.startswith("  j_")}
     assert "build 1" in lines["j_run"] and "in the queue" not in lines["j_run"]
     assert "build 2 [number 1 in the queue, waiting for memory to free up]" in lines["j_second"]
     assert "build 3 [number 2 in the queue, waiting for the jobs ahead of it]" in lines["j_third"]
+
+
+def test_status_names_the_folder_where_jobs_share_a_name(monkeypatch, capsys):
+    """Four agents build in four worktrees: whose build is to be stopped?"""
+    jobs = [("j_1", "go build", "/w/main"), ("j_2", "go build", "/w/agent-b"), ("j_3", "lint", "/w/agent-b")]
+    assert status(monkeypatch, {"jobs": [{"id": i, "state": "running", "pid": 1, "label": n, "cwd": d} for i, n, d in jobs]}) == 0
+    out = capsys.readouterr().out
+    assert "  go build in main\n" in out and "  go build in agent-b\n" in out and "  lint\n" in out
+    jobs = [{"id": i, "state": "running", "pid": 1, "label": "npm test", "cwd": "/w/%s/packages/web" % i} for i in ("j_a", "j_b")]
+    assert status(monkeypatch, {"jobs": jobs}) == 0
+    out = capsys.readouterr().out
+    assert "  npm test in j_a/packages/web\n" in out and "  npm test in j_b/packages/web\n" in out
+
+
+def test_status_says_how_much_a_waiting_job_needs(monkeypatch, capsys):
+    """"4 of your cap of 8 asked for" alone looks as if there were room."""
+    def line(reason):
+        assert status(monkeypatch, {
+            "jobs": [{"id": "j_wait", "state": "queued", "pid": None, "label": "cargo test"}],
+            "leases": [{"job_id": "j_wait", "status": "queued", "cpu_cores": 8.0, "ram_gb": 4.0}],
+            "queue": [{"job_id": "j_wait", "position": 1, "reason": reason}]}) == 0
+        return next(x for x in capsys.readouterr().out.splitlines() if "j_wait" in x)
+    for reason in ("waiting for CPU cores (4 of your cap of 8 asked for)", "waiting for RAM (3.0 of your cap of 6 GB asked for)",
+                   "would leave 3.6 GB free, under the 8 GB headroom"):
+        assert line(reason).endswith("cargo test [number 1 in the queue, %s, needs 8 cores and 4 GB]" % reason)
+    assert "needs" not in line("waiting for the slot db, held by 'tests'") + line("waiting")
 
 
 def test_status_keeps_each_job_on_one_line(monkeypatch, capsys):
@@ -496,10 +646,9 @@ def test_status_keeps_each_job_on_one_line(monkeypatch, capsys):
         ],
         "queue": [{"job_id": "j_wait", "position": 1, "reason": "waiting\r\nfor CPU"}],
     }
-    monkeypatch.setattr(cli, "api", lambda method, path: state)
-    assert cli.cmd_status(None) == 0
+    assert status(monkeypatch, state) == 0
     rows = capsys.readouterr().out.split("Active jobs (2):\n")[1].splitlines()
-    assert len(rows) == 2
+    assert len(rows) == 3 and rows[2] == "Jobs: 1 running, 1 waiting"
     assert rows[0].endswith("build step two [a b]")
     assert rows[1].endswith(long_label + " [number 1 in the queue, waiting for CPU]")
     assert state["jobs"][0]["label"] == "build\nstep two"
@@ -520,7 +669,7 @@ def test_status_json_has_each_jobs_place_and_reason(monkeypatch, capsys):
             {"id": "j_done", "state": "finished", "pid": None, "label": "lint"},
         ],
         "leases": [{"job_id": "j_second", "status": "queued"}, {"job_id": "j_new", "status": "queued"}],
-        "queue": [{"job_id": "j_second", "position": 1, "reason": "waiting for CPU cores\t(16 of 18 in use)"},
+        "queue": [{"job_id": "j_second", "position": 1, "reason": "waiting for CPU cores\t(16 of 18 asked for)"},
                   {"job_id": "j_new", "position": 2, "reason": "waiting"}],
     }
     monkeypatch.setattr(cli, "api", lambda method, path: state)
@@ -528,13 +677,13 @@ def test_status_json_has_each_jobs_place_and_reason(monkeypatch, capsys):
     assert status_json(capsys) == (0, {
         "schema": 1, "snapshot_status": "fresh", "observed_at": "2026-12-28T14:05:00Z", "age_seconds": 0,
         "counts": {"running": 1, "queued": 2, "paused": 1},
-        "jobs": [
+        "jobs": [dict(job, max_cpu=None, max_ram=None, unwaited=None) for job in [
             {"id": "j_run", "label": "build 1", "state": "running", "position": None, "reason": None},
-            {"id": "j_second", "label": "build 2", "state": "queued", "position": 1,
-             "reason": "waiting for CPU cores (16 of 18 in use)"},
-            {"id": "j_new", "label": "build 3", "state": "queued", "position": 2, "reason": None},
             {"id": "j_paused", "label": "tests", "state": "paused", "position": None, "reason": "user"},
-        ]})
+            {"id": "j_second", "label": "build 2", "state": "queued", "position": 1,
+             "reason": "waiting for CPU cores (16 of 18 asked for)"},
+            {"id": "j_new", "label": "build 3", "state": "queued", "position": 2, "reason": None},
+        ]]})
 
 
 def test_status_json_of_an_empty_queue(monkeypatch, capsys):
@@ -570,18 +719,81 @@ def test_memory_flags_accept_gb_and_mb_units(text, expected):
 @pytest.mark.parametrize("flag", ["--ram", "--vram", "--max-ram"])
 @pytest.mark.parametrize("bad", ["4TB", "lots", "-1", "-1GB", "nan", "inf"])
 def test_memory_flags_reject_invalid_values(flag, bad, capsys):
-    with pytest.raises(SystemExit) as e:
-        cli.build_parser().parse_args(["run", "%s=%s" % (flag, bad), "--", "x"])     # "--ram -1GB": argparse takes -1GB for an option
-    assert e.value.code == 2
+    assert run_cli("run", "%s=%s" % (flag, bad), "--", "x") == 2         # "--ram -1GB": argparse takes -1GB for an option
     err = capsys.readouterr().err
     assert "GB" in err and "512M" in err and "_gigabytes" not in err
 
 
 @pytest.mark.parametrize("flag", ["--cpu", "--est"])
 def test_non_memory_flags_still_reject_units(flag):
-    with pytest.raises(SystemExit) as e:
-        cli.build_parser().parse_args(["run", flag, "4GB", "--", "x"])
-    assert e.value.code == 2
+    assert run_cli("run", flag, "4GB", "--", "x") == 2
+
+
+def test_status_shows_a_cap_only_when_one_is_set(monkeypatch, capsys):
+    off, no_fan = {"limit_pct": 0, "active": False, "duty": 1.0, "action": ""}, {"limit_rpm": None, "status": "ok", "level": 0}
+    for cap, heat, shown in (
+            (off, no_fan, []), ({}, {}, []),
+            (dict(off, limit_pct=60), no_fan, ["Live CPU target: 60% of the whole computer (set by you)"]),
+            (off, dict(no_fan, limit_rpm=2000), ["Fan limit: 2000 RPM. Now: no fan readings, so it does nothing"]),
+            # switched off, but jobs are still slowed or held: say so until they aren't
+            (dict(off, active=True, duty=0.5), dict(no_fan, status="cooling"),
+             ["Live CPU target: off, but jobs are still slowed", "Fan limit: off. Now: the fans are under it again, and the jobs get faster step by step"])):
+        assert status(monkeypatch, {"cpu_cap": cap, "heat": heat, "jobs": []}) == 0
+        assert capsys.readouterr().out.splitlines()[1:] == shown + ["Active jobs: none"]
+
+
+@pytest.mark.parametrize("argv, said", [
+    (["npm", "test"], ["npm is not one of its commands", "loadcap run -- npm test"]),        # (`run` was forgotten)
+    (["limit", "50%"], ["did you mean `loadcap limits`?", "loadcap --help", "loadcap run -- limit 50%"]),
+    (["caps"], ["did you mean `loadcap cap`?"]),
+    (["stats"], ["stats is not one of its commands", "loadcap --help"]),
+    (["stop"], ["loadcap stop: which job? `loadcap status`", "loadcap stop ID", "To stop loadcap itself: loadcap shutdown"]),
+    (["pause"], ["loadcap pause: which job? `loadcap status`", "loadcap pause ID"]),
+    (["run"], ["missing command after --", "loadcap run -- npm run build"]),
+    (["run", "--cpu", "many", "--", "true"], ["expected a number of cores for --cpu, for example 4 (got many)"]),
+    (["fan", "100"], ["quiet, balanced, full or a speed from 1500 to 7000 RPM (got '100')"])])
+def test_a_wrong_line_is_answered_with_a_right_one(monkeypatch, capsys, argv, said):
+    monkeypatch.setattr(cli, "api", lambda *a, **k: pytest.fail("nothing is asked of the coordinator"))
+    monkeypatch.setattr(run_cmd, "ensure_up", lambda: pytest.fail("the coordinator must not start"))
+    code, err = run_cli(*argv), capsys.readouterr().err
+    assert code == 2 and all(s in err for s in said) and "non-negative" not in err, err
+
+
+@pytest.mark.parametrize("argv, shown", [(["help"], "Every day:"), (["help", "limits"], "usage: loadcap limits"), (["help", "me"], "Every day:")])
+def test_help_is_a_command_too(capsys, argv, shown):
+    assert run_cli(*argv) == 0 and shown in capsys.readouterr().out
+
+
+def test_the_speeds_that_loadcap_fan_takes_are_those_of_the_setting():
+    kind = settings_table.SETTINGS["fan_max_rpm"].kind
+    assert [kind.clean(rpm, None) == rpm for rpm in (1499, 1500, 7000, 7001)] == [False, True, True, False]
+
+
+@pytest.mark.parametrize("line, hint", [("ls -l src", "(leave out the quotes: loadcap run -- ls -l src)"),
+                                        ("ls -l && ls", "several commands"), ("no-such-program-here -l", "several commands")])
+def test_a_command_in_quotes_is_told_to_leave_them_out(monkeypatch, capsys, line, hint):
+    monkeypatch.setattr(run_cmd.shutil, "which", lambda name: name if name == "ls" else None)
+    assert run_cmd._not_started([line], FileNotFoundError(2, "No such file or directory")) == 127
+    assert hint in capsys.readouterr().err
+
+
+def test_a_character_that_the_locale_does_not_know_is_no_error():
+    """LC_ALL=de_DE.ISO8859-1 on an old server: `loadcap status` ended at the label of the first job with other letters."""
+    p = subprocess.run([sys.executable, "-c", "from loadcap import system; system.prepare_output(); print('pr\xf6j \u65e5')"],
+                       env=dict(os.environ, PYTHONIOENCODING="latin-1", PYTHONPATH=service.package_parent()), stdout=subprocess.PIPE)
+    assert p.returncode == 0 and p.stdout.rstrip() == b"pr\xf6j \\u65e5"
+
+
+@pytest.mark.skipif(system.WINDOWS, reason="test_windows.py has the encodings of a console")
+def test_a_label_that_the_terminal_cannot_show_does_not_end_the_list(monkeypatch):
+    out = io.TextIOWrapper(io.BytesIO(), encoding="latin-1", errors="strict")
+    jobs = [{"id": "j_%d" % i, "state": "running", "label": label, "pid": i, "reason": None} for i, label in enumerate(("b\xe4u \u2192 \u6784", "next"), 1)]
+    monkeypatch.setattr(cli, "api", lambda *a, **k: {"mac": {}, "settings": {}, "jobs": jobs, "leases": [], "queue": []})
+    monkeypatch.setattr(sys, "stdout", out)
+    code = run_cli("status")
+    out.flush()
+    said = out.buffer.getvalue().decode("latin-1")
+    assert code == 0 and "b\xe4u \\u2192 \\u6784" in said and "j_2" in said, said
 
 
 @pytest.mark.parametrize(("text", "expected"), [

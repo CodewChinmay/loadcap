@@ -4,6 +4,8 @@ import fcntl, json, os, shutil, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, sys.argv[1]); import client as lc  # noqa
 import client_time  # noqa
+if os.environ.get("LOADCAP_NO_REQUESTS"):
+    lc._rq = None
 for k in ("LOADCAP_CKPT_SECONDS", "LOADCAP_CKPT_MIN", "LOADCAP_URL", "LOADCAP_RELAY_URL", "LOADCAP_JOB_TOKEN"): os.environ.pop(k, None)
 os.environ["LOADCAP_POLL_SECONDS"] = "1000"
 results = []
@@ -379,7 +381,7 @@ def t_attachment_lost_race(d):
             t = threading.Thread(target=c._send); t.start()
             gate.wait(5)
             t2 = threading.Thread(target=lambda: c._reported_state is None and c.job_id is None
-                                  and c._attach(c._reg[0], c._reg[1], quiet=True))
+                                  and c._attach(quiet=True))
             t2.start()
             t2.join(0.3)          # (time enough for a second registration, if it did not wait for the first)
             done.set()
@@ -425,6 +427,33 @@ def t_jobfile_stale_session(d):
           c.job_id in co.jobs and c.session_id is None, "job %r session %r" % (c.job_id, c.session_id))
     co.srv.shutdown()
 run("job file stale session", t_jobfile_stale_session)
+
+def t_replacement_control(d):
+    import io, contextlib
+    co = Coord()
+    json.dump({"job_id": "j_old", "label": "g", "backend": "mac"}, open(os.path.join(d, "loadcap_job.json"), "w"))
+    with contextlib.redirect_stderr(io.StringIO()):
+        c = lc.Controller(label="g", checkpoint_dir=d, url=co.url); c._stop.set()
+    asked = [p for m, p, _ in co.bodies if m == "GET" and p.endswith("/control")]
+    states = co.posts(lambda p: p.endswith("/state"))
+    check("a replacement's control is read at once, without the wait before a second try", len(asked) == 1 and len(states) == 1 and
+          c._authoritative and c.control["desired"] == "running", "control read %d times, state sent %d times" % (len(asked), len(states)))
+    # a process that holds because it knows no control yet; the coordinator is back without its job, and loses the new one too
+    co.reset(); c.job_id, c._authoritative, c._authority_hold, c.paused_since = "j_old", False, True, time.monotonic()
+    c._pause_why = "control unknown"
+    real_http = lc._http
+    def lost(method, url, *a, **k):
+        if method == "GET" and url.endswith("/control"):
+            co.jobs.clear()
+        return real_http(method, url, *a, **k)
+    lc._http = lost
+    try:
+        t = threading.Thread(target=lambda: c._attach(quiet=True), daemon=True); t.start(); t.join(10)
+    finally:
+        lc._http = real_http
+    check("a replacement that is lost at once: the process does not wait for itself", not t.is_alive())
+    co.srv.shutdown()
+run("control of a replacement", t_replacement_control)
 
 print("\n%d/%d passed" % (sum(results), len(results)))
 sys.exit(0 if all(results) else 1)

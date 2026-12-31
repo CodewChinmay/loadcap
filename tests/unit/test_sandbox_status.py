@@ -11,19 +11,15 @@ import pytest
 pytest.importorskip("fcntl", reason="the sandbox queue is made of POSIX read locks")
 
 from loadcap import cli
-from loadcap import sandbox_queue as sq
+from loadcap import sandbox_queue as sq, sandbox_server as srv
 from loadcap import sandbox_status as ss
-from loadcap.core import Core
-from loadcap.db import DB
-
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.join(ROOT, "tests"))
+from made_up import coordinator
+from real_runs import ROOT
 
 
 @pytest.fixture
 def core(tmp_path):
-    c = Core(DB(str(tmp_path / "s.db")))
-    c.mac = dict(c.mac, cores=8, ram_total_gb=64.0, ram_available_gb=40.0)
+    c = coordinator(tmp_path / "s.db")
     return c
 
 
@@ -33,7 +29,7 @@ def server(core, tmp_path, monkeypatch):
     monkeypatch.setenv("LOADCAP_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("LOADCAP_PORT", "7809")
     monkeypatch.delenv("LOADCAP_URL", raising=False)
-    s = sq.Server(core, sq.folder())
+    s = srv.Server(core, sq.folder())
     assert s.ready()
     yield s
     s.close()
@@ -48,9 +44,22 @@ def job(core, label, cpu=0, command=None, **about):
 
 
 def status(*options, **env):
+    return loadcap("status", *options, **env)
+
+
+def loadcap(*options, **env):
     e = dict(os.environ, PYTHONPATH=ROOT, CODEX_SANDBOX_NETWORK_DISABLED="1", **env)
-    r = subprocess.run([sys.executable, "-m", "loadcap", "status"] + list(options), env=e, capture_output=True, text=True, timeout=60)
+    r = subprocess.run([sys.executable, "-m", "loadcap"] + list(options), env=e, capture_output=True, text=True, timeout=60)
     return r.returncode, r.stdout, r.stderr
+
+
+def seen(server):
+    """What `status` shows right after the coordinator wrote, without the first line."""
+    ss.Writer(server).tick()
+    rc, out, err = status()
+    first, *rest = out.splitlines()
+    assert (rc, err) == (0, "") and first.startswith("Short view from inside this agent's sandbox, written ") and " s ago" in first
+    return rest
 
 
 def written(server):
@@ -68,29 +77,29 @@ def write(server, doc):
 def test_running_and_waiting_jobs(core, server):
     for n in (1, 2, 3):
         job(core, "build %d" % n, cpu=6)
-    ss.Writer(server).tick()
-    rc, out, err = status()
-    first, *rest = out.splitlines()
-    assert (rc, err) == (0, "")
-    assert first.startswith("Short view from inside this agent's sandbox, written ") and " s ago" in first
-    assert rest == ["Active jobs (3):", "  running         build 1",
-                    "  queued          build 2 [number 1 in the queue, waiting for CPU cores (6 of 8 in use)]",
-                    "  queued          build 3 [number 2 in the queue]"]
+    assert seen(server) == ["Active jobs (3):", "  running         build 1",
+                            "  queued          build 2 [number 1 in the queue, waiting for CPU cores (6 of 8 asked for)]",
+                            "  queued          build 3 [number 2 in the queue]"]
+
+
+def test_a_stopped_job_is_not_shown_as_paused(core, server):
+    """Its entry stays until the user cancels it, but nothing goes on there."""
+    paused, stopped = job(core, "a"), job(core, "b")
+    core._job_update(core.job(paused), {"state": "paused", "desired": "paused", "reason": "user", "exited": 0})
+    core._job_update(core.job(stopped), {"state": "paused", "desired": "paused", "reason": "user", "exited": 1})
+    assert seen(server)[1:] == ["  paused          a [user]", "  paused          b [stopped: nothing of it runs any more]"]
 
 
 def test_no_jobs(server):
-    ss.Writer(server).tick()
-    rc, out, _ = status()
-    assert rc == 0 and out.splitlines()[1:] == ["Active jobs: none"]
+    assert seen(server) == ["Active jobs: none"]
 
 
 def test_many_jobs_are_counted(core, server, monkeypatch):
     monkeypatch.setattr(ss, "MOST", 2)
     for n in range(5):
         job(core, "build %d" % n)
-    ss.Writer(server).tick()
-    rc, out, _ = status()
-    assert rc == 0 and "Active jobs (5):" in out and "  and 3 more" in out
+    out = seen(server)
+    assert out[0] == "Active jobs (5):" and out[-1] == "  and 3 more"
 
 
 def test_a_label_that_was_given_in_the_sandbox_is_shown(core, server):
@@ -100,22 +109,28 @@ def test_a_label_that_was_given_in_the_sandbox_is_shown(core, server):
     assert [j["label"] for j in v["jobs"]] == ["npm run x --token=[secret]", ss.UNNAMED] and v["private"] == 0
 
 
+def until(server, ok):
+    end = time.monotonic() + 60
+    while not ok():
+        assert time.monotonic() < end
+        server.step(*server.scan())
+        time.sleep(0.01)
+
+
 @pytest.mark.parametrize("named", [True, False])
 def test_the_client_says_whether_the_label_was_given(core, server, named):
     argv = ["--label", "my build"] if named else []
     p = subprocess.Popen([sys.executable, "-m", "loadcap", "run", "--cpu", "1", "--ram", "0"] + argv + ["--", "sleep", "300"],
                          env=dict(os.environ, PYTHONPATH=ROOT, CODEX_SANDBOX_NETWORK_DISABLED="1"), stderr=subprocess.PIPE)
     try:
-        w, end = ss.Writer(server), time.monotonic() + 60
-        while not any(c.get("child") for c in server.clients.values()):
-            assert time.monotonic() < end and p.poll() is None
-            server.step(*server.scan())
-            time.sleep(0.02)
+        w = ss.Writer(server)
+        until(server, lambda: any(c.get("child") for c in server.clients.values()) or p.poll() is not None)
         w.tick()
         assert [(j["label"], j["state"]) for j in written(server)["jobs"]] == [("my build" if named else ss.UNNAMED, "running")]
     finally:
         p.terminate()
-        p.communicate(timeout=60)
+        until(server, lambda: p.poll() is not None)         # (it tells how its command ended, and waits for the answer)
+        p.communicate()
 
 
 # ------------------------------------------------------------------------------------------- what it keeps back
@@ -123,10 +138,8 @@ def test_the_client_says_whether_the_label_was_given(core, server, named):
 def test_of_a_private_job_only_that_it_is_there(core, server, how):
     job(core, "open", cpu=8)
     job(core, "HIDDEN", cpu=8, **{how: True})
-    ss.Writer(server).tick()
+    assert seen(server) == ["Active jobs (2):", "  running         open", "  a private job"]
     assert "HIDDEN" not in json.dumps(written(server)) and len(written(server)["jobs"]) == 1
-    rc, out, _ = status()
-    assert rc == 0 and out.splitlines()[1:] == ["Active jobs (2):", "  running         open", "  a private job"]
 
 
 @pytest.mark.parametrize("command, shown", [
@@ -147,7 +160,7 @@ def test_nothing_else_is_in_the_file(core, server):
     waits = job(core, "b", cpu=8)
     ss.Writer(server).tick()
     doc = written(server)
-    assert set(doc) == {"v", "at", "jobs", "more", "private"}
+    assert set(doc) == {"v", "at", "jobs", "more", "private", "limits"} and set(doc["limits"]) == set(ss.LIMITS)
     assert all(set(j) == {"label", "state", "position", "reason"} for j in doc["jobs"])
     assert doc["jobs"][0]["reason"] is None
     said = json.dumps(doc)
@@ -201,7 +214,7 @@ def test_a_job_that_joins_the_queue_does_not_stay_listed_as_running(core, server
 
 
 def test_it_is_written_again_when_the_folder_was_replaced(core, server, monkeypatch):
-    monkeypatch.setattr(sq, "CHECK_FILES_S", 0)
+    monkeypatch.setattr(srv, "CHECK_FILES_S", 0)
     w = ss.Writer(server)
     w.tick()
     os.rename(server.path, server.path + "-old")
@@ -294,7 +307,7 @@ def test_as_json(core, server):
         "schema": 1, "snapshot_status": "fresh", "counts": {"running": 1, "queued": 1}, "not_shown": 1,
         "jobs": [{"id": None, "label": "build 1", "state": "running", "position": None, "reason": None},
                  {"id": None, "label": "build 2", "state": "queued", "position": 1,
-                  "reason": "waiting for CPU cores (6 of 8 in use)"}]}
+                  "reason": "waiting for CPU cores (6 of 8 asked for)"}]}
 
 
 def test_as_json_an_old_or_missing_status_has_no_jobs(server):
@@ -310,7 +323,7 @@ def test_as_json_an_old_or_missing_status_has_no_jobs(server):
 def test_outside_a_sandbox_nothing_changes(monkeypatch, capsys):
     monkeypatch.setenv("LOADCAP_PORT", "1")
     monkeypatch.setattr(ss, "show", lambda: pytest.fail("must not be used"))
-    for k in ("CODEX_SANDBOX_NETWORK_DISABLED", "SANDBOX_RUNTIME"):
+    for k in ("CODEX_SANDBOX_NETWORK_DISABLED", "SANDBOX_RUNTIME", "SANDBOX"):
         monkeypatch.delenv(k, raising=False)
     with pytest.raises(SystemExit) as e:
         cli.main(["status"])
@@ -347,3 +360,59 @@ def test_a_coordinator_and_the_switch():
         assert not os.path.exists(path)
         rc, said = short()
         assert rc == 1 and "its sandbox queue is off" in said
+
+
+# ------------------------------------------------------------------------------------------------ `loadcap limits`
+@pytest.fixture
+def rules_in_force(core, monkeypatch):
+    """Three rules, one of each kind."""
+    from loadcap.core import when
+    monkeypatch.setattr(when, "READ", {"active": lambda: True, "battery": lambda: True})
+    core.update_settings({"ram_headroom_gb": 4, "max_cpu_cores": 7, "max_mac_jobs": 5, "limit_rules": {
+        "active": {"max_cpu_cores": 6}, "battery": {"max_ram_gb": 20}, "00:00-23:59": {"max_mac_jobs": 3}}})
+
+
+def test_limits_in_a_sandbox(core, server, rules_in_force):
+    job(core, "a", cpu=2)
+    ss.Writer(server).tick()
+    rc, out, err = loadcap("limits")
+    assert (rc, err) == (0, "") and "This machine: 8 CPU cores, 64 GB of memory" in out
+    assert [l.split() for l in out.splitlines()[4:]] == [
+        ["CPU", "cores", "2", "6"], ["Memory", "0", "GB", "20", "GB"], ["Jobs", "at", "once", "1", "3"], ["Memory", "kept", "free", "-", "4", "GB"]]
+    doc = json.loads(loadcap("limits", "--json")[1])
+    assert [r["limit"] for r in doc["limits"]] == [6, 20, 3, 4] and doc["rules"] is None and doc["locked"] is False
+
+
+def test_neither_file_says_which_situation_it_is(core, server, rules_in_force):
+    for n in range(2):
+        job(core, "big %d" % n, cpu=7)
+        job(core, "small %d" % n, cpu=4)
+    v = ss.view(core, {})
+    said = json.dumps(v)
+    assert "your limit is 6 now" in said and "your limit now)" in said
+    c = {"job_id": core.queue()[0]["job_id"], "lease_id": core.queue()[0]["id"], "status": "queued"}
+    server._status(c)
+    said += json.dumps(c)
+    for word in ("computer", "battery", "23:59", "active", "keyboard"):
+        assert word not in said
+
+
+def test_no_limit_is_changed_from_a_sandbox(core, server):
+    ss.Writer(server).tick()
+    rc, out, err = loadcap("limits", "--cpu", "3", LOADCAP_PORT="7809")
+    assert rc == 1 and out == "" and "`loadcap limits` (without options) work in here" in err
+
+
+@pytest.mark.parametrize("change", [{"cores": "8"}, {"cores_asked": -1}, {"ram_limit": float("nan")}, {"jobs": True}, {"locked": 1},
+                                    {"why": "x"}, {"keep_free_gb": None}])
+def test_wrong_limits_in_the_file(core, server, change):
+    write(server, {"limits": dict(ss._limits(core), **change)})
+    rc, out, err = loadcap("limits")
+    assert rc == 1 and out == "" and "cannot be read" in err and "Traceback" not in err
+
+
+def test_a_file_without_limits_is_from_an_older_coordinator(server):
+    write(server, {})
+    assert status()[0] == 0
+    rc, _, err = loadcap("limits")
+    assert rc == 1 and "an older coordinator" in err

@@ -170,6 +170,13 @@ def test_real_shortages_are_noticed_when_they_always_were(machine, name, seems_m
     assert m.core.guard["status"] == "tripped" and last == trips
 
 
+def test_when_swap_has_shrunk_growth_counts_from_there(machine):
+    m = machine()
+    m.core._swap_counts_from(5000.0)
+    m.look(30.0, swap=100.0)
+    assert m.look(30.0, swap=2000.0, pressure="warn", n=2) and "swap grew by 1900 MB" in m.core.guard["reason"]
+
+
 def test_what_grew_while_no_coordinator_ran_stops_nothing(machine):
     """Started by the next `loadcap run`, days later: swap is where it is, and memory pressure is raised."""
     m = machine()

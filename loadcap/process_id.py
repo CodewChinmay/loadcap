@@ -1,10 +1,14 @@
 """Which process is it, and is it still there? A pid is given out again, so a process is known by its pid and its birth:
 a number the kernel keeps for as long as it lives, which no change of the clock and no sleep moves. `loadcap run` and the
 coordinator both work it out here, so they get the same number (or, for a pid from another container, not)."""
+import math
 import os
 import sys
+import time
 
 import psutil
+
+from . import system
 
 
 def birth(pid):
@@ -42,16 +46,51 @@ def myself(pid=None):
     return None if born is None else {"pid": pid, "birth": born}
 
 
-def known(who):
-    """(pid, birth) from another process's myself(), if that is a process here that lives; otherwise (None, None)."""
+def _said(who):
+    """(pid, birth, is that a process here that lives) from another process's myself(), or None: `who` doesn't say."""
     try:
         pid, born = int(who["pid"]), float(who["birth"])
-        here = birth(pid)
-        if pid > 1 and here is not None and abs(here - born) <= 0.001:
-            return pid, born
     except (KeyError, TypeError, ValueError, OverflowError):
-        pass
-    return None, None
+        return None
+    here = birth(pid)
+    return pid, born, here is not None and abs(here - born) <= 0.001
+
+
+def known(who):
+    """(pid, birth) from another process's myself(), if that is a process here that lives; otherwise (None, None)."""
+    pid, born, here = _said(who) or (None, None, False)
+    return (pid, born) if here and pid > 1 else (None, None)
+
+
+def elsewhere(who):
+    """[pid, birth] from another process's myself(), if that is no process here: it runs in a container that shares the host's
+    network, and its numbers are those in there. None: it is one here, or `who` doesn't say."""
+    pid, born, here = _said(who) or (None, None, True)
+    return None if here or not math.isfinite(born) else [pid, born]
+
+
+_terminals_at = [float("-inf")]
+
+
+def terminal(p):
+    """The controlling terminal of psutil.Process `p`, or None. psutil lists the computer's terminals once and never again, so one that
+    was opened since would be no terminal: here it does so anew, but at most twice a second (it takes 0.4 ms, and many processes are asked)."""
+    got = p.terminal()
+    if got is None and time.monotonic() - _terminals_at[0] > 0.5:
+        _terminals_at[0] = time.monotonic()
+        try:
+            psutil._psposix.get_terminal_map.cache_clear()
+        except AttributeError:          # (not a public part of psutil)
+            return None
+        got = p.terminal()
+    return got
+
+
+def _took_over(pid, child):
+    """Has this process only got the number of `child`'s parent, which has ended? Asked on Windows, where the child keeps that number;
+    elsewhere it gets a new parent. A birth that can't be told proves nothing, so the chain ends there too."""
+    born, child_born = birth(pid), birth(child)
+    return born is None or child_born is None or born > child_born
 
 
 def ancestors(of=None):
@@ -60,9 +99,10 @@ def ancestors(of=None):
         pid = os.getppid() if of is None else psutil.Process(of).ppid()
     except Exception:
         return []
-    out = []
-    while pid > 1 and pid not in out and len(out) < 200:
+    out, child = [], os.getpid() if of is None else of
+    while pid > 1 and pid not in out and len(out) < 200 and not (system.WINDOWS and _took_over(pid, child)):
         out.append(pid)
+        child = pid
         try:
             pid = psutil.Process(pid).ppid()
         except Exception:

@@ -34,7 +34,7 @@ print(json.dumps({"start": start, "end": time.time(), "job": os.environ.get("LOA
 
 # A sandboxed process that does harm: argv[1] says what. It prints "ready" once it does, and stays.
 HARM = """import fcntl, json, os, signal, subprocess, sys, time
-from loadcap import sandbox_queue as sq
+from loadcap import sandbox_queue as sq, sandbox_server as srv
 path = sq.folder()
 fd = os.open(os.path.join(path, "box"), os.O_RDONLY)
 born = 0
@@ -292,6 +292,30 @@ def short_status(inst, codex, base, mode, check):
           code == 1 and doc["snapshot_status"] == "unavailable" and "jobs" not in doc)
 
 
+def learns(inst, codex, base, mode, check):
+    """A run in the sandbox teaches the next one there how much memory it needs, and none outside."""
+    env, work = inst.env(CODEX_HOME=os.path.join(base, "codex")), os.path.join(base, "work")
+    size = [sys.executable, "-m", "loadcap", "run", "--", sys.executable, "-c",
+            "import time; x = bytearray(100 << 20); time.sleep(11); print(len(x), %r)" % mode]
+    boxed = [codex, "sandbox", "-c", 'sandbox_mode="%s"' % mode, "--"] + size
+
+    def run(argv):
+        r = subprocess.run(argv, cwd=work, env=env, capture_output=True, text=True, timeout=60)
+        print("    " + r.stderr.strip())
+        return r.stderr
+
+    first = run(boxed)
+    known = [s for s in get(inst, "/sizes")["sizes"] if s["sandbox"]]
+    print("    " + json.dumps(known))
+    check(mode + ": the first run knows nothing, and is measured", "no earlier run of 10 s or more known" in first and len(known) == 1)
+    procs = [subprocess.Popen(argv, cwd=work, env=env, text=True, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL)
+             for argv in (boxed, size)]
+    inside, outside = [p.communicate(timeout=60)[1] for p in procs]
+    print("    in:  %s\n    out: %s" % (inside.strip(), outside.strip()))
+    check(mode + ": the next one there is told", "learned from 1 earlier run" in inside)
+    check(mode + ": one outside is not", "no earlier run of 10 s or more known" in outside)
+
+
 def main():
     codex = shutil.which("codex")
     if not codex:
@@ -342,6 +366,7 @@ def main():
                       == [("finished", "done", mode, True)] * 2)
                 check(mode + ": no lease is left", get(inst, "/leases") == [])
                 short_status(inst, codex, base, mode, check)
+            learns(inst, codex, base, "workspace-write", check)
             attacks(inst, codex, base, check)
         linked_run_folder(base, check)
     finally:

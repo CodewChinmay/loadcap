@@ -1,140 +1,93 @@
 # Using loadcap with Codex CLI
 
-Two Codex sessions build in separate worktrees while a subagent starts a test suite. Each job fits on its own.
-Together they can use up the machine's memory. Put the heavy commands through `loadcap run` and they share one
-local queue. Jobs that fit together run together. The others wait for cores or RAM.
+Two Codex sessions build in separate worktrees while a subagent starts a test suite. Each fits on its own, together they fill the memory. With loadcap they share one
+queue: what fits runs side by side, the rest waits.
 
-The queue doesn't reduce the Codex app's own memory use, manage MCP servers or make a single oversized build fit.
-For the first two, see [what fills a Mac's memory with Codex subagents](https://ibrahem-al.github.io/loadcap/codex-subagents-memory-mac/).
-For the last, [use fewer workers](https://ibrahem-al.github.io/loadcap/limit-test-and-build-workers/);
-`loadcap run --cpu 4` [sets that for some tools](agent-integration.md#workers-inside-a-command).
+loadcap doesn't make the Codex app itself smaller ([what fills a Mac's memory with Codex subagents](https://ibrahem-al.github.io/loadcap/codex-subagents-memory-mac/)),
+and one build that is too large stays too large. For that, [use fewer workers](https://ibrahem-al.github.io/loadcap/limit-test-and-build-workers/):
+`loadcap run --cpu 4` [sets that for some tools](run.md#workers-inside-a-command).
 
 ## Try it without changing Codex settings
 
-After [installing loadcap](../README.md#install), run this in a regular terminal on macOS or Linux.
-It starts a coordinator without installing a login service or editing agent files.
+[Install loadcap](../README.md#install). Then, in a normal terminal:
 
 ```bash
 loadcap start
 loadcap doctor
 ```
 
-With an idle queue, the first test job reserves every core and sleeps for two seconds. Look for
-`the second job runs` and an `ok` line for the queue. Now ask Codex to run this once, with no changes to its instructions:
+`loadcap doctor` lets two tiny jobs wait for each other. Look for `ok     queue        works`. Now ask Codex to run this, and type `loadcap status` in your terminal meanwhile:
 
 ```bash
-loadcap run --cpu 1 --ram 0.1 --label "Codex trial" -- sleep 5
+loadcap run --cpu 1 --ram 0.1 --label "Codex trial" -- sleep 20
 ```
 
-Run `loadcap status` in your terminal during those five seconds. Look for `Codex trial`.
-To end the trial, run `loadcap shutdown`.
+The list shows `Codex trial`. `loadcap shutdown` ends the trial.
 
-**To keep it, run `loadcap init` once.** It starts loadcap at every login. Codex's sandbox and the hook can't start it, so without this
-your builds stop queueing after the next restart, and nothing in Codex tells you.
+<a id="choose-how-codex-uses-the-queue"></a>
 
-## Choose how Codex uses the queue
-
-**Rules and hook** are a good starting point. The rules ask Codex to wrap heavy commands and pass the
-instructions to subagents. The hook catches [common builds and tests](agent-integration.md#what-counts-as-heavy)
-when Codex forgets. Run this in your terminal:
+## Set it up
 
 ```bash
+loadcap init
 loadcap agents install --codex --hooks
 ```
 
-This updates `AGENTS.md` and `hooks.json` under `~/.codex` (or `CODEX_HOME`).
-[Existing files are backed up](agent-integration.md#what-loadcap-agents-changes).
+The first line starts loadcap now and at every login. If it offers to set up Codex, `y` does the same as the second line. Without `loadcap init`, only the hook can
+start loadcap after a restart of the computer: a `loadcap run` in Codex's sandbox finds no queue then, and runs the command directly.
 
-**Rules only** suit you if you want Codex to decide what to queue. It can miss commands.
-This is also the option on [Windows](faq.md#does-it-run-on-windows), where the hook and sandbox queue are unavailable.
+The second adds rules to `~/.codex/AGENTS.md` and a hook to `~/.codex/hooks.json` ([what is there stays](agent-integration.md#what-loadcap-agents-changes)). The rules ask Codex
+to write `loadcap run` in front of heavy commands. The hook does it for [common builds and tests](agent-integration.md#what-counts-as-heavy) when Codex forgets.
 
-```bash
-loadcap agents install --codex
-```
-
-**Plugin** is an alternative if you manage tools through [Codex plugins](https://learn.chatgpt.com/docs/plugins).
-It provides the hook and a skill without adding global instructions. Keep loadcap installed separately.
-Use only one copy of the hook.
-
-```bash
-codex plugin marketplace add Ibrahem-al/loadcap
-codex plugin add loadcap@loadcap
-```
-
-## What works in the default sandbox?
-
-Codex's [default workspace-write sandbox](https://learn.chatgpt.com/docs/agent-approvals-security) blocks network
-access, including localhost. Leave it that way. On macOS and Linux, `loadcap run` uses file locks to queue
-with an **already running** coordinator. `loadcap status` shows a short snapshot.
-
-Start the coordinator and control jobs from a regular terminal. Sandboxed runs can use sizes learned outside
-the sandbox but don't teach loadcap new ones. [Sandbox details](agent-integration.md#codex-and-its-sandbox)
+Leave out `--hooks` for the rules alone. If you prefer Codex plugins, there is [one with the same hook](agent-integration.md#install-it). Use one of the two, not both.
 
 ## Trust the hook
 
-Open a new Codex session after setup. If you chose a hook, review its command under **Hooks need review**
-or open `/hooks`. Trust it if you recognize it. Codex skips untrusted hooks and can ask again after updates.
-[OpenAI's hook guide](https://learn.chatgpt.com/docs/hooks) explains the review.
+**Codex skips the hook until you trust it,** and `codex exec` doesn't say so. Start `codex` and say yes when it asks to review the hook, or open `/hooks`. In the desktop app it is under
+**Settings > Hooks**. Codex asks again after an update that changes the hook, and for the plugin after each one.
+
+<a id="check-the-setup"></a>`loadcap doctor`, in a terminal, shows `TO DO  Codex` until that is done.
+
+Sessions that are already open don't have the rules and the hook: start a new one.
+
+## What works in the default sandbox?
+
+Queuing does, on macOS and Linux, while loadcap runs outside. Leave the sandbox as it is. In it, `loadcap status` and `loadcap limits` give a short view. To pause, stop or limit
+jobs, use a terminal. [The whole table](agent-integration.md#codex-and-its-sandbox). On [Windows](agent-integration.md#codexs-sandbox-on-windows) it depends on Codex's settings.
 
 ## While a command waits
 
-A line like this means the command hasn't started. It updates about every 30 seconds or when the wait changes.
-
 ```text
-loadcap run: queued, number 1 in the queue (waiting for CPU cores (18 of 18 in use))...
+loadcap run: queued, number 1 in the queue (waiting for CPU cores (18 of 18 asked for))...
+loadcap run: starting now, after 4 min in the queue
 ```
 
-By default loadcap keeps waiting. To let Codex work on something else after 90 seconds, ask it to use
-`--max-wait` before the separator. For example, in a project with a Makefile and a test target:
+Until the second line the command hasn't started. Codex waits. To let it do something else after 90 seconds:
 
 ```bash
 loadcap run --max-wait 90 -- make -j4 test
 ```
 
-If loadcap gives up, it reports exit **75**. The test target never started. If it kept the place, retry the same
-command from the same folder in the same session within ten minutes.
-[Timeouts and retries](agent-integration.md#giving-up-after-a-while---max-wait)
+Exit code **75** then means: never started, no failure. The same command from the same folder [gets its place back](run.md#giving-up-after-a-while---max-wait) for ten minutes.
+On Windows Codex sees 1 instead, as for every failure in PowerShell; the message is the same.
+
+**Where an administrator's policy forbids [unified exec](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/tools/spec_plan.rs),** Codex
+stops a command after [10 seconds](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/exec.rs), waiting included, unless it asks for a longer
+timeout. No `--max-wait` fits into 10 seconds: let Codex ask for a longer one, and give `--max-wait` about 30 seconds less than that.
 
 ## Why did a command skip the queue?
 
-**You chose “always allow”.** If a [Codex permission rule](https://learn.chatgpt.com/docs/agent-configuration/rules)
-names a command prefix such as `make -j4 test`, the hook leaves matching commands alone. Adding a prefix would
-change which permission rules apply. Ask Codex to use the wrapped command above and review any new prompt.
-
-**Codex ignored the instructions.** A nonempty `AGENTS.override.md` in your Codex home takes precedence over
-`AGENTS.md` there. Copy the [rules block](agent-integration.md#the-rules-block) from `loadcap agents show` into the active file by hand.
-[OpenAI's instruction order](https://learn.chatgpt.com/docs/agent-configuration/agents-md) applies separately in each directory.
-
-## Check the setup
-
-```bash
-loadcap doctor
-loadcap status
-```
-
-Run both in a regular terminal. Follow any `TO DO` for Codex. [Doctor](agent-integration.md#check-that-it-works)
-tests a directly installed hook. It can't test the plugin hook or see what an open session loaded.
-Check `status` during a build.
-
-- **Coordinator unavailable?** Run `loadcap start` outside Codex, and `loadcap init` to have it start at every login.
-  Without the coordinator, commands normally run directly.
-- **Still missing a build?** Start a fresh session. Check [what the hook skips](agent-integration.md#what-it-leaves-alone)
-  and ask Codex to wrap that command explicitly.
+- **The hook isn't trusted,** or the session is older than the hook. See above.
+- **loadcap wasn't running.** `loadcap run` then says `coordinator unavailable`. Run `loadcap init` in a terminal.
+- **You chose "always allow".** The hook leaves commands alone that a [Codex rule](https://learn.chatgpt.com/docs/agent-configuration/rules) names.
+  `loadcap doctor` names the rule and [says what to do](agent-integration.md#a-rule-that-keeps-a-command-out).
+- **Codex reads another file.** An `AGENTS.override.md` with text in your Codex home counts instead of `AGENTS.md`. Copy the output of `loadcap agents show` into it.
+- **The hook doesn't know the command,** or [leaves it alone](agent-integration.md#what-it-leaves-alone). Ask Codex to write `loadcap run --` in front of it.
 
 ## Remove it
-
-For either direct installation, remove the rules and hook together:
 
 ```bash
 loadcap agents uninstall --codex
 ```
 
-For the plugin instead:
-
-```bash
-codex plugin remove loadcap@loadcap
-codex plugin marketplace remove loadcap
-```
-
-Remove any block you copied by hand and start a new session. [Uninstall loadcap itself](../README.md#uninstall)
-if you no longer need it.
+This removes rules and hook. For the plugin: `codex plugin remove loadcap@loadcap`, then `codex plugin marketplace remove loadcap`. After that start a new session. [Uninstall loadcap itself](../README.md#uninstall).

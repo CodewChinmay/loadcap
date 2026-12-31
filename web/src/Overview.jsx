@@ -3,9 +3,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PanelGrid, zoneOf } from './panels.jsx';
 import {
   ago, ageSec, arr, duration, gb, jobStateText, jobTone, mb, num, obj, pct, priorityText,
-  checkpointTone, eventSrc, QUOTA_LOW, whyPaused,
+  checkpointTone, eventSrc, QUOTA_LOW, unsupported, whyPaused,
 } from './format.js';
-import { Boundary, Card, CollapsibleCard, Empty, FitText, Keep, MoreText, cutWords, Meter, PHONE_MQ, Pill, Progress, Seps, snapEnd, chipKeys, SourceTag, TableWrap, TOUCH, useApp, usePhone, Words } from './ui.jsx';
+import { Boundary, Card, CollapsibleCard, Empty, FitText, Keep, MoreText, cutWords, Meter, PHONE_MQ, Pill, Progress, Seps, snapEnd, chipKeys, SourceTag, TableWrap, TOUCH, useApp, useFades, usePhone, Words } from './ui.jsx';
 
 // "Process exited with code 137 (out of memory) · ended 5.3 h ago": the reason's last word, the "·" and "ended …" never
 // break apart, so a wrapped line neither ends nor starts with the separator
@@ -14,10 +14,10 @@ function failEnded(why, when) {
   return <>{k > 0 ? why.slice(0, k + 1) : ''}<span className="nw">{k > 0 ? why.slice(k + 1) : why} · ended {when}</span></>;
 }
 import { SOURCE_KEY } from './charts.jsx';
-import { AttentionList, barTone, buildBoard, DetailProvider, endingText, etaText, History, jobBucket, JobFlags, jobMetrics, LANES, LeaseMeters, metricLine, ownerWords, PausedPill, sessionHue, PausedList, resumeHow, ResumeLine, plainQueueReason, QueueBoard, relaunchedSet, RunningNow, SessionTag, useDetail, wasRelaunched } from './Board.jsx';
-import { takePendingAnchor, takePendingHow, scrollToAnchor, VIEWS } from './nav.js';
+import { AttentionList, barTone, buildBoard, DetailProvider, endingText, etaText, hasSteps, hasTraining, History, jobBucket, JobFlags, jobMetrics, LANES, LeaseMeters, metricLine, ownerWords, PausedPill, sessionHue, PausedList, resumeHow, ResumeLine, plainQueueReason, QueueBoard, relaunchedSet, RunningNow, runningSince, SessionTag, useDetail, wasRelaunched } from './Board.jsx';
+import { goTo, viewHref, takePendingAnchor, takePendingHow, scrollToAnchor, VIEWS } from './nav.js';
 
-const BACKEND = { mac: 'Mac', colab: 'Colab', kaggle: 'Kaggle' };
+const BACKEND = { mac: 'Computer', colab: 'Colab', kaggle: 'Kaggle' };
 export const backendName = (b) => BACKEND[b] || b || '–';
 
 const SESSION_STATUS = {
@@ -26,25 +26,24 @@ const SESSION_STATUS = {
   ended: { tone: 'neutral', label: 'Ended' },
 };
 
-// Status: "Quiet (no recent check-in)" (watch) whenever the coordinator marks the session stale
-// (no heartbeat for 2 min, core.py HEARTBEAT_TIMEOUT_S) or the last check-in is older than that; otherwise the session's RUNNING jobs
-// decide: "Active · N jobs running", or "Idle · no jobs running" / "Idle · no jobs" when none runs. "Last check-in" uses the same timestamp.
+// "Quiet" when the coordinator marks the session stale (no heartbeat for 2 min) or its last check-in is older than that; otherwise its jobs decide:
+// Active (running), Waiting (in the queue) or Idle.
 const QUIET_AFTER_S = 120;
 const RUN_STATES = ['running', 'pausing', 'resuming'];
-export function sessionStatus(s, now, jobs) {
+export function sessionStatus(s, now, jobs, queue = []) {
   if (s.status === 'ended') return SESSION_STATUS.ended;
   const age = ageSec(s.last_heartbeat, now);
   if (s.status === 'stale' || (age != null && age > QUIET_AFTER_S)) return SESSION_STATUS.stale;
   const mine = jobs.filter((j) => j && j.session_id === s.id);
-  const run = mine.filter((j) => RUN_STATES.includes(j.state)).length;
+  const queued = new Set(arr(queue).map((l) => l && l.job_id)), live = mine.filter((j) => RUN_STATES.includes(j.state));
+  const run = live.filter((j) => !queued.has(j.id)).length, wait = live.length - run;
+  if (!run && wait) return { tone: 'neutral', label: `Waiting · ${wait} job${wait === 1 ? '' : 's'} in the queue` };
   if (run) return { tone: 'ok', label: `Active · ${run} job${run === 1 ? '' : 's'} running` };
   if (s.status === 'active' || s.status === 'stale' || s.status == null) return { tone: 'neutral', label: mine.some((j) => j.state !== 'finished') ? 'Idle · no jobs running' : 'Idle · no jobs' };
   return SESSION_STATUS[s.status] || { tone: 'neutral', label: s.status };
 }
 
-// ONE derivation of "active" for the header's "N active sessions" and the Sessions view's "3 sessions · N active": a session
-// is active unless it ended or reads "Quiet (no recent check-in)" (the coordinator marks it stale, or its last check-in is older
-// than the Quiet threshold), the same rule as its status pill
+// "active", for the header's count and the Sessions view: not ended and not Quiet
 export function sessionActive(s, now, jobs) {
   if (!s || typeof s !== 'object') return false;
   const st = sessionStatus(s, now, arr(jobs));
@@ -58,12 +57,9 @@ export function TabLink({ tabId, children }) {
   return <a className="tab-link" href={`#tab=${encodeURIComponent(tabId)}`}>{children ?? t.title}</a>;
 }
 
-// Compact alert: one row per flag (message, job, session, tab, age; the rule code as small muted text),
-// coloured by the flag's own severity: red unless the flag says it is only a warning (a
-// flag without a severity is red, like the red "Unusual" checkpoint pill elsewhere).
-// a flag's own severity decides; without one, the check it comes from does: a spike, an overdue checkpoint, a stall or an
-// unconfirmed stop is a warning (amber); NaN loss, a full disk, an error or an unknown check stays red (a flag without a severity is red).
-const WATCH_RULES = /^(grad_norm_spike|checkpoint_age|loss_spike|stall|stalled|unconfirmed|slow|throughput_drop)$/;
+// A flag's own severity decides its colour; without one its check does: a spike, an overdue checkpoint, a stall, a job over its memory or an unconfirmed stop is a
+// warning, anything else (NaN loss, a full disk, an unknown check) red.
+const WATCH_RULES = /^(grad_norm_spike|checkpoint_age|loss_spike|stall|stalled|unconfirmed|slow|throughput_drop|over_ram)$/;
 const FLAG_TONE = (f) => {
   const sev = String(f.severity ?? f.level ?? '').toLowerCase();
   if (/^(warn|warning|watch|info|notice)$/.test(sev)) return 'watch';
@@ -74,7 +70,7 @@ const FLAG_TONE = (f) => {
 const FLAGS_WHY = 'Automatic checks. The agent session that owns the job is told and should look into it.';
 // the collapsed row names what is off: "<job> <check>" per flag ("distill-v3 student gradient spike"), joined by " · "
 const RULE_WORDS = { grad_norm_spike: 'gradient spike', checkpoint_age: 'checkpoint overdue', loss_spike: 'loss spike', nan_loss: 'NaN loss', nan: 'NaN loss',
-  stall: 'stalled', stalled: 'stalled', unconfirmed: 'stop not confirmed', disk: 'disk almost full', disk_full: 'disk almost full' };
+  stall: 'stalled', stalled: 'stalled', over_ram: 'more memory than asked for', unconfirmed: 'stop not confirmed', disk: 'disk almost full', disk_full: 'disk almost full' };
 export function flagName(f, jobsById) {
   const job = f.job_id != null ? jobsById[f.job_id] : null;
   const who = job && typeof job.label === 'string' ? job.label.replace(/\s*\([^)]*\)\s*/g, ' ').trim() : '';
@@ -160,17 +156,18 @@ function MacCard({ board }) {
   const usedGb = m.ram_total_gb != null && m.ram_available_gb != null ? m.ram_total_gb - m.ram_available_gb : null;
   const pressure = { normal: ['ok', 'Normal'], warn: ['watch', 'Tight'], critical: ['bad', 'Critical'] }[m.pressure] || ['neutral', m.pressure || 'unknown'];
   const guard = obj(state.guard);
-  const swapTone = { ok: 'neutral', watch: 'watch', tripped: 'bad' }[guard.status] || 'neutral';
+  const bySwap = !unsupported(state, 'strict');          // (Windows: free memory decides alone, whatever swap does)
+  const swapTone = !bySwap ? 'neutral' : { ok: 'neutral', watch: 'watch', tripped: 'bad' }[guard.status] || 'neutral';
   const baseline = guard.swap_baseline_mb;
   // the swap bar is scaled to the guard's limit (baseline + allowed growth), with the limit drawn as a tick like the fan
   // bars: the limit sits at 80% of the bar. colours: slate normally, amber while the guard watches, red when tripped.
   const growth = isFinite(obj(state.settings).swap_growth_mb) && obj(state.settings).swap_growth_mb > 0 ? +obj(state.settings).swap_growth_mb
     : (() => { const mm = /limit (\d+(?:\.\d+)?) ?MB/i.exec(typeof guard.reason === 'string' ? guard.reason : ''); return mm ? +mm[1] : null; })();
-  const swapLimit = growth != null && (guard.mode === 'growth' || guard.mode == null) ? (baseline > 0 ? baseline : 0) + growth : null;
+  const swapLimit = bySwap && growth != null && (guard.mode === 'growth' || guard.mode == null) ? (baseline > 0 ? baseline : 0) + growth : null;
   // the swap bar is scaled to the guard limit itself (64 MB = 100%), its label "48 MB of 64 MB guard limit"
   const swapScale = swapLimit || null;
   return (
-    <Card title="Mac" className="computer computer-mac" sub={m.cores ? `${m.cores} CPU cores · this computer` : 'This computer'} right={<OffBadge backend="mac" />}>
+    <Card title="Computer" className="computer computer-mac" sub={m.cores ? `${m.cores} CPU cores · this computer` : 'This computer'} right={<OffBadge backend="mac" />}>
       <div className="mac-meters">
       <Meter label="CPU" value={pct(m.cpu_pct)} frac={m.cpu_pct / 100} />
       <Meter label="GPU" value={pct(m.gpu_pct)} frac={m.gpu_pct / 100} />
@@ -179,13 +176,13 @@ function MacCard({ board }) {
         note={<>Memory pressure: <Pill tone={pressure[0]}>{pressure[1]}</Pill></>} />
       <Meter label="Swap in use" value={swapLimit ? `${mb(m.swap_used_mb)} of ${mb(swapLimit)} guard limit` : mb(m.swap_used_mb)}
         frac={swapScale ? m.swap_used_mb / swapScale : m.swap_total_mb ? m.swap_used_mb / m.swap_total_mb : null} tone={swapTone}
-        note={<>Swap = memory spilled to disk. It slows everything down, so jobs pause before it grows.
-          {baseline > 0 && ` ${mb(baseline)} was already there when the coordinator started; only growth above that counts.`}</>} />
+        note={!bySwap ? 'Swap = memory spilled to disk. The memory guard goes by free memory, not by swap.' : <>Swap = memory spilled to disk. When it grows too far while memory is short, the memory guard stops a job.
+          {baseline > 0 && ` ${mb(baseline)} was already there; only growth above that counts.`}</>} />
       </div>
       {/* the memory guard's state, mode and reason are here too (the read-only header pill is not a button) */}
       {guard.status && (
         <div className="guard-row">
-          <div className="kv"><span>Memory guard</span><b><Pill tone={{ ok: 'ok', watch: 'watch', tripped: 'bad' }[guard.status] || 'neutral'}>{{ ok: 'OK', watch: 'Watching', tripped: 'Tripped' }[guard.status] || String(guard.status)}</Pill>{guard.mode ? <span className="muted guard-mode"> · {String(guard.mode)} mode</span> : null}</b></div>
+          <div className="kv"><span>Memory guard</span><b><Pill tone={{ ok: 'ok', watch: 'watch', tripped: 'bad' }[guard.status] || 'neutral'}>{{ ok: 'OK', watch: 'Watching', tripped: 'Tripped' }[guard.status] || String(guard.status)}</Pill>{guard.mode && bySwap ? <span className="muted guard-mode"> · {String(guard.mode)} mode</span> : null}</b></div>
           {/* the guard's "Swap grew 48 MB since the start (limit 64 MB)" repeats the swap bar's label, so it is said once
               (the bar); any other reason is shown, and the header's Guard details still carry it */}
           {/* only the exact swap sentence is hidden; a joined reason ("swap grew by 80 MB; memory pressure critical") stays */}
@@ -219,7 +216,7 @@ function CloudCard({ backend, board }) {
   return (
     <Card title={name} className={`computer computer-${backend}`} sub={sub} right={<OffBadge backend={backend} />}>
       <div className="kv"><span>GPU</span><b>{c.gpu ? `${c.gpu_count > 1 ? `${c.gpu_count} × ` : ''}${c.gpu}` : 'None'}</b></div>
-      {/* a slot held by a job that isn't running reads "15 GB held · idle" (was "0.0 GB of 15 GB", which read as free) */}
+      {/* a slot held by a job that isn't running reads "15 GB held · idle" */}
       <Meter label="GPU memory (VRAM)" value={heldIdle ? `${gb(heldIdle)} held · idle` : c.vram_total_gb ? `${gb(c.vram_used_gb ?? 0)} of ${gb(c.vram_total_gb)}` : '–'} frac={vramFrac} held={!!heldIdle} />
       {backend === 'colab' && (
         <div className="kv"><span>Runtime left</span><b>{c.runtime_left_min == null ? '–' : c.runtime_left_min <= 0 ? 'None (used up)' : duration(c.runtime_left_min * 60)}</b></div>
@@ -242,7 +239,7 @@ function CloudCard({ backend, board }) {
 // ("GPU · Tesla T4 (15 GB)"); nothing is hover-only
 function leaseParts(l, cloud) {
   const parts = [];
-  if (l.cpu_cores) parts.push(`${num(l.cpu_cores)} cores`);
+  if (l.cpu_cores) parts.push(`${num(l.cpu_cores)} core${l.cpu_cores === 1 ? '' : 's'}`);
   if (l.ram_gb) parts.push(`${gb(l.ram_gb)} RAM`);
   if (l.gpu) {
     const c = obj(obj(cloud)[l.backend]);
@@ -263,7 +260,7 @@ function holdingExtra(holding, shown) {
 
 function leaseText(l) {
   const parts = [backendName(l.backend)];
-  if (l.cpu_cores) parts.push(`${num(l.cpu_cores)} cores`);
+  if (l.cpu_cores) parts.push(`${num(l.cpu_cores)} core${l.cpu_cores === 1 ? '' : 's'}`);
   if (l.ram_gb) parts.push(`${gb(l.ram_gb)} RAM`);
   if (l.gpu) parts.push(l.vram_gb ? `GPU ${gb(l.vram_gb)}` : 'GPU');
   return parts.join(' · ');
@@ -279,12 +276,12 @@ function Sessions() {
   const nActive = live.filter((s) => sessionActive(s, now, state.jobs)).length;   // the header's helper
   const list = showEnded ? [...live, ...ended] : live;
   return (
-    <Card id="sec-sessions" className="flat-phone" title="agent sessions"
+    <Card id="sec-sessions" className="flat-phone" title="Agent sessions"
       sub={<>{live.length ? <b className="sess-count">{`${live.length} session${live.length === 1 ? '' : 's'} · ${nActive} active`}</b> : null}{live.length ? ' · ' : ''}Each one is an AI coding agent (or a shell) working on a task. Priority decides who gets the computer first.</>}>
       {!list.length && <Empty>No active sessions right now.</Empty>}
       <ul className="sessions">
         {list.map((s) => {
-          const st = sessionStatus(s, now, arr(state.jobs));
+          const st = sessionStatus(s, now, arr(state.jobs), state.queue), waits = arr(state.queue).some((l) => l && l.session_id === s.id);
           const granted = arr(s.leases).map((id) => leasesById[id]).filter((l) => l && l.status === 'granted');
           return (
             <li key={s.id} className={`session ${controls && s.status !== 'ended' ? 'has-ctl' : ''}`}>
@@ -311,7 +308,7 @@ function Sessions() {
                       </span>
                     ))}
                   </span>
-                ) : <span><span className="muted">Holding:</span> {s.holding || 'nothing'}</span>}
+                ) : <span><span className="muted">{waits && s.holding ? 'Waiting:' : 'Holding:'}</span> {s.holding || 'nothing'}</span>}
                 {granted.length > 0 && (() => {
                   const extra = holdingExtra(s.holding, granted.map((l) => [backendName(l.backend), ...leaseParts(l, state.cloud)].join(' ')).join(' '));
                   return extra ? <span className="hold-extra muted">{extra}</span> : null;
@@ -332,13 +329,9 @@ function Sessions() {
   );
 }
 
-// Every job in one table. Desktop: fits its card (the reason a job is paused or queued sits under its state
-// pill; where it runs and its session sit under its name). Below 640 px each row is a stacked card.
-// the State column shows the job's one bucket (Needs you / Running / Queued #n / Paused / ending) and the same
-// "Held: …" line as the queue. `compact` (the All jobs view): on a phone one short row per job (name, bucket,
-// progress); tapping its chevron shows the details and the controls.
-// All jobs in bucket order: Needs you, Running, Queued (by position), Paused, Finished (newest first)
-const BUCKET_RANK = { needs: 0, running: 1, queued: 2, paused: 3, other: 3, finished: 4 };
+// Every job in one table; below 640 px each row is a card. `compact` (All jobs): on a phone a short row per job that opens on a tap. In bucket order: Needs you,
+// Running, Queued (by position), Paused, Finished (newest first).
+const BUCKET_RANK = { needs: 0, running: 1, queued: 2, paused: 3, other: 3, stopped: 4, finished: 5 };
 export function sortByBucket(jobs, board, controls) {
   const key = (j) => {
     const b = jobBucket(board, j, controls);
@@ -352,10 +345,8 @@ export function sortByBucket(jobs, board, controls) {
   return keyed.map((x) => x[1]);
 }
 
-// the Controls cell is the fixed action grid [primary][secondary][⋯][Cancel]; ⋯ always holds "Details" (opens the job's
-// drawer). phone All jobs card = line 1 the full-width title; line 2 the state pill + machine · session (muted) and the
-// state's primary action on the right; line 3 the reason, up to 2 lines, cut only between words. Tapping the card opens it.
-export function JobsTable({ jobs, showSession = true, showTab = true, compact = false }) {
+// leftOut: finished jobs that the state leaves out and that would belong in this table
+export function JobsTable({ jobs, showSession = true, showTab = true, compact = false, leftOut = 0 }) {
   const ctx = useApp();
   const { now, controls, sessionsById, state } = ctx;
   const board = useMemo(() => buildBoard(state), [state]);
@@ -378,17 +369,19 @@ export function JobsTable({ jobs, showSession = true, showTab = true, compact = 
         <tbody>
           {jobs.map((j) => {
             const ck = checkpointTone(j, now);
-            const b = jobBucket(board, j, controls, state);
+            const b = jobBucket(board, j, controls, state, now);
+            const rests = b.key === 'paused' || b.key === 'stopped';
             const why = b.key === 'queued'
               ? ((controls && controls.queueWhy && controls.queueWhy(b.row, b.idx, b.group, ctx)) || plainQueueReason(b.row, b.idx, b.group, ctx))
               : b.key === 'needs' ? null
                 // a paused job's line is how it resumes and its queue rank; the pill carries the cause (never repeated)
-                : b.key === 'paused' ? <ResumeLine how={resumeHow(j, controls, state)} rank={b.rank} />
+                : rests ? <ResumeLine how={resumeHow(j, controls, state)} rank={b.rank} />
                   : (controls && controls.heatPauseText(j)) || ownerWords(whyPaused(j), controls);
             const s = sessionsById[j.session_id];
+            const since = b.key === 'running' && j.state === 'running' ? runningSince(j, board.granted.find((l) => l.job_id === j.id)) : null;
             // a collapsed phone row keeps one muted line: where · session · the reason or the ETA
             const eta = j.state === 'running' ? etaText(j) : null;
-            // a failed job's card names the failure (was only "ended … ago")
+            // a failed job's card names the failure
             const failWhy = b.key === 'finished' ? whyPaused(j) : '';
             const reason = b.key === 'needs' ? b.blocker && b.blocker.text : b.key === 'running' ? (eta ? eta.text : null)
               : b.key === 'finished' ? (failWhy ? failEnded(failWhy, ago(j.updated_at, now)) : `ended ${ago(j.updated_at, now)}`) : why || (b.blocker && b.blocker.text) || b.place;
@@ -403,17 +396,17 @@ export function JobsTable({ jobs, showSession = true, showTab = true, compact = 
             const finResult = fin ? (fml ? fml.join(' · ') : endingText(j, wasRelaunched(relaunched, j), !!controls)) : null;
             // on a phone the whole card opens the job's drawer (it has every detail); no separate chevron
             return (
-              <tr key={j.id} className={[rc ? 'is-compact' : '', fin ? 'is-finished fin-row' : '', j === firstFin ? 'fin-first' : '', b.key === 'paused' ? 'is-paused-row' : ''].filter(Boolean).join(' ') || undefined}
+              <tr key={j.id} className={[rc ? 'is-compact' : '', fin ? 'is-finished fin-row' : '', j === firstFin ? 'fin-first' : '', rests ? 'is-paused-row' : ''].filter(Boolean).join(' ') || undefined}
                 onClick={rc ? (e) => { if (!e.target.closest('button, a, select, input, textarea, label, [role="menu"]') && window.matchMedia(PHONE_MQ).matches) openDetail({ job: j.id }, e.currentTarget.querySelector('.job-name-btn')); } : undefined}>
                 <td className="job-label cell-title">
                   {/* phone: the finished group opens with its heading "Finished (n)" */}
-                  {j === firstFin && <span className="fin-head" role="heading" aria-level={3}>Finished ({finN})</span>}
+                  {j === firstFin && <span className="fin-head" role="heading" aria-level={3}>Finished ({finN + leftOut})</span>}
                   <span className="job-name">{rc
-                    ? <button type="button" className="job-name-btn" aria-haspopup="dialog" onClick={(e) => { e.stopPropagation(); openDetail({ job: j.id }, e.currentTarget); }}><Words>{j.label || j.id}</Words></button>
+                    ? <button type="button" className="job-name-btn" data-job={j.id} aria-haspopup="dialog" onClick={(e) => { e.stopPropagation(); openDetail({ job: j.id }, e.currentTarget); }}><Words>{j.label || j.id}</Words></button>
                     : <Words>{j.label || j.id}</Words>}</span>
                   {rc && (
                     <div className="job-line2">
-                      {b.key === 'paused' ? <PausedPill job={j} /> : <Pill tone={b.tone}>{b.state || b.label}{b.key === 'finished' && wasRelaunched(relaunched, j) ? ' · relaunched' : ''}</Pill>}
+                      {rests ? <PausedPill job={j} /> : <Pill tone={b.tone}>{b.state || b.label}{b.key === 'finished' && wasRelaunched(relaunched, j) ? ' · relaunched' : ''}</Pill>}
                       <span className="job-line">{line}</span>
                     </div>
                   )}
@@ -426,12 +419,12 @@ export function JobsTable({ jobs, showSession = true, showTab = true, compact = 
                   {compact && reason && <MoreText className="job-reason" lines={3} what="reason">{reason}</MoreText>}
                   {/* phone paused card: one muted line "session · how it resumes · #n" (replaces the session line and the
                       resume line there; both stay on a wide screen and in the drawer) */}
-                  {compact && b.key === 'paused' && <p className="job-pline"><span className="seps"><Seps>
-                    {s ? <SessionTag id={j.session_id} /> : null}<span>{resumeHow(j, controls, state)}</span>{b.rank ? <span>{b.rank}</span> : <span className="c-pline-where">on {backendName(j.backend)}</span>}
+                  {compact && rests && <p className="job-pline"><span className="seps"><Seps>
+                    {s ? <SessionTag id={j.session_id} /> : null}<span className="pline-how">{resumeHow(j, controls, state)}</span>{b.rank ? <span>{b.rank}</span> : <span className="c-pline-where">on {backendName(j.backend)}</span>}
                   </Seps></span></p>}
                   {/* the collapsed phone card carries [primary] [⋯] for every unfinished job, so Details, Stop after
                       epoch and Cancel job… are one ⋯ away without opening the card */}
-                  {compact && phone && controls && j.state !== 'finished' && <div className="job-line-act"><controls.JobControls job={j} onDetails={() => openDetail({ job: j.id })} /></div>}
+                  {compact && phone && controls && j.state !== 'finished' && <div className="job-line-act"><controls.JobControls job={j} onDetails={(el) => openDetail({ job: j.id }, el)} /></div>}
                   <div className="job-sub">
                     <span>{backendName(j.backend)}</span>
                     {showSession && <span>{s ? <SessionTag id={j.session_id} /> : '–'}</span>}
@@ -442,29 +435,30 @@ export function JobsTable({ jobs, showSession = true, showTab = true, compact = 
                   <div className="st-badges">
                     {/* the job's own state label ("Needs relaunch"), as on Now and in the drawer.
                         a relaunched finished job says so, as in History ("Failed · relaunched") */}
-                    {b.key === 'paused' ? <PausedPill job={j} /> : <Pill tone={b.tone}>{b.state || b.label}{b.key === 'finished' && wasRelaunched(relaunched, j) ? ' · relaunched' : ''}</Pill>}
+                    {rests ? <PausedPill job={j} /> : <Pill tone={b.tone}>{b.state || b.label}{b.key === 'finished' && wasRelaunched(relaunched, j) ? ' · relaunched' : ''}</Pill>}
                   </div>
                   {/* the modifiers as JobFlags pills right under the state pill (desktop rows, tab Jobs on a phone) */}
                   <JobFlags job={j} className="st-flags" />
                   <div className="st-why">
                     {b.blocker && <div className={`why-text held-why tone-${b.blocker.tone}`}>{b.blocker.text}</div>}
                     {why && <div className="why-text">{why}</div>}
-                    {b.place && b.key !== 'paused' && <div className="why-text place-text">{b.place}</div>}
+                    {b.place && !rests && <div className="why-text place-text">{b.place}</div>}
                   </div>
                 </td>
                 {/* a finished job has no actions: a muted dash that says so (not a blank cell) */}
                 {controls && <td className="cell-actions">{j.state === 'finished'
                   ? <span className="no-actions fin-result" title="No actions (finished)"><span className="sr-only">No actions. Result: </span>{finResult}</span>
                   : compact && phone ? null   /* on the phone card these controls sit on the card's action line */
-                    : <controls.JobControls job={j} grid onDetails={() => openDetail({ job: j.id })} />}</td>}
+                    : <controls.JobControls job={j} grid onDetails={(el) => openDetail({ job: j.id }, el)} />}</td>}
                 <td className="cell-progress">
-                  <Progress value={j.progress ?? (j.total_steps ? j.step / j.total_steps : null)}
+                  {/* (a command that failed or never ran did not get to 100%) */}
+                  <Progress value={fin && !hasSteps(j) && j.end_reason !== 'done' ? null : j.progress ?? (j.total_steps ? j.step / j.total_steps : null)}
                     tone={b.key === 'attention' || b.key === 'needs' ? 'needs' : barTone(j)} />
                   <div className="small muted step-line">
                     <span className="seps"><Seps>
-                      {`${j.step != null ? `step ${num(j.step)}` : 'no steps yet'}${j.total_steps ? ` of ${num(j.total_steps)}` : ''}`}
+                      {!hasSteps(j) ? (since ? `running ${duration(ageSec(since, now))}` : null) : `${j.step != null ? `step ${num(j.step)}` : 'no steps yet'}${j.total_steps ? ` of ${num(j.total_steps)}` : ''}`}
                       {j.epoch != null ? `epoch ${num(j.epoch)}` : null}
-                      <span className="saved-at">{j.last_checkpoint_at ? `saved ${ago(j.last_checkpoint_at, now)}` : 'not saved yet'}</span>
+                      {hasSteps(j) && <span className="saved-at">{j.last_checkpoint_at ? `saved ${ago(j.last_checkpoint_at, now)}` : 'not saved yet'}</span>}
                     </Seps></span>
                   </div>
                 </td>
@@ -477,7 +471,10 @@ export function JobsTable({ jobs, showSession = true, showTab = true, compact = 
   );
 }
 
-const txtName = (s) => (typeof s.name === 'string' && s.name) || (typeof s.id === 'string' ? s.id : '');
+// under a table of jobs, when the state has only the newest finished ones
+export function OlderNote({ children }) {
+  return <p className="muted small jobs-older">{children} <a href={viewHref('history')} onClick={(e) => { e.preventDefault(); goTo('history'); }}>History</a>.</p>;
+}
 
 const LEVEL = { info: ['neutral', 'Info'], warn: ['watch', 'Warning'], error: ['bad', 'Error'] };
 
@@ -596,29 +593,17 @@ function HowToRead({ id, onClose }) {
 }
 
 const TOUCH_WORD = TOUCH ? 'Tap' : 'Click';
-// the overview's sections are one chip row on desktop and phone: bordered pill chips,
-// label + count badge, the current view filled (the primary fill), a view that holds a Needs-you item outlined in amber.
-// The chips are links (#tab=overview&view=<id>, so back / forward move between views) with tab semantics: role tablist / tab,
-// aria-selected on the current one (roving tabindex), Left / Right / Home / End move between chips (chipKeys).
-// Phone: the same chips in one sideways-scrolling row (no wrap, scroll-snap, a fade on the side that has more), sticky as
-// header row 2; the current chip is scrolled into view on load and on every change.
-// "How to read this" stays the trailing (i): desktop text button; phone owner = the ⋯ sheet, read-only phone = a
-// 44 px (i) after the row.
+// The overview's views as a row of chips. They are links, so back / forward move between views, with the semantics of tabs: aria-selected, a roving tabindex,
+// and keys (chipKeys). "How to read this" is at its end; on the owner's phone it is in the ⋯ sheet.
 function ViewBar({ items, current, howOpen, onHow, sheet }) {
   const listRef = useRef(null);
-  const [edge, setEdge] = useState({ l: false, r: false });
-  const check = () => {
-    const el = listRef.current;
-    if (el) setEdge({ l: el.scrollLeft > 2, r: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
-  };
+  const [fades, check] = useFades(listRef);
   useLayoutEffect(() => {                   // keep the current view's chip visible in the scrolling row (horizontally only)
     const el = listRef.current;
     snapEnd(el);                            // the far end of the row is a snap point too
     const a = el && el.querySelector('[aria-current="page"]');
     if (a) {
-      // the current view clears the edge fades too
-      // the chips snap to their start (scroll-padding 16 px); a hidden current chip is brought to that snap point,
-      // so the resting position never shows part of a label at the left edge
+      // a hidden current chip is brought to its snap point (16 px in): the row at rest never shows part of a label at its left edge
       const l = a.offsetLeft - el.offsetLeft, r = l + a.offsetWidth, pad = 16;
       if (l < el.scrollLeft + pad || r > el.scrollLeft + el.clientWidth - pad) el.scrollLeft = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, l - pad));
     }
@@ -629,7 +614,7 @@ function ViewBar({ items, current, howOpen, onHow, sheet }) {
   }, [current]);
   return (
     <nav className={`secnav viewbar chipnav ${sheet ? 'how-in-sheet' : ''}`} aria-label="Views of the overview">
-      <div className={`secnav-scroll ${edge.l ? 'fade-l' : ''} ${edge.r ? 'fade-r' : ''}`}>
+      <div className={`secnav-scroll ${fades}`}>
         <div className="secnav-list chip-row" ref={listRef} onScroll={check} role="tablist" aria-label="Overview sections" onKeyDown={chipKeys}>
           {items.map((it) => {
             const on = current === it.id;
@@ -652,6 +637,18 @@ function ViewBar({ items, current, howOpen, onHow, sheet }) {
   );
 }
 
+// before the first job, on the owner's own page: how a job gets here
+export function FirstJob() {
+  return (
+    <Card id="sec-first" title="No jobs yet" sub="A command shows up here when it is started through loadcap.">
+      <p>Put <code>loadcap run --</code> before a build or test, for example <code>loadcap run -- npm test</code>. To see one
+        job wait for another, run <code>loadcap doctor</code> in a terminal.</p>
+      <p className="muted">Coding agents can do it by themselves: <code>loadcap agents install --codex</code> or <code>--claude</code>,
+        then start a new session.</p>
+    </Card>
+  );
+}
+
 export default function Overview({ view: viewProp }) {
   const { state, controls } = useApp();
   const [howOpen, setHowOpen] = useState(false);
@@ -662,20 +659,22 @@ export default function Overview({ view: viewProp }) {
   const board = useMemo(() => buildBoard(state), [state.jobs, state.leases, state.queue, state.flags, state.sessions]);  // eslint-disable-line
   const jobs = sortByBucket(arr(state.jobs).filter((j) => j && typeof j === 'object' && j.id != null), board, controls);
   const running = Object.values(board.running).reduce((n, l) => n + l.length, 0);
+  const leftOut = state.jobs_left_out || 0;
   const versions = arr(state.versions);
   const events = arr(state.events);
-  const live = running + board.waiting + board.paused.length + board.attention.length;
+  const live = running + board.waiting + board.paused.length + board.stopped.length + board.attention.length;
   // a view that holds a Needs-you item (Now and All jobs while any job needs you) gets the amber-outlined chip
   const attn = board.attention.length > 0 ? 'watch' : null;
+  const training = hasTraining(state);
   const items = [
     { id: 'now', label: 'Now', count: live, tone: attn },
-    { id: 'history', label: 'History', count: board.history.length },
-    { id: 'jobs', label: 'All jobs', count: jobs.length, tone: attn },
-    { id: 'computers', label: 'Computers' },
+    { id: 'history', label: 'History', count: board.history.length + leftOut },
+    { id: 'jobs', label: 'All jobs', count: jobs.length + leftOut, tone: attn },
+    (training || view === 'computers') && { id: 'computers', label: 'Computers' },      // (also when its address was opened)
     { id: 'sessions', label: 'Sessions', count: arr(state.sessions).filter((x) => x && x.status !== 'ended').length },
-    { id: 'results', label: 'Results', count: zonePanels.length || null },
+    (training || view === 'results') && { id: 'results', label: 'Results', count: zonePanels.length || null },
     { id: 'activity', label: 'Activity', count: events.length },
-  ];
+  ].filter(Boolean);
 
   // "How to read this" opened from the phone's More actions sheet (also the All sheet and the preview banner)
   const openHow = () => {
@@ -708,27 +707,31 @@ export default function Overview({ view: viewProp }) {
     <div className={`overview view-${view}`} ref={rootRef}>
       <Boundary label="Views"><ViewBar items={items} current={view} howOpen={howOpen} onHow={(force) => { if (force) openHow(); else setHowOpen((v) => !v); }} sheet={!!controls} /></Boundary>
       {howOpen && <Boundary label="How to read this page"><HowToRead id="howto" onClose={() => setHowOpen(false)} /></Boundary>}
-      {/* attention first: Needs you, then the Unusual flags, Running now, Queue, Paused */}
+      {/* attention first: Needs you, then the Unusual flags, Running now, Queue, Paused, Limits */}
       {view === 'now' && <>
+        {!import.meta.env.VITE_PUBLIC && controls && !jobs.length && !live && <Boundary label="First job"><FirstJob /></Boundary>}
         <Boundary label="Needs you"><AttentionList board={board} /></Boundary>
         <Boundary label="Flags"><Flags /></Boundary>
         <Boundary label="Running now"><RunningNow board={board} /></Boundary>
         <Boundary label="Queue"><QueueBoard board={board} /></Boundary>
         <Boundary label="Paused"><PausedList board={board} /></Boundary>
+        {/* after the jobs: how full it is stands in one line above the running ones, with a link to this card */}
+        {!import.meta.env.VITE_PUBLIC && controls && <Boundary label="Limits"><controls.LimitsCard /></Boundary>}
       </>}
       {/* History is finished jobs only; All jobs is its own view (open by default, still collapsible) */}
       {view === 'history' && <Boundary label="History"><History board={board} /></Boundary>}
       {/* the view's only section, so it is always open (no Hide toggle); jobs in bucket order */}
       {view === 'jobs' && (
-        <Card id="sec-alljobs" className="flat-phone" title={`All jobs (${jobs.length})`}
-          sub={<>Every job in one <span className="k-long">table</span><span className="k-short">list</span>, in this order: needs you, running, queued, paused, finished. They save checkpoints regularly so they can pause and pick up where they left off.</>}>
-          <JobsTable jobs={jobs} compact />
+        <Card id="sec-alljobs" className="flat-phone" title={`All jobs (${jobs.length + leftOut})`}
+          sub={<>Every job in one <span className="k-long">table</span><span className="k-short">list</span>, in this order: needs you, running, queued, paused, stopped, finished.{jobs.some(hasSteps) ? ' Training jobs save checkpoints, so they can pause and pick up where they left off.' : ''}</>}>
+          <JobsTable jobs={jobs} compact leftOut={leftOut} />
+          {leftOut > 0 && <OlderNote>{leftOut} older finished {leftOut === 1 ? 'job is' : 'jobs are'} not listed here. See</OlderNote>}
         </Card>
       )}
       {view === 'computers' && <>
         <section className="section-group" id="sec-computers" aria-label="Computers">
           <div className="grid-3 computers-grid">
-            <Boundary label="Mac"><MacCard board={board} /></Boundary>
+            <Boundary label="Computer"><MacCard board={board} /></Boundary>
             <div className="cloud-col">
               <Boundary label="Colab"><CloudCard backend="colab" board={board} /></Boundary>
               <Boundary label="Kaggle"><CloudCard backend="kaggle" board={board} /></Boundary>
@@ -744,7 +747,6 @@ export default function Overview({ view: viewProp }) {
         <Card className="flat-phone" title="Compared with published research" sub="Our numbers next to numbers from papers. Research numbers were not re-run here.">
           <PanelGrid panels={zone('research')} empty="No comparisons with published research yet." />
         </Card>
-        {/* "Posted by sessions" (was the internal name "Session tiles") */}
         <Card className="flat-phone" title="Posted by sessions" sub="Short updates each session chose to show.">
           <PanelGrid panels={zone('tiles')} empty="No tiles yet." tiles />
         </Card>

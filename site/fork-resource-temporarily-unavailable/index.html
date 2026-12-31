@@ -103,8 +103,8 @@ ps -o pid,ppid,etime,command -p 12345</code></pre></div>
 <p><strong>If you are far below the limit</strong>, run <code>ulimit -u</code> in the place that fails, for example through the agent. A script or a sandbox can set a lower limit, and everything it starts inherits it.</p>
 
 <h3 id="linux">On Linux</h3>
-<p>Threads count as well, so one Java or Node program uses many. And there is a second limit, for a container or a systemd unit. <a href="https://man7.org/linux/man-pages/man2/fork.2.html">Either gives the same message</a>:</p>
-<div class="code"><pre tabindex="0"><code>ps -L -U "$(id -u)" -o lwp= | wc -l   # threads
+<p>Threads count as well, so one Java or Node program uses many. And there is a second limit, for a container or a systemd unit. <a href="https://man7.org/linux/man-pages/man2/fork.2.html">Either gives the same message</a>. The first line counts your threads:</p>
+<div class="code"><pre tabindex="0"><code>ps -L -U "$(id -u)" -o lwp= | wc -l
 ulimit -u
 systemctl show "user-$(id -u).slice" \
   -p TasksCurrent -p TasksMax</code></pre></div>
@@ -132,11 +132,11 @@ lsof -p 12345 | wc -l</code></pre></div>
 <p><strong>On Linux</strong>, it can be the number of watchers for your user, which all agents share. <a href="https://man7.org/linux/man-pages/man2/inotify_init.2.html">Too many instances</a> give <code>EMFILE</code>. Too many watched files give <code>ENOSPC</code>, although the disk is not full:</p>
 <div class="code"><pre tabindex="0"><code>sysctl fs.inotify.max_user_instances \
   fs.inotify.max_user_watches
-sudo sysctl fs.inotify.max_user_instances=512   # until restart</code></pre></div>
-<p>First stop watch modes that nobody looks at. An agent needs <code>vitest run</code>, not <code>vitest</code>.</p>
+sudo sysctl fs.inotify.max_user_instances=512</code></pre></div>
+<p>The last line raises the first number until you restart. First stop watch modes that nobody looks at. An agent needs <code>vitest run</code>, not <code>vitest</code>.</p>
 
 <h2 id="old">Before you copy an old sysctl recipe</h2>
-<p>Many answers for macOS set <code>kern.maxprocperuid</code> or install a <code>limit.maxproc.plist</code>. A <a href="https://gist.github.com/tombigel/d503800a282fcadbee14b537735d202c">much-copied one, written for Yosemite</a>, sets 2,048 processes. That is a fifth of what this Mac allows without any change. Look at your own numbers first.</p>
+<p>Many answers for macOS set <code>kern.maxprocperuid</code> or install a <code>limit.maxproc.plist</code>. A <a href="https://gist.github.com/tombigel/d503800a282fcadbee14b537735d202c">much-copied one, written for Yosemite</a>, sets 2,048 processes. That is a fifth of what this Mac allows without any change.</p>
 
 <section class="with">
 <h2 id="where-loadcap-fits">Where loadcap fits</h2>

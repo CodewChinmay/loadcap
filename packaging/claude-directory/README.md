@@ -34,7 +34,7 @@ endorsed by Anthropic.
 1. **"Build the web app and run the tests."** Claude runs the build as `loadcap run ... -- npm run build`. If a second agent is
    building at the same time, one of them waits.
 2. **"What is running on this machine, and what is waiting?"** Claude answers from `loadcap status`.
-3. **"Keep my builds under half of the CPU while I'm on a call."** Claude sets `loadcap cap 50`. `loadcap cap off` lifts it.
+3. **"Keep my builds under half of the CPU while I'm on a call."** Claude sets `loadcap cap 50 --jobs-only`. `loadcap cap off` lifts it.
 
 ## What is in it
 
@@ -47,7 +47,7 @@ Claude decides for each command, so it can miss one. loadcap can also be set up 
 ## Privacy
 
 The plugin collects and sends nothing. `loadcap` runs on your own computer: no account and no telemetry. It keeps its list of
-jobs in `~/.loadcap`, and you can delete it with `loadcap uninstall --purge`.
+jobs, with their command lines and folders, in `~/.loadcap`, and you can delete it with `loadcap uninstall --purge`.
 
 ## If something doesn't work
 

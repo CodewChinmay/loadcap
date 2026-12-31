@@ -5,7 +5,7 @@ Bug reports, tests on other hardware, better documentation and small pull reques
 ## Your first pull request
 
 1. Pick an [open good first issue](https://github.com/Ibrahem-al/loadcap/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
-   Each names the place in the code, what should happen and the test to run.
+   Each names the place in the code, what should happen and how to check it. Some need a system or an editor rather than code.
 2. Comment that you are taking it, unless somebody else has written that. You don't have to wait for an answer. One task at a time,
    please. If it doesn't work out, say so.
 3. [Set up the project](#development-setup). Write the test first and see it fail, then make the change.
@@ -21,7 +21,7 @@ For a problem or an idea that isn't listed, [open an issue](#filing-issues) firs
 
 ## Development setup
 
-You need Git, Python 3.9 or newer and about 100 MB. Nothing is installed outside the folder. On macOS or Linux:
+You need Git, Python 3.9 or newer and about 100 MB. It takes a minute or two, and nothing is installed outside the folder. On macOS or Linux:
 
 ```bash
 git clone https://github.com/Ibrahem-al/loadcap
@@ -64,6 +64,10 @@ For the other commands on this page, write `.venv\Scripts\python.exe` in place o
 - **Only signal processes your test started**, and leave nothing stopped. The test helpers do this for you.
 - **No new runtime dependencies** (today: `fastapi`, `uvicorn`, `psutil`). The training client `loadcap/client.py` needs only the standard library.
 - **Python 3.9** is the oldest supported version.
+- **An agent, a tool or a CI system gets code of its own only when somebody who uses it asks for it** and can try it again after its updates. When
+  a foreign format changes, a command could otherwise get past a person's own rule without a word. For everything else there are the
+  [rules block](docs/agent-integration.md#the-rules-block), the [shims](docs/agent-integration.md#shims-for-everything-without-a-hook)
+  and [`.loadcap.json`](docs/run.md#the-project-file-loadcapjson).
 
 ## Try the CLI by hand (optional)
 
@@ -102,6 +106,9 @@ have Node.js on your PATH (CI uses version 24); without it `relay-compat` is ski
 After a change to `loadcap/core/throttle.py`, `guard.py` or `fans.py`, run `tests/test_fast_throttle.py` and `tests/test_review_fixes.py`
 on macOS (`run_all.py fast-throttle review-fixes`). New behaviour that keeps people safe needs a check in `tests/test_review_fixes.py`.
 
+After a change to a heading or a link in the docs, `python3 scripts/check_docs_links.py` names every link that leads nowhere. A heading
+that is renamed or moved leaves an `<a id="its-old-anchor"></a>` behind, because other sites link to it.
+
 ## Dashboard
 
 You need Node.js and npm. The built files in `loadcap/dashboard/` belong into your pull request, and CI compares them:
@@ -128,8 +135,12 @@ Then run this in a second terminal, and open `http://localhost:5173`. Ctrl-C sto
 (cd web && LOADCAP_PORT=7801 npm run dev -- --port 5173 --strictPort)
 ```
 
-After a change to the read-only public page, run `(cd web && npm run build:public && npm run check:public)`. It fails if something that only
-the local page may have ends up in it.
+Two more checks:
+
+- `(cd web && npm run check:keyboard)` opens the built page in Chrome, without a window, and fails if the keyboard's focus gets lost or a
+  screen reader isn't told. Set `CHROME` if yours is in an unusual place.
+- `(cd web && npm run build:public && npm run check:public)` is for changes to the read-only public page. It fails if something that only the
+  local page may have ends up in it.
 
 ## macOS helpers
 
@@ -147,7 +158,7 @@ swiftc -O -o build/fanwatch loadcap/helpers/fanwatch.swift
 
 - `ruff check .` must pass (line length 130). Match the code around yours; comments say why.
 - **Signals** from the coordinator go through `_signal_job` (`loadcap/core/guard.py`) or `_throttle_signal` (`loadcap/core/throttle.py`). Don't
-  add a third place. Commands that are processes of their own have theirs: `loadcap/leftovers.py` and `loadcap/job_memory.py`.
+  add a third place. Commands that are processes of their own have theirs: `loadcap/leftovers.py`, `loadcap/job_memory.py` and `loadcap/run_guard.py`.
 - **What may leave the computer** goes through the public snapshot's allowlist and the scrubber (`loadcap/core/snapshot.py`, `loadcap/core/scrub.py`).
 
 ## Commits and pull requests

@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from loadcap import client, run_memory, system
+from loadcap import client, run_memory
 from loadcap.core import Core
 from loadcap.db import DB
 from loadcap.sandbox_status import UNNAMED
@@ -63,14 +63,14 @@ def test_a_command_is_published_as_its_program(core, cmd, public):
     """As `loadcap run` registers it. Without --label its label is the command line."""
     label = " ".join(cmd)[:120]
     sid = core.register_session({"name": "project", "task": label})["session_id"]
-    jid = core.create_job(dict(resume_cmd=system.command_line(run_memory.Limit(None, None, cmd).again(cmd)), session_id=sid, backend="mac", label=label))["job_id"]
+    jid = core.create_job(dict(run_memory.Limit(None, None, cmd).resume(cmd), session_id=sid, backend="mac", label=label))["job_id"]
     core.heartbeat(sid, {"keepalive": True, "holding": label})
     core.flag("over_ram", "k", "'%s' uses more memory" % label, session_id=sid, job_id=jid)
     snap = core.public_snapshot()
     assert "SECRET" not in json.dumps(snap)
     assert snap["jobs"][0]["label"] == snap["sessions"][0]["task"] == snap["sessions"][0]["holding"] == public
     said = [e["msg"] for e in snap["events"]] + [snap["flags"][0]["msg"]]
-    assert "Job '%s' started on mac" % public in said and "Session 'project' joined: " + public in said
+    assert "Job '%s' added on mac" % public in said and "Session 'project' joined: " + public in said
     assert "'%s' uses more memory" % public in said
     assert core.build_state()["jobs"][0]["label"] == label      # (your own dashboard shows the command)
 
@@ -83,7 +83,31 @@ def test_lines_about_jobs_that_share_a_name_say_whose_they_are(core):
     assert {e["job_id"] for e in snap["events"] if UNNAMED in e["msg"]} == set(ids)
 
 
+@pytest.mark.parametrize("cmd, public", [(["mysql", "-pSECRET", "shop"], UNNAMED), (["cargo", "build", "--config", "SECRET"], "cargo build")])
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("why", ["a container", "not UTF-8"])
+def test_so_is_one_whose_command_is_not_kept(core, monkeypatch, cmd, public, why, named):
+    """In a container Resume must not run it out here, and a name that isn't UTF-8 can't be stored: then only `named` tells."""
+    monkeypatch.setattr("loadcap.core.jobs.elsewhere", lambda who: [7, 1.0] if why == "a container" and who.get("pid") else None)
+    sent = run_memory.Limit(None, None, cmd).resume(cmd) if why == "a container" else {}
+    label = " ".join(cmd)
+    jid = core.create_job(dict(sent, backend="mac", label=label, named=named, waiter={"pid": 7, "birth": 1.0}))["job_id"]
+    assert core.job(jid)["resume_cmd"] is None
+    snap = core.public_snapshot()
+    assert snap["jobs"][0]["label"] == (core.scrub(label) if named else public) and ("SECRET" in json.dumps(snap)) == named
+
+
+def test_numbers_of_a_job_without_a_label_dont_show_its_command(core):
+    """Reported without a `run` they are kept under its label. The page tells by job_ids whose they are."""
+    ids = [core.create_job({"backend": "mac", "label": c, "resume_cmd": c})["job_id"] for c in ("train -pSECRET", "deploy SECRET")]
+    for i, jid in enumerate(ids):
+        core.progress(jid, {"step": 1, "metrics": {"loss": float(i)}})
+    snap = core.public_snapshot()
+    assert "SECRET" not in json.dumps(snap)
+    assert sorted((m["job_ids"], m["last"]) for m in snap["metrics"].values()) == sorted(([j], float(i)) for i, j in enumerate(ids))
+
+
 def test_a_given_label_is_published(core):
     cmd = ["mysql", "-pSECRET"]
-    core.create_job(dict(resume_cmd=system.command_line(run_memory.Limit(None, None, cmd).again(cmd)), backend="mac", label="nightly import"))
+    core.create_job(dict(run_memory.Limit(None, None, cmd).resume(cmd), backend="mac", label="nightly import"))
     assert core.public_snapshot()["jobs"][0]["label"] == "nightly import"

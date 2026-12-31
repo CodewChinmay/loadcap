@@ -1,5 +1,6 @@
 """Processes: identity (pid + start time), process groups, terminals, priority and memory footprint,
 the peer throttler, agent child discovery and the external cap file."""
+import contextlib
 import ctypes
 import ctypes.util
 import json
@@ -7,11 +8,12 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 import psutil
 
-from .. import job_memory, system
+from .. import job_memory, process_id, system
 from ..system import os
 from .config import (PEER_PIDS_CMD, PID_START_TOLERANCE_S, PS)
 
@@ -27,6 +29,29 @@ except Exception:           # (a container that hides /proc/stat)
     _BOOTED = 0.0
 
 
+def _boot_id():
+    """Linux: which start of the machine this is. None elsewhere, or when it can't be told."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+def keep_boot(db):
+    """As long as the machine runs, every coordinator counts from the same _BOOTED. Setting the clock moves boot_time(), and
+    after a restart the jobs on record would otherwise all seem to have ended."""
+    global _BOOTED
+    boot = _boot_id()
+    if boot is None:
+        return
+    kept = db.kv_get("booted", None)
+    if isinstance(kept, dict) and kept.get("id") == boot:
+        _BOOTED = kept["at"]
+    else:
+        db.kv_set("booted", {"id": boot, "at": _BOOTED})
+
+
 def _created(p):
     """When psutil.Process p was created, as a number that stays the same for as long as it lives. It is what tells
     a job's process from another one with the same pid, and create_time() is no good for that: since psutil 7.1 it
@@ -39,11 +64,22 @@ def _created(p):
 
 
 def proc_started(pid):
-    """When the process with this pid was created (unix time), or None if there is no such process."""
+    """When the process with this pid was created, or None if there is no such process. A number to compare: as a time it is
+    wrong once the clock has been set (start_time)."""
     try:
         return _created(psutil.Process(int(pid)))
     except Exception:
         return None
+
+
+def start_time(started):
+    """What proc_started() said, as a time by the clock as it is now, to be shown and compared with other times."""
+    if started is None or sys.platform == "darwin" or _boot_id() is None:
+        return started
+    try:
+        return started - _BOOTED + psutil.boot_time()
+    except Exception:
+        return started
 
 
 def proc_state(pid, started):
@@ -64,15 +100,49 @@ def proc_state(pid, started):
         return "unknown"
 
 
+_libproc = None
+
+
+def _lib():
+    """macOS' library for what psutil doesn't tell of a process."""
+    global _libproc
+    if _libproc is None:
+        _libproc = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib", use_errno=True)
+    return _libproc
+
+
+def _group_pids(pgid):
+    """The pids the kernel lists for a process group, or None where it can't be asked (then the whole process table is
+    gone through). macOS only: a job is looked at every few seconds, and a Mac has several hundred processes."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        room = 256
+        while room <= 1 << 20:
+            buf = (ctypes.c_int32 * room)()
+            ctypes.set_errno(0)
+            got = _lib().proc_listpids(2, ctypes.c_uint32(int(pgid)), buf, ctypes.sizeof(buf))       # 2: PROC_PGRP_ONLY
+            if got < 0 or (got == 0 and ctypes.get_errno()):
+                return None
+            if got < ctypes.sizeof(buf):
+                return [pid for pid in buf[:got // 4] if pid > 0]
+            room *= 4               # full: there may be more
+    except Exception:
+        pass
+    return None
+
+
 def group_members(pgid):
     """Pids of the processes in process group `pgid` that still run (zombies don't count), or None
     if the process table cannot be read."""
     if system.group_members is not None:
         return system.group_members(pgid)
-    try:
-        pids = psutil.pids()
-    except Exception:
-        return None
+    pids = _group_pids(pgid)
+    if pids is None:
+        try:
+            pids = psutil.pids()
+        except Exception:
+            return None
     out = []
     for pid in pids:
         try:
@@ -90,39 +160,87 @@ def group_members(pgid):
     return out
 
 
-def group_others(pgid):
-    """The pids of what the processes of a group have started, and what those have, that is in another group. (Windows: a job's
-    group has all of it.)"""
-    if system.group_members is not None:
-        return set()
+TABLE_S = 1.0           # so long one look at all processes is good for, where several jobs are measured one after the other
+_look = threading.local()
+
+
+@contextlib.contextmanager
+def one_look():
+    """In here group_others goes through the processes of the machine once for all jobs, not once for each: there may be a thousand, and
+    that was most of what the coordinator cost with many jobs. For measuring only: whoever sends signals has to look again."""
+    if getattr(_look, "on", False):
+        yield
+        return
+    _look.on, _look.table = True, None
     try:
-        table = job_memory.Mac() if sys.platform == "darwin" else job_memory.Linux()
-        there = {pid: i for pid, i in ((pid, table.info(pid)) for pid in table.pids()) if i}
-    except (OSError, ValueError):
-        return set()
-    kids, not_ours = {}, (os.getpid(), os.getppid())        # (a `loadcap run` in the job may have started the coordinator)
+        yield
+    finally:
+        _look.on, _look.table = False, None
+
+
+def _processes():
+    """All processes: {pid: (parent, group, ...)}, {parent: its children}, {group: its members}. The last two without the coordinator
+    and its parent: a `loadcap run` in the job may have started it."""
+    kept = getattr(_look, "table", None)
+    if kept and time.monotonic() - kept[0] < TABLE_S:
+        return kept[1]
+    at = time.monotonic()
+    table = job_memory.Mac() if sys.platform == "darwin" else job_memory.Linux()
+    there = {pid: i for pid, i in ((pid, table.info(pid)) for pid in table.pids()) if i}
+    kids, groups, not_ours = {}, {}, (os.getpid(), os.getppid())
     for pid, i in there.items():
-        if pid > 1 and pid not in not_ours:
-            kids.setdefault(i[0], []).append(pid)
-    todo = [pid for pid, i in there.items() if i[1] == pgid and pid not in not_ours]
+        if pid not in not_ours:
+            groups.setdefault(i[1], []).append(pid)
+            if pid > 1:
+                kids.setdefault(i[0], []).append(pid)
+    if getattr(_look, "on", False):
+        _look.table = (at, (there, kids, groups))
+    return there, kids, groups
+
+
+def group_others(pgid):
+    """[(pid, start time)]: what the processes of a group have started, and what those have, that is in another group. A parent comes
+    before its children. turbo, pnpm 11, `timeout` and others give every command that they start a group of its own. Not what has
+    been handed to pid 1 since: a build daemon may work for others too. (Windows: a job's group has all of it.)"""
+    if system.group_members is not None:
+        return []
+    try:
+        there, kids, groups = _processes()
+    except (OSError, ValueError):
+        return []
+    todo, out = sorted(groups.get(pgid, ())), []
     seen = set(todo)
     for pid in todo:                        # (it grows)
         new = [k for k in kids.get(pid, ()) if k not in seen]
         seen.update(new)
         todo += new
-    return {pid for pid in todo if there[pid][1] != pgid}
+        out += [(pid, proc_started(pid))] if there[pid][1] != pgid else []
+    return [(pid, started) for pid, started in out if started is not None]
+
+
+def shared_servers(pgid):
+    """The .NET compile servers in a group whose starter has ended. The next build of any project uses such a server, and would wait
+    for as long as it is frozen with the job that happened to start it."""
+    members, out = group_members(pgid) or [], []
+    for pid in members if system.group_members is None else ():
+        try:
+            p = psutil.Process(pid)
+            if pid != pgid and p.ppid() not in members and any(os.path.basename(a).startswith("VBCSCompiler") for a in p.cmdline()[:3]):
+                out.append(pid)
+        except PROC_ERRORS:
+            pass
+    return out
 
 
 def has_terminal(pid):
     """The process has a controlling terminal: started by hand in a shell that watches its jobs. Stopping
     it would hand the terminal back to that shell ("suspended"), so such a process is never stopped."""
     try:
-        return psutil.Process(int(pid)).terminal() is not None
+        return process_id.terminal(psutil.Process(int(pid))) is not None
     except Exception:
         return False
 
 
-_libproc = None
 proc_footprint = system.footprint or job_memory.footprint       # (one definition: --max-ram counts with it too)
 
 
@@ -131,23 +249,30 @@ def proc_backgrounded(pid):
     manages it)? True / False, or None when that cannot be told. (macOS: the task's base priority,
     4 for a backgrounded task, from proc_pidinfo. getpriority(PRIO_DARWIN_PROCESS) answers for the
     caller, not for the pid.)"""
-    global _libproc
     try:
-        if _libproc is None:
-            _libproc = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib", use_errno=True)
         buf = (ctypes.c_int32 * 24)()           # struct proc_taskinfo: 6 x uint64, then 12 x int32; pti_priority is the last
-        if _libproc.proc_pidinfo(int(pid), 4, ctypes.c_uint64(0), ctypes.byref(buf), ctypes.sizeof(buf)) != ctypes.sizeof(buf):
+        if _lib().proc_pidinfo(int(pid), 4, ctypes.c_uint64(0), ctypes.byref(buf), ctypes.sizeof(buf)) != ctypes.sizeof(buf):
             return None
         return buf[23] <= 4
     except Exception:
         return None
 
 
+LINUX = sys.platform.startswith("linux")
+# Shell: is $1 still the process that ps_lstart saw? (Linux: in stat, the 20th word after the name is the start time.)
+SAME_PROC = 'same() { was=$2; read -r stat 2>/dev/null </proc/$1/stat || return 1; set -- ${stat##*)}; [ "${20}" = "$was" ]; }'
+SAME = SAME_PROC if LINUX else 'same() { [ "$(echo $(TZ=UTC LC_ALL=C %s -o lstart= -p "$1" 2>/dev/null))" = "$2" ]; }' % PS
+
+
 def ps_lstart(pids):
     """{pid: its start time as `ps -o lstart=` prints it (UTC, C locale, single spaces)} for the pids
     that exist. The fan limit's watchdog (a shell) compares this text to tell a process from another
-    one that got its pid later. Popen, not subprocess.run: one short call per watchdog."""
+    one that got its pid later. Popen, not subprocess.run: one short call per watchdog.
+    Linux: the number in /proc/<pid>/stat. Slim container images have no ps, and Alpine's can't say it."""
     pids = sorted({int(p) for p in pids if int(p) > 1})
+    if LINUX:
+        births = {p: process_id.birth(p) for p in pids}
+        return {p: "%d" % b for p, b in births.items() if b is not None}
     if not pids:
         return {}
     try:
@@ -186,6 +311,8 @@ TIER3_EXCLUDE_BINS = {"git", "sqlite3", "npm", "pnpm", "yarn", "pip", "pip3", "u
                       "zsh", "bash", "sh", "fish", "login", "tmux", "screen", "sudo", "launchctl", "taskpolicy"}
 TIER3_SERVER_HINTS = ("mcp", "lsp", "language-server", "typescript-language-server", "pyright", "clangd",
                       "rust-analyzer", "gopls", "solargraph", "eslint_d")
+# The desktop apps draw their windows in processes named "Claude Helper (Renderer)", "Claude Helper (GPU)" and so on
+APP_HELPERS = tuple(n + " helper" for n in AGENT_HARNESS_NAMES)
 INTERACTIVE_SHELLS = {"zsh", "bash", "sh", "fish", "tcsh", "csh", "login"}
 # What reading another process can raise. On macOS, psutil's cmdline() (and name(), which uses it for long names)
 # now and then raises SystemError for a process that is just ending (giampaolo/psutil#3024).
@@ -212,7 +339,7 @@ def job_descendants(pid):
 def _is_interactive_tty_child(p):
     """True when `p` has a controlling terminal whose session leader is an interactive shell."""
     try:
-        if p.terminal() is None:
+        if process_id.terminal(p) is None:
             return False
         sid = os.getsid(p.pid)
         leader = psutil.Process(sid).name().lstrip("-").lower()
@@ -275,7 +402,7 @@ def discover_agent_children(exclude_pids=(), exclude_pgids=()):
                 base = os.path.basename(cmd[0]).lower() if cmd else name
                 if name in AGENT_HARNESS_NAMES or base in AGENT_HARNESS_NAMES:
                     continue
-                if name in TIER3_EXCLUDE_BINS or base in TIER3_EXCLUDE_BINS:
+                if name in TIER3_EXCLUDE_BINS or base in TIER3_EXCLUDE_BINS or name.startswith(APP_HELPERS) or base.startswith(APP_HELPERS):
                     continue
                 if _is_mcp_or_lsp(c, root_pids):
                     continue
@@ -287,7 +414,7 @@ def discover_agent_children(exclude_pids=(), exclude_pgids=()):
     return found
 
 
-def write_external_cap(path, duty, bg, ttl=15.0):
+def write_external_cap(path, duty, bg):
     """Atomically publish loadcap's active CPU cap ({duty, bg, expires}) for cooperating tools to read."""
     if not path:
         return
@@ -303,7 +430,7 @@ def write_external_cap(path, duty, bg, ttl=15.0):
             return
         tmp = path + ".tmp.%d" % os.getpid()
         payload = {"duty": round(max(0.20, min(1.0, float(duty))), 3), "bg": bool(bg),
-                   "expires": time.time() + float(ttl), "source": "loadcap"}
+                   "expires": time.time() + 15.0, "source": "loadcap"}
         with open(tmp, "w") as f:
             json.dump(payload, f)
         os.replace(tmp, path)

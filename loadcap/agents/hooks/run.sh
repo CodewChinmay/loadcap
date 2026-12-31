@@ -1,3 +1,4 @@
+
 # The plugin's hook starts here: /bin/sh run.sh pre_tool_use.py claude|codex, or: run.sh gemini.py
 # Gemini CLI's MCP server too, in the extension's folder: run.sh mcp <folder of the project>
 #
@@ -5,6 +6,7 @@
 # project's own .venv/bin, where a command inside the sandbox can write. So the system's folders come first, and from PATH
 # only a folder that is neither in the project (the current folder, or the Git repository around it) nor a temporary one. When
 # the project is the home folder itself, its folders count, since pyenv and conda are there, but no .venv, venv or node_modules.
+# The files for other agents (other_agents.py: FILES) look for loadcap in the same way.
 # Fails open: no Python, no output, exit status 0.
 hooks=${0%/*}
 script=$1

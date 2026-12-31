@@ -1,0 +1,21 @@
+[
+  {
+    "label": "Test '$ZED_CUSTOM_RUST_TEST_NAME' in the queue",
+    "command": "loadcap",
+    "args": ["run", "--", "cargo", "test", "-p", "$ZED_CUSTOM_RUST_PACKAGE", "--", "--nocapture", "--include-ignored", "$ZED_CUSTOM_RUST_TEST_NAME"],
+    "cwd": "$ZED_CUSTOM_RUST_MANIFEST_DIRNAME",
+    "tags": ["rust-test"]
+  },
+  {
+    "label": "Test mod '$ZED_STEM' in the queue",
+    "command": "loadcap",
+    "args": ["run", "--", "cargo", "test", "-p", "$ZED_CUSTOM_RUST_PACKAGE", "--", "$ZED_CUSTOM_RUST_TEST_FRAGMENT"],
+    "cwd": "$ZED_CUSTOM_RUST_MANIFEST_DIRNAME",
+    "tags": ["rust-mod-test"]
+  },
+  {
+    "label": "npm test in the queue",
+    "command": "loadcap",
+    "args": ["run", "--", "npm", "test"]
+  }
+]

@@ -14,6 +14,11 @@ It refuses to start when the jobs would need more than half of the RAM that is f
 (`--max-share` changes that, at your own risk: the "all at once" run can then push the machine into swap).
 Only results that were actually measured are committed; each file says when and on what machine.
 
+## What it costs, and what taking turns changes
+
+`everyday.py` measures the time that `loadcap run` adds to a command, what an idle coordinator uses, and how long a short test waits
+behind another agent's builds. At most four cores are busy. [Results](../docs/benchmark.md#what-it-costs-and-what-taking-turns-changes).
+
 ## More jobs than the memory can hold
 
 `oversubscribed.py` measures the case loadcap is made for, on a throwaway Linux machine or a GitHub macOS runner only: it

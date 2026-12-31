@@ -1,10 +1,11 @@
 import os
 import plistlib
+import shutil
 import subprocess
 
 import pytest
 
-from loadcap import install, service
+from loadcap import cli, install, service, shims
 
 
 def test_plist_is_valid_and_points_at_this_python(home):
@@ -50,9 +51,18 @@ def test_install_without_loading_writes_the_service_file(home, monkeypatch):
 
 
 def test_compile_helpers_skips_cleanly_without_swiftc(home, monkeypatch):
+    monkeypatch.setattr(install.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(install.shutil, "which", lambda name: None)
     out = install.compile_helpers(say=lambda *_: None)
     assert set(out) == set(install.HELPERS) and all(v.startswith("skipped") for v in out.values())
+
+
+def test_init_on_linux_does_not_say_that_sleep_is_not_watched(home, monkeypatch):
+    """It said `sleepwatch skipped: macOS only`, while sleepwatch.py ran."""
+    monkeypatch.setattr(install.platform, "system", lambda: "Linux")
+    said = []
+    install.install(say=said.append, load=False)
+    assert said and not [line for line in said if "sleepwatch" in line or "fanwatch" in line]
 
 
 def test_service_is_not_loaded_onto_a_port_someone_else_uses(home, monkeypatch):
@@ -91,6 +101,7 @@ def default_instance(home, monkeypatch):
 def test_init_after_an_upgrade_restarts_the_running_agent(default_instance, monkeypatch):
     """The launchd file is the same after most upgrades; the old version must not keep running."""
     monkeypatch.setattr(install.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(service, "is_mac", lambda: True)
     loaded, calls = [True], []
 
     def launchctl(*args):
@@ -104,7 +115,6 @@ def test_init_after_an_upgrade_restarts_the_running_agent(default_instance, monk
     calls.clear()
     assert install.install_service().startswith("launchd agent")        # the file has not changed
     assert [c for c in calls if c != "print"] == ["bootout", "bootstrap"]
-    monkeypatch.setattr(service, "is_mac", lambda: True)
     monkeypatch.setattr(service, "port_busy", lambda: True)             # (ours, too slow to answer: no other program)
     assert install.install_service().startswith("launchd agent")
 
@@ -117,6 +127,22 @@ def test_install_replaces_a_coordinator_started_without_the_service(home, monkey
     monkeypatch.setattr(service, "start", lambda **k: order.append("start") or True)
     assert install.install(say=lambda *_: None, helpers=False) is True
     assert order == ["stop", "service", "start"]
+
+
+def test_a_service_file_that_cannot_be_written_does_not_leave_loadcap_off(home, monkeypatch):
+    """~/Library/LaunchAgents of root: init stopped the coordinator that ran and ended with a bare "Permission denied"."""
+    def refuse(path, _text):
+        raise PermissionError(13, "Permission denied", path)
+    monkeypatch.setattr(service, "is_default", lambda: True)
+    monkeypatch.setattr(service, "port_busy", lambda: False)
+    monkeypatch.setattr(install.system, "login_start", None)
+    monkeypatch.setattr(install.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(install, "_write_if_changed", refuse)
+    monkeypatch.setattr(service, "start", lambda **_: True)
+    said = []
+    assert install.install(say=said.append, helpers=False) is True
+    assert any("could not write %s: Permission denied" % service.plist_path() in s for s in said) and said[-1].startswith("running:  yes")
+    assert install.install(say=said.append, helpers=False, load=False) is False
 
 
 def test_no_unit_is_written_without_a_user_session(default_instance, monkeypatch):
@@ -144,52 +170,73 @@ def test_uninstall_says_that_it_stopped_the_coordinator_and_what_comes_next(home
     assert install.uninstall(say=said.append)
     assert ("stopped the coordinator" in said) is ran
     assert "loadcap agents uninstall --all" in said[-1] and "brew uninstall loadcap" in said[-1] and "pipx uninstall loadcap" in said[-1]
+    assert "`pip uninstall loadcap`" in said[-1]
+    assert "open sessions" in said[-1]          # (one that ran `loadcap run` now would start it again, and it outlived the package)
 
 
-def test_a_folder_with_other_files_in_it_is_not_deleted(tmp_path, monkeypatch):
-    said = []
-    for name in ("logs", "photos"):
-        (tmp_path / name).mkdir()
-    monkeypatch.setenv("LOADCAP_HOME", str(tmp_path))
-    monkeypatch.setattr(service, "stop", lambda **_: True)
-    assert install.uninstall(say=said.append, purge=True) is False
-    assert (tmp_path / "photos").exists() and (tmp_path / "logs").exists() and "photos" in said[0]
+def test_uninstall_names_the_files_that_loadcap_hook_saved(home, monkeypatch, capsys):
+    monkeypatch.setattr(service, "healthy", lambda **_: False)
+    for k in ("CLINE_DIR", "COPILOT_HOME", "KILO_CONFIG_DIR", "OPENCODE_CONFIG_DIR", "QWEN_HOME"):
+        monkeypatch.delenv(k, raising=False)
+    others, said = shims.other_agents(), []
+    assert others.left() is None
+    (home / ".copilot" / "hooks").mkdir(parents=True)
+    (home / ".copilot" / "hooks" / "loadcap.json").write_text("{}")        # not loadcap's
+    assert others.write("cursor") == 0 and others.write("qwen") == 0
+    install.uninstall(say=said.append)
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        cli.main(["agents", "uninstall", "--codex"])
+    assert "loadcap hook" not in capsys.readouterr().out                    # the user asked about Codex alone
+    with pytest.raises(SystemExit):
+        cli.main(["agents", "uninstall", "--all"])
+    for text in ("\n".join(said), capsys.readouterr().out):
+        assert str(home / ".cursor" / "hooks.json") in text and str(home / ".qwen" / "extensions" / "loadcap") in text
+        assert ".copilot" not in text
 
 
-@pytest.mark.parametrize("remaining", ["directory", "dangling-link", "absent", None])
-def test_purge_reports_whether_data_folder_was_removed(tmp_path, monkeypatch, remaining):
-    data = tmp_path / "loadcap-home"
-    monkeypatch.setenv("LOADCAP_HOME", str(data))
-    monkeypatch.setenv("LOADCAP_PORT", "7809")
-    monkeypatch.setattr(service, "stop", lambda **_: None)
-    if remaining == "dangling-link":
-        data.symlink_to(tmp_path / "missing")
-    elif remaining != "absent":
-        data.mkdir()
-        (data / "state.db").touch()
-    if remaining == "directory":
-        monkeypatch.setattr(install.shutil, "rmtree", lambda *a, **k: None)
-
-    messages = []
-    removed = remaining in (None, "absent")
-    assert install.uninstall(say=messages.append, purge=True) is removed
-    if not removed:
-        assert os.path.lexists(data)
-        assert "could not remove all of %s" % data in messages[0]
-        assert "removed %s" % data not in messages
-    else:
-        assert not data.exists()
-        assert "removed %s" % data in messages
-    assert any("loadcap agents uninstall --all" in message for message in messages)
-
-
-def test_purge_reports_error_if_removal_cannot_be_verified(tmp_path, monkeypatch):
-    data = tmp_path / "loadcap-home"
+def test_what_a_running_coordinator_uses_is_not_deleted(home, monkeypatch):
+    """`loadcap serve` in another terminal: it went on without its database, and later runs hung for a minute."""
+    data, said = home / "lc", []
     data.mkdir()
     monkeypatch.setenv("LOADCAP_HOME", str(data))
+    monkeypatch.setattr(service, "healthy", lambda *_, **__: True)
+    assert install.uninstall(say=said.append, purge=True) is False
+    assert data.exists() and "loadcap still runs at" in said[0] and "kept %s" % data in said[1]
+
+
+def test_a_folder_with_other_files_in_it_is_not_deleted(home, monkeypatch):
+    said = []
+    for name in ("logs", "photos"):
+        (home / name).mkdir()
+    monkeypatch.setenv("LOADCAP_HOME", str(home))
+    monkeypatch.setattr(service, "stop", lambda **_: True)
+    assert install.uninstall(say=said.append, purge=True) is False
+    assert (home / "photos").exists() and (home / "logs").exists() and "photos" in said[0]
+
+
+@pytest.fixture
+def data(tmp_path, monkeypatch):
+    """The data folder of an instance that has stopped."""
+    folder = tmp_path / "loadcap-home"
+    folder.mkdir()
+    (folder / "state.db").touch()
+    monkeypatch.setenv("LOADCAP_HOME", str(folder))
     monkeypatch.setenv("LOADCAP_PORT", "7809")
     monkeypatch.setattr(service, "stop", lambda **_: None)
-    monkeypatch.setattr(install.shutil, "rmtree", lambda *a, **k: None)
+    return folder
+
+
+@pytest.mark.parametrize("remaining, said", [
+    ("directory", "could not remove all of %s"), ("dangling-link", "could not remove all of %s"), ("unknown", "could not verify removal of %s"),
+    ("absent", "removed %s"), (None, "removed %s")])
+def test_purge_reports_whether_data_folder_was_removed(data, monkeypatch, remaining, said):
+    if remaining in ("dangling-link", "absent"):
+        shutil.rmtree(str(data))
+    if remaining == "dangling-link":
+        data.symlink_to(data.parent / "missing")
+    if remaining in ("directory", "unknown"):
+        monkeypatch.setattr(install.shutil, "rmtree", lambda *a, **k: None)
     lstat = os.lstat
 
     def inaccessible(path, *args, **kwargs):
@@ -199,38 +246,61 @@ def test_purge_reports_error_if_removal_cannot_be_verified(tmp_path, monkeypatch
 
     messages = []
     with monkeypatch.context() as m:
-        m.setattr(install.os, "lstat", inaccessible)
-        assert install.uninstall(say=messages.append, purge=True) is False
-    assert messages[0] == "could not verify removal of %s" % data
+        if remaining == "unknown":
+            m.setattr(install.os, "lstat", inaccessible)
+        assert install.uninstall(say=messages.append, purge=True) is (said == "removed %s")
+    assert os.path.lexists(data) is (said != "removed %s")
+    assert any(said % data in message for message in messages) and ("removed %s" % data in messages) is (said == "removed %s")
     assert any("loadcap agents uninstall --all" in message for message in messages)
 
 
-@pytest.mark.parametrize("purge,incomplete,expected", [
-    (False, False, 0), (True, False, 0), (True, True, 1),
-])
-def test_uninstall_cli_exit_status(tmp_path, monkeypatch, capsys, purge, incomplete, expected):
-    from loadcap import cli
+def test_purge_on_a_disk_where_macos_keeps_files_beside_each_other(data):
+    """exFAT, some network disks: ._logs beside logs. They are not the user's, whose own files still keep the folder."""
+    for name in ("logs", "run"):
+        (data / name).mkdir()
+    for name in ("._logs", "._run", "._state.db", "._config.json"):
+        (data / name).touch()
+    (data / "notes.txt").touch()
+    said = []
+    assert not install.uninstall(say=said.append, purge=True) and (data / "logs").exists()
+    assert any("did not make everything in it (notes.txt)" in m for m in said)
+    (data / "notes.txt").unlink()
+    assert install.uninstall(say=said.append, purge=True) and not data.exists()
 
-    data = tmp_path / "loadcap-home"
-    data.mkdir()
-    monkeypatch.setenv("LOADCAP_HOME", str(data))
-    monkeypatch.setenv("LOADCAP_PORT", "7809")
-    monkeypatch.setattr(service, "stop", lambda **_: None)
+
+def test_purge_says_that_the_data_folder_is_a_link(data):
+    """Moved to another disk, with a link in its place: nothing is removed through it, and that is what is said."""
+    there = data.parent / "other disk"
+    data.rename(there)
+    data.symlink_to(there, target_is_directory=True)
+    said = []
+    assert not install.uninstall(say=said.append, purge=True)
+    assert (there / "state.db").exists() and os.path.islink(str(data))
+    assert any("it is a link to %s" % os.path.realpath(str(there)) in m for m in said) and not any("could not" in m for m in said)
+
+
+@pytest.mark.parametrize("options, incomplete, expected, said", [
+    ([], False, 0, "kept %s"), (["--purge"], False, 0, "removed %s"), (["--purge"], True, 1, "could not remove all of %s"),
+])
+def test_uninstall_cli_exit_status(data, monkeypatch, capsys, options, incomplete, expected, said):
+    from loadcap import cli
     if incomplete:
         monkeypatch.setattr(install.shutil, "rmtree", lambda *a, **k: None)
-    args = ["uninstall", "--purge"] if purge else ["uninstall"]
     with pytest.raises(SystemExit) as exited:
-        cli.main(args)
+        cli.main(["uninstall"] + options)
     assert exited.value.code == expected
-    assert data.exists() is (not purge or incomplete)
+    assert data.exists() is (said != "removed %s")
     output = capsys.readouterr().out
-    assert "loadcap agents uninstall --all" in output
-    if not purge:
-        assert "kept %s" % data in output
-    elif incomplete:
-        assert "could not remove all of %s" % data in output
-    else:
-        assert "removed %s" % data in output
+    assert "loadcap agents uninstall --all" in output and said % data in output
+
+
+@pytest.mark.parametrize("person", [True, False])
+def test_uninstall_asks_only_a_person_for_the_reason(data, monkeypatch, capsys, person):
+    from loadcap import cli, init_asks, report
+    monkeypatch.setattr(init_asks, "person_reads", lambda: person)
+    with pytest.raises(SystemExit) as exited:
+        cli.main(["uninstall"])
+    assert exited.value.code == 0 and (report.TELL in capsys.readouterr().out) is person
 
 
 def test_the_swiftc_stub_is_not_run(home, monkeypatch):

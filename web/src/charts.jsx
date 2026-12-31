@@ -1,7 +1,5 @@
-// Hand-written SVG charts. Line style carries *who produced the number*: ours = solid, published
-// research = dashed violet, the user's input = solid grey. within one chart our own series get a categorical
-// palette with clearly different hues, ordered so neighbours differ most (slate-blue, orange, teal, purple, slate), and
-// the 2nd series is also long-dashed, so two runs never look alike even without colour.
+// Hand-written SVG charts. The line style says who produced a number: ours solid, research dashed violet, the user's input solid grey. The 2nd series of ours is
+// long-dashed too, so that two runs never look alike even without colour.
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { metricSummary, metricText, num, srcOf } from './format.js';
 
@@ -130,8 +128,8 @@ export function SourceKey({ sources, kind = 'line', labels = null }) {
   );
 }
 
-// a bar chart of what we used next to the user's own budget / limit / cap reads "Used / Budget" in its key
-// (was "Ours (run here) / Your input"); who produced each bar is still in each bar's tooltip and in the key's title
+// a bar chart of what we used next to the user's own budget / limit / cap reads "Used / Budget" in its key;
+// who produced each bar is in its tooltip and in the key's title
 const LIMIT_WORD = /\b(budget|limit|cap|allowance|quota)\b/i;
 function barKeyLabels(bars, sources) {
   if (sources.includes('research') || !sources.includes('agent') || !sources.includes('user')) return null;
@@ -153,11 +151,7 @@ function nearestIdx(points, x) {
 export function LineChart({ series = [], xLabel, yLabel, height: baseH = 220, xDomain, aspect = null, solo = false }) {
   const [ref, width] = useWidth();
   const phoneW = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
-  // `aspect` (a lone chart): taller as it gets wider, never wider than aspect:1. it fills its card, so at most
-  // 360 px tall
-  // a solo line chart is at least 300 px tall and never flatter than aspect:1 (3:1), so a 1,360 px card does not
-  // flatten its curves
-  // never taller than 4:3 (height <= 3/4 of the width), so a phone chart is never taller than it is wide
+  // `aspect` (a lone chart): never flatter than aspect:1 nor taller than 3/4 of its width
   const height0 = aspect && width ? Math.max(baseH, 300, Math.round(width / aspect)) : baseH;
   // a solo chart is full width with a fixed plot height: 320 px (desktop) / 240 px (phone)
   const height = solo ? (phoneW ? 240 : 320) : width ? Math.min(height0, Math.max(160, Math.round(width * 0.75))) : height0;
@@ -176,20 +170,15 @@ export function LineChart({ series = [], xLabel, yLabel, height: baseH = 220, xD
 
   const all = styled.flatMap((s) => s.points);
   const hasData = all.length > 0;
-  // every value says which it is. A run's value is its latest ("Latest 71.2"), from metricSummary (the same helper the
-  // comparison, Versions and History use for "best"). A fixed reference line (a paper's number, your target: one value all
-  // along) is named, with no "latest": "CRD paper 75.5".
+  // A run's value is its latest, from metricSummary; a reference line (a paper's number, your target) has one value all along, so no "latest".
   const isRef = (s) => s.points.length > 0 && s.points.every((p) => p[1] === s.points[0][1]) && (s.source !== 'agent' || s.points.length <= 2);
   const isConst = (s) => s.points.length > 1 && s.points.every((p) => Math.abs(p[1] - s.points[0][1]) <= Math.max(1e-9, Math.abs(s.points[0][1]) * 0.1)) || isRef(s);
   const sums = styled.map((s) => metricSummary({ points: s.points }, s.metric || yLabel || s.name));
   // a run whose best point is not its last one also names its best ("Latest 71.2 · best 71.8"), only when the two read differently
   const showBest = (s, i) => !isRef(s) && s.source === 'agent' && s.points.length > 2 && sums[i].best != null && sums[i].bestStep !== sums[i].latestStep
     && metricText(sums[i].best) !== metricText(sums[i].latest);
-  // no end labels and no right-hand label gutter, so the plot fills the card. The per-series numbers sit in the legend
-  // row above the plot (swatch, name, then muted "Latest 71.2 · best 71.8") at every width; the plot keeps a small end dot per
-  // series, and a reference line gets a short inline label at its left end ("CRD paper 75.5").
-  // on a wide chart the reference lines (a paper's number, your target) are named in a right gutter OUTSIDE the plot, each
-  // label level with its line (nudged >= 16 px apart), so no label ever sits on a curve; the gutter fits the longest label (90-170 px)
+  // The numbers are in the legend above the plot. Reference lines are named at their left end, or on a wide chart in a gutter outside the plot, at least 16 px
+  // apart, so no label sits on a curve.
   const wideRefs = width >= 480 && styled.some((s) => isRef(s));
   const refText = (s) => `${s.name} ${metricText(s.points[0][1])}`;
   const refW = (s) => Math.round(refText(s).length * 6.3) + 12;
@@ -443,12 +432,8 @@ export function BarChart({ bars = [], yLabel, best = -1, showLegend = true, fmt 
   );
 }
 
-// one layout for every comparison list (Results "Compared with published research" and the tab's "Our results
-// next to prior research"). A value counts as a number only when it is finite and not empty (null, "", "72.3%", "pending" are not):
-// numbers get a bar on one shared scale and can be "highest" / "lowest"; anything else is shown as written (or "—") with no bar and
-// never enters the scale or the best pick.
-// polish: a string counts only when it is a plain decimal number (optional sign, decimal point, exponent); blank or whitespace
-// text, hex ("0x10"), "Infinity" and the like are text, so they never get a bar, enter min / max or become "lowest".
+// One layout for every comparison. Only a finite number or a plain decimal string is a number, with a bar on the shared scale; anything else ("72.3%", "pending",
+// "0x10") is shown as written and never enters the scale or the best pick.
 const CMP_DEC = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
 export const cmpNum = (v) => {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;

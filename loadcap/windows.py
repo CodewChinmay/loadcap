@@ -9,13 +9,16 @@ the coordinator keeps calling it a group, and the leader's pid is the group's id
 - Windows does not give a pid to another process while a handle to the old one is open, and `loadcap run` holds one for
   as long as it holds the job. So the name of a job that can be opened never means another command.
 - The coordinator opens a job by its name for each call and closes it again: it never keeps one alive.
+- A memory limit (`--max-ram`) is a limit of the job. The job object holds it, so no process beside the job is needed.
 - Pausing suspends every process in the job (NtSuspendProcess, which debuggers and Process Explorer use too). Windows
   counts how often a thread was suspended, so each process is resumed exactly as often as it was suspended: once.
 """
+import codecs
 import ctypes
 import errno
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -32,20 +35,25 @@ UNSUPPORTED = {
     "fan": "the fan limit needs fan readings, which loadcap does not have on Windows",
     "awake": "`loadcap awake` is not supported on Windows yet",
     "relaunch": "loadcap cannot start a command again by itself on Windows yet: start it again yourself, or let its agent do it",
-    "hooks": "the agents' hook is not supported on Windows yet; the rules work: leave out --hooks",
     "leftovers": "`loadcap leftovers` is not supported on Windows yet",
-    "max_ram": "a memory limit for one job is not supported on Windows yet",
     "strict": "guard_mode strict does not work on Windows: its page file is always in use, so nothing would ever start",
     "save": "Windows has no signal that asks a program to save and stop",
+    "hook_command": "`loadcap hook` is not supported on Windows yet",
+    "shims": "`loadcap shims` is not supported on Windows: use the hook (`loadcap agents install --hooks`) or `loadcap run` there",
 }
 SIGHUP = signal.SIGBREAK                    # (Ctrl-Break; closing the window ends this process, and the job with it)
 SIGKILL, SIGSTOP, SIGCONT = "SIGKILL", "SIGSTOP", "SIGCONT"      # names for killpg() only
 END_SIGNALS = (signal.SIGINT, signal.SIGBREAK, signal.SIGTERM)
+QUIT = RESIZED = None
 NO_ACCESS = "Windows does not let the coordinator reach it: it was started as administrator"
 STOPS_AT_ONCE = True
 SWAP_GROWS_WHEN_SHORT = False               # the page file is in use all the time, and grows with plenty of RAM free
-SHELL_HINT = 'cmd /c "..."'
+SHELL_HINT = "bash -c '...'" if os.environ.get("MSYSTEM") else 'cmd /c "...", or powershell -NoProfile -Command "..."'      # (Git Bash makes a path of /c)
+ENV_HINT = "put {0}= in front of `loadcap run`" if os.environ.get("MSYSTEM") else \
+    "set it before `loadcap run`: $env:{0} = '...' in PowerShell, set {0}=... in cmd"
 TEST_JOBS = (("ping", "-n", "3", "127.0.0.1"), ("cmd", "/c", "echo", "the", "second", "job", "runs"))
+CLEAN_UP_S = 5.0                            # after Ctrl-C, for what the command has started
+SERVERS, SERVERS_S = ("mspdbsrv.exe", "vctip.exe"), 0.5     # ... and for what Visual C++ leaves: it waits for more work, not to clean up
 STOPPED_CODE = 143                          # the exit code of a stopped command, as on macOS and Linux
 
 _k = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -67,22 +75,34 @@ _OpenProcess = _api("OpenProcess", w.HANDLE, w.DWORD, w.BOOL, w.DWORD)
 _OpenThread = _api("OpenThread", w.HANDLE, w.DWORD, w.BOOL, w.DWORD)
 _SuspendThread = _api("SuspendThread", w.DWORD, w.HANDLE)
 _ResumeThread = _api("ResumeThread", w.DWORD, w.HANDLE)
+_CreatePort = _api("CreateIoCompletionPort", w.HANDLE, w.HANDLE, w.HANDLE, ctypes.c_size_t, w.DWORD)
+_NextMessage = _api("GetQueuedCompletionStatus", w.BOOL, w.HANDLE, w.LPDWORD, ctypes.POINTER(ctypes.c_size_t),
+                    ctypes.POINTER(w.LPVOID), w.DWORD)
+_PostMessage = _api("PostQueuedCompletionStatus", w.BOOL, w.HANDLE, w.DWORD, ctypes.c_size_t, w.LPVOID)
 _CloseHandle = _api("CloseHandle", w.BOOL, w.HANDLE)
 _LowMemory = _api("CreateMemoryResourceNotification", w.HANDLE, ctypes.c_int)
 _QueryLowMemory = _api("QueryMemoryResourceNotification", w.BOOL, w.HANDLE, ctypes.POINTER(w.BOOL))
 
+_StdHandle = _api("GetStdHandle", w.HANDLE, w.DWORD)
+_ConsoleMode = _api("GetConsoleMode", w.BOOL, w.HANDLE, w.LPDWORD)
+_Ticks = _api("GetTickCount", w.DWORD)
+_SessionOf = _api("ProcessIdToSessionId", w.BOOL, w.DWORD, w.LPDWORD)
+
 _nt = ctypes.WinDLL("ntdll")
+_SystemFolder = _api("GetSystemDirectoryW", w.UINT, w.LPWSTR, w.UINT)
 for _f in (_nt.NtSuspendProcess, _nt.NtResumeProcess):
     _f.restype, _f.argtypes = ctypes.c_long, [w.HANDLE]
 
 _NOT_FOUND, _DENIED, _NO_SUCH_ID, _EXISTS, _MORE_DATA = 2, 5, 87, 183, 234
 _FAILED = 0xFFFFFFFF                        # what SuspendThread and ResumeThread return then
 _JOB_SET, _JOB_QUERY, _JOB_TERMINATE = 2, 4, 8
-_ACCOUNTING, _PID_LIST, _EXTENDED_LIMITS, _CPU_RATE = 1, 3, 9, 15       # JOBOBJECTINFOCLASS
+_ACCOUNTING, _PID_LIST, _PORT, _EXTENDED_LIMITS, _CPU_RATE = 1, 3, 7, 9, 15       # JOBOBJECTINFOCLASS
 _RATE_ENABLE, _RATE_HARD_CAP = 1, 4
-_KILL_ON_JOB_CLOSE = 0x2000
+_KILL_ON_JOB_CLOSE, _JOB_MEMORY = 0x2000, 0x200
+_MEMORY_REFUSED, _FOR_EVER = 10, 0xFFFFFFFF         # JOB_OBJECT_MSG_JOB_MEMORY_LIMIT; INFINITE
 _SUSPEND_RESUME, _THREAD_SUSPEND_RESUME = 0x800, 0x2
 _CREATE_SUSPENDED, _CREATE_BREAKAWAY = 0x4, 0x01000000
+_ENDED_BY_CTRL_C = 0xC000013A
 
 
 class _Accounting(ctypes.Structure):
@@ -94,12 +114,27 @@ class _CpuRate(ctypes.Structure):
     _fields_ = [("flags", w.DWORD), ("rate", w.DWORD)]
 
 
+class _Port(ctypes.Structure):
+    _fields_ = [("key", ctypes.c_size_t), ("port", w.HANDLE)]
+
+
 class _ExtendedLimits(ctypes.Structure):
     _fields_ = [("process_time", ctypes.c_int64), ("job_time", ctypes.c_int64), ("flags", w.DWORD),
                 ("min_ws", ctypes.c_size_t), ("max_ws", ctypes.c_size_t), ("active_limit", w.DWORD),
                 ("affinity", ctypes.c_size_t), ("priority", w.DWORD), ("scheduling", w.DWORD)] + \
                [(n, ctypes.c_uint64) for n in ("io1", "io2", "io3", "io4", "io5", "io6")] + \
                [(n, ctypes.c_size_t) for n in ("process_memory", "job_memory", "peak_process", "peak_job")]
+
+
+def _cmd_exe():
+    """The full path of cmd.exe, from Windows itself: by its name alone, PowerShell would take one from a project's folder that
+    is in the PATH."""
+    room = ctypes.create_unicode_buffer(260)
+    n = _SystemFolder(room, len(room))
+    return os.path.join(room.value if 0 < n < len(room) else "C:\\Windows\\System32", "cmd.exe")
+
+
+CMD_EXE = _cmd_exe()
 
 
 def _fail():
@@ -471,6 +506,20 @@ def find_program(name, environ=None):
     return next((p for f in folders for p in (os.path.join(f, n) for n in names) if os.path.isfile(p)), None)
 
 
+def in_no_folder(name):
+    """Is there surely no such program? Only for a bare name, for which popen_args() then finds none either."""
+    return not (os.path.dirname(name) or os.path.splitdrive(name)[0] or find_program(name))
+
+
+def here(cmd):
+    """The line that starts a program of the current folder which was named without a path, or None: there is none of that name."""
+    bash = os.environ.get("MSYSTEM")            # (it takes a backslash away that isn't quoted)
+    path = ("./" if bash else ".\\") + cmd[0]
+    if os.path.dirname(cmd[0]) or not find_program(path):
+        return None
+    return (shlex.join if bash else command_line)([path] + cmd[1:])
+
+
 def _batch_word(arg, quote=False):
     """One argument for a batch file. cmd.exe reads the line before the batch file does, and a plain list2cmdline()
     would let it run what stands behind an & or a quote in the argument ("BatBadBut", CVE-2024-24576). The rules are
@@ -503,8 +552,16 @@ def popen_args(cmd):
     if os.path.splitext(found)[1].lower() not in _BATCH:
         return cmd, found
     line = " ".join([_batch_word(found, quote=True)] + [_batch_word(a) for a in cmd[1:]])
-    shell = os.path.join(os.environ.get("SystemRoot") or "C:\\Windows", "System32", "cmd.exe")
-    return '"%s" /e:ON /v:OFF /d /c "%s"' % (shell, line), shell
+    return '"%s" /e:ON /v:OFF /d /c "%s"' % (CMD_EXE, line), CMD_EXE
+
+
+def tool(cmd):
+    """cmd with the full path of its program, for one that loadcap itself starts by its name, such as git. Only from a folder in the PATH:
+    CreateProcess looks in the current folder first, and whoever made a project could have put a git.exe there. OSError: there is none."""
+    found = find_program(cmd[0])
+    if found is None or not os.path.isabs(found):
+        raise FileNotFoundError(2, "not found in the PATH", cmd[0])
+    return popen_args([found] + cmd[1:])[0]         # (a batch file: a line that begins with the path of cmd.exe)
 
 
 _cpu_s = 0.0
@@ -525,25 +582,40 @@ def _own_helpers(environ):
     return {names.get(n.upper(), n): v for n, v in env.items()}
 
 
-def start(cmd, env=None, own_group=True):
+class NoLimit(Exception):
+    """The command can't be held to its memory limit (str() says why), so it was not started."""
+
+
+def start(cmd, env=None, own_group=True, max_bytes=None, max_cpu=None):
     """Start a command in a new job. (own_group makes no difference: it always gets one, so that it ends with us.)
     If Windows does not allow the job, the command still runs, as it would without loadcap, and it says what is missing.
-    OSError: it does not run, and nothing of it is left."""
+    With max_bytes, the most memory it may use, that is NoLimit instead. max_cpu: cores, held from the first moment; later the
+    coordinator does that (held_cpu: it has to know). OSError: it does not run, and nothing of it is left."""
     args, executable = popen_args(cmd)
     # suspended until it is in the job: what it started before that would stay outside
     proc = subprocess.Popen(args, executable=executable, env=_own_helpers(os.environ if env is None else env),
                             creationflags=_CREATE_SUSPENDED)
-    proc.job, proc.job_named = None, False
+    proc.job, proc.job_named, proc.memory, proc.held_cpu = None, False, None, None
     try:
         try:
-            proc.job, proc.job_named = _new_job(proc)
+            proc.job, proc.job_named = _new_job(proc, max_bytes)
+            if max_bytes:
+                proc.memory = Memory(proc.job)
         except OSError as e:
+            if max_bytes:
+                raise NoLimit("Windows did not allow a job object for this command (%s)" % (e.strerror or e))
             print("loadcap run: Windows did not allow a job object for this command (%s). It runs, but loadcap cannot stop, "
                   "pause or limit it, and if `loadcap run` is killed it goes on" % (e.strerror or e), file=sys.stderr, flush=True)
         else:
             if not proc.job_named:
                 print("loadcap run: another program has taken the name of this command's job object. It runs, but loadcap "
                       "cannot stop, pause or limit it", file=sys.stderr, flush=True)
+            elif max_cpu:
+                try:
+                    limit_cpu(proc.pid, 100.0 * max_cpu / (psutil.cpu_count() or 1))     # (os.cpu_count: PYTHON_CPU_COUNT changes it)
+                    proc.held_cpu = max_cpu
+                except OSError:             # (the coordinator tries it again, and says so if that fails too)
+                    pass
         try:
             psutil.Process(proc.pid).resume()
         except psutil.Error as e:
@@ -557,7 +629,7 @@ def start(cmd, env=None, own_group=True):
     return proc
 
 
-def _new_job(proc):
+def _new_job(proc, max_bytes=None):
     """Put a suspended process into a job of its own that ends with this process. -> (its handle, can the coordinator find it?)"""
     job = _CreateJob(None, _name(proc.pid))
     named = bool(job) and ctypes.get_last_error() != _EXISTS        # (else it is another program's)
@@ -565,13 +637,62 @@ def _new_job(proc):
         if job:
             _CloseHandle(job)
         job = _CreateJob(None, None) or _fail()
-    limits = _ExtendedLimits(flags=_KILL_ON_JOB_CLOSE)
+    limits = _ExtendedLimits(flags=_KILL_ON_JOB_CLOSE | (_JOB_MEMORY if max_bytes else 0), job_memory=max_bytes or 0)
     if not _SetJob(job, _EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)) or \
             not _AssignProcess(job, int(proc._handle)):
         e = ctypes.WinError(ctypes.get_last_error())
         _CloseHandle(job)
         raise e
     return job, named
+
+
+class Memory(object):
+    """`--max-ram`: ends a job that has a memory limit when it asks for more. Windows itself never gives it more, but only
+    refuses, and the program goes on: maybe with an error message of its own, maybe with fewer workers, maybe without end. So
+    this waits for Windows to say that it has refused something, and ends the job."""
+
+    def __init__(self, job):
+        self.job, self.found = job, None
+        self.port = _CreatePort(w.HANDLE(-1), None, 0, 1) or _fail()
+        link = _Port(1, self.port)
+        if not _SetJob(job, _PORT, ctypes.byref(link), ctypes.sizeof(link)):
+            e = ctypes.WinError(ctypes.get_last_error())
+            _CloseHandle(self.port)
+            raise e
+        self.thread = threading.Thread(target=self._wait, daemon=True)
+        self.thread.start()
+
+    def _wait(self):
+        what, key, about = w.DWORD(), ctypes.c_size_t(), w.LPVOID()
+        while _NextMessage(self.port, ctypes.byref(what), ctypes.byref(key), ctypes.byref(about), _FOR_EVER) and key.value:
+            if what.value == _MEMORY_REFUSED:
+                self.found = {"asked": True, "top": self._top()}
+                _TerminateJob(self.job, STOPPED_CODE)
+                return
+
+    def _top(self):
+        """[(name, pid, bytes)] of the three that have most."""
+        got = []
+        try:
+            for pid in _pids(self.job):
+                try:
+                    p = psutil.Process(pid)
+                    got.append((p.name(), pid, p.memory_info().private))
+                except psutil.Error:
+                    pass
+        except OSError:
+            pass
+        return sorted(got, key=lambda x: -x[2])[:3]
+
+    def stop(self):
+        """The command has ended. What Windows said before that is still heard: messages arrive in order."""
+        _PostMessage(self.port, 0, 0, None)
+        self.thread.join()
+        _CloseHandle(self.port)
+
+    def over(self, _rc):
+        """Was it ended for its memory? (after ended())"""
+        return self.found
 
 
 def in_own_group(proc):
@@ -581,6 +702,7 @@ def in_own_group(proc):
 def pass_on(proc, _signum, group=True, missed=False):
     """Ctrl-C and Ctrl-Break reach every program in the console, the command too: there is nothing to pass on. Only one
     that came before the command was there (missed) has to be made up for."""
+    proc.interrupted = True
     if missed:
         if proc.job:
             _TerminateJob(proc.job, STOPPED_CODE)
@@ -592,14 +714,29 @@ def wait(proc):
     return proc.wait()
 
 
+def _only_servers(job):
+    try:
+        return all(psutil.Process(p).name().lower() in SERVERS for p in _pids(job))
+    except (OSError, psutil.Error):
+        return False
+
+
 def ended(proc):
-    """The command has exited: what it left running ends too, and its CPU time is counted."""
+    """The command has exited: what it left running ends too, and its CPU time is counted. After Ctrl-C the rest gets some seconds:
+    npm ends at once, while the program it has started still cleans up."""
     global _cpu_s
     job = getattr(proc, "job", None)
     if not job:
         return
     proc.job = None
-    used = _Accounting()
+    used, end = _Accounting(), time.monotonic() + CLEAN_UP_S
+    if getattr(proc, "interrupted", False) or proc.returncode == _ENDED_BY_CTRL_C:
+        while _QueryJob(job, _ACCOUNTING, ctypes.byref(used), ctypes.sizeof(used), None) and used.active and time.monotonic() < end:
+            if _only_servers(job):
+                end = min(end, time.monotonic() + SERVERS_S)
+            time.sleep(0.05)
+    if getattr(proc, "memory", None):
+        proc.memory.stop()
     if _QueryJob(job, _ACCOUNTING, ctypes.byref(used), ctypes.sizeof(used), None):
         _cpu_s += (used.user + used.kernel) / 1e7
         if used.active:
@@ -609,6 +746,10 @@ def ended(proc):
 
 def children_cpu():
     return _cpu_s
+
+
+def end_by_ctrl_c():
+    """(A batch file asks by itself whether to go on.)"""
 
 
 def exit_code(rc):
@@ -647,6 +788,48 @@ def pressure():
     if not _QueryLowMemory(_low, ctypes.byref(yes)):
         _fail()
     return "warn" if yes.value else "normal"
+
+
+class _LastInput(ctypes.Structure):
+    _fields_ = [("size", w.UINT), ("tick", w.DWORD)]
+
+
+def _shown():
+    """Is this process's session on a screen, here or by remote desktop? (Also while it is locked.) Not after a switch to another
+    user, or when remote desktop was closed."""
+    wts, state, size = ctypes.WinDLL("wtsapi32", use_last_error=True), ctypes.POINTER(ctypes.c_int)(), w.DWORD()
+    wts.WTSQuerySessionInformationW.argtypes = [w.HANDLE, w.DWORD, ctypes.c_int, ctypes.c_void_p, w.LPDWORD]
+    wts.WTSFreeMemory.argtypes, wts.WTSFreeMemory.restype = [ctypes.c_void_p], None
+    if not wts.WTSQuerySessionInformationW(None, 0xFFFFFFFF, 8, ctypes.byref(state), ctypes.byref(size)):       # WTSConnectState
+        _fail()
+    try:
+        return state.contents.value == 0            # WTSActive
+    finally:
+        wts.WTSFreeMemory(state)
+
+
+def _session():
+    n = w.DWORD()
+    return n.value if _SessionOf(os.getpid(), ctypes.byref(n)) else _fail()
+
+
+def _last_input():
+    last = _LastInput(ctypes.sizeof(_LastInput))
+    return last.tick if ctypes.WinDLL("user32", use_last_error=True).GetLastInputInfo(ctypes.byref(last)) else _fail()
+
+
+def idle_seconds():
+    """Seconds since the last key press or mouse movement in this session, or None where that says nothing about the computer: in
+    the session of the services, and while another one is on the screen."""
+    if _session() == 0 or not _shown():
+        return None
+    last = _last_input()                # (first: a key pressed between the two calls would be 49 days ago otherwise)
+    return ((_Ticks() - last) & 0xFFFFFFFF) / 1000.0            # (both start again at 0 after 49 days)
+
+
+def inherited():
+    """(Windows' shells don't leave open files for a command, apart from the three.)"""
+    return ()
 
 
 def spawn_detached(argv, **kw):
@@ -770,23 +953,30 @@ def port_help(port, other):
 
 
 def set_both_help(port):
-    return "  setx LOADCAP_PORT %d & setx LOADCAP_HOME %%USERPROFILE%%\\.loadcap-%d" % (port, port)
+    # (PowerShell takes neither `&` nor %USERPROFILE%, cmd no `;`: a line each, with the whole path)
+    return ('  setx LOADCAP_PORT %d\n  setx LOADCAP_HOME "%s"\n  Then open a new terminal: setx changes nothing in this one.'
+            % (port, os.path.join(os.path.expanduser("~"), ".loadcap-%d" % port)))
 
 
-def newline_of(path):
-    """Text files of the user keep the line ends they have; a new one gets those of Unix, as agents write them."""
-    try:
-        with open(path, "rb") as f:
-            return "\r\n" if b"\r\n" in f.read() else "\n"
-    except OSError:
-        return "\n"
+def typed_in():
+    """Is our stdin a console? isatty() says so of NUL too, which services and some agents give their commands."""
+    return bool(sys.stdin and sys.stdin.isatty() and _ConsoleMode(_StdHandle(-10 & _FAILED), ctypes.byref(w.DWORD())))
 
 
 def prepare_output():
-    """A label may hold characters the console's or the pipe's encoding does not know: shown as \\u...., never an error."""
+    """Python writes to a pipe or a file in the code page of old Windows programs, which no reader expects. Git Bash and what has no
+    console read UTF-8, the others what the console is set to: Claude Code and Codex set it to UTF-8 for their PowerShell.
+    A character that an encoding does not know is shown as \\u...., never an error."""
+    page = 65001 if os.environ.get("MSYSTEM") else _k.GetConsoleOutputCP() or 65001
+    encoding = "utf-8" if page == 65001 else "cp%d" % page
+    try:
+        codecs.lookup(encoding)
+    except LookupError:
+        encoding = None         # (as it is)
     for s in (sys.stdout, sys.stderr):
         if hasattr(s, "reconfigure"):
-            s.reconfigure(errors="backslashreplace")
+            told = s.isatty() or os.environ.get("PYTHONIOENCODING") or s.encoding.lower() == "utf-8"
+            s.reconfigure(encoding=None if told else encoding, errors="backslashreplace")
 
 
 # (at the end: everything above uses the standard ones)

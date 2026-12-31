@@ -1,0 +1,20 @@
+{
+  "name": "loadcap",
+  "version": "1.0.0",
+  "description": "Heavy commands wait for their turn (loadcap run). https://github.com/Ibrahem-al/loadcap/blob/main/docs/works-with.md#qwen-code",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "run_shell_command",
+        "hooks": [
+          {
+            "type": "command",
+            "name": "loadcap",
+            "command": "@RUN@",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

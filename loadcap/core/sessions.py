@@ -6,9 +6,11 @@ from .procs import now
 from .validate import (ApiError, fnum, new_id, src, text)
 
 
-class SessionsMixin(object):
-    """Agent sessions: registration, heartbeats, the inbox (commands, notes), priorities, cloud capacity."""
+# the kinds of messages in the outbox: under which key an answer has them
+OUTBOX = {"command": "commands", "note": "notes", "job_change": "job_changes", "flag": "flags", "lease_change": "lease_changes"}
 
+
+class SessionsMixin(object):
     # ------------------------------------------------------------------ sessions
     def register_session(self, b):
         sid = new_id("s")
@@ -19,7 +21,7 @@ class SessionsMixin(object):
             "cwd": b.get("cwd"), "status": "active", "created_at": now(), "last_heartbeat": now(),
             "source": src(b.get("source")), "private": bool(b.get("private"))})
         self.event("Session '%s' joined: %s" % (text(b.get("name") or sid, 200), text(b.get("task"), 1000)), session_id=sid)
-        return {"session_id": sid}
+        return {"session_id": sid, "max_cpu_cores": self.limits_now()["max_cpu_cores"]}       # (for run_workers.py)
 
     def heartbeat(self, sid, b):
         s = self.session(sid)
@@ -34,6 +36,8 @@ class SessionsMixin(object):
         # session its leases
         self.db.update("sessions", "id", sid, fields)
         if isinstance(b, dict):
+            if isinstance(b.get("job_id"), str):        # (`loadcap run` in a container: only this tells that it is still there)
+                self.db.x("UPDATE jobs SET last_progress_at=? WHERE id=? AND session_id=? AND elsewhere IS NOT NULL", (now(), b["job_id"], sid))
             caps = b.get("capacity")
             if isinstance(caps, dict):
                 caps = [caps]
@@ -55,49 +59,47 @@ class SessionsMixin(object):
                "heat": {"status": self.heat["status"], "level": self.heat["level"]},
                "cpu_cap": {"limit_pct": self.cpu_cap["limit_pct"], "active": self.cpu_cap["active"],
                            "duty": round(self.cpu_cap["duty"], 2)}}
-        rows = self.db.q("SELECT * FROM outbox WHERE session_id=? AND delivered_at IS NULL ORDER BY id", (sid,))
-        key = {"command": "commands", "note": "notes", "job_change": "job_changes", "flag": "flags",
-               "lease_change": "lease_changes"}
+        if self.over_said(sid):
+            out["over_ram"] = self.over_said(sid)       # (also with keepalive: `loadcap run` prints it)
         if keepalive:
             # Background loops (the training client, loadcap run, shell heartbeat loops) keep the session alive without consuming
             # user notes or commands meant for the agent chat.
             unread_notes, unread_cmds = 0, 0
-            for r in rows:
+            for r in self._unread(sid):
                 if r["kind"] == "note":
                     unread_notes += 1
                 elif r["kind"] == "command" and not self._superseded(r["payload"]):
                     unread_cmds += 1
                 elif r["kind"] in ("job_change", "lease_change"):
-                    out[key[r["kind"]]].append(r["payload"])
+                    out[OUTBOX[r["kind"]]].append(r["payload"])
             out["unread_notes"] = unread_notes
             out["unread_commands"] = unread_cmds
         else:
-            for r in rows:
-                if r["kind"] == "command" and self._superseded(r["payload"]):
-                    continue        # (marked delivered below, like the rest: it is never sent)
-                out[key.get(r["kind"], "commands")].append(r["payload"])
-            if rows:
-                self.db.x("UPDATE outbox SET delivered_at=? WHERE session_id=? AND delivered_at IS NULL AND id<=?",
-                          (now(), sid, rows[-1]["id"]))
+            self._deliver(sid, out)
         self.changed()
         return out
+
+    def _unread(self, sid):
+        return self.db.q("SELECT * FROM outbox WHERE session_id=? AND delivered_at IS NULL ORDER BY id", (sid,))
+
+    def _deliver(self, sid, out, peek=False):
+        """Put the unread messages into the answer `out`. peek: they stay unread."""
+        rows = self._unread(sid)
+        for r in rows:
+            # (one that is superseded is marked as delivered like the rest: it is never sent)
+            if not (r["kind"] == "command" and self._superseded(r["payload"])):
+                out[OUTBOX.get(r["kind"], "commands")].append(r["payload"])
+        if rows and not peek:
+            self.db.x("UPDATE outbox SET delivered_at=? WHERE session_id=? AND delivered_at IS NULL AND id<=?",
+                      (now(), sid, rows[-1]["id"]))
+            self.changed()
 
     def inbox(self, sid, peek=True):
         """Read undelivered outbox messages for session `sid`. peek=True leaves them unread."""
         self.session(sid)
         out = {"ok": True, "session_id": sid, "peek": bool(peek), "commands": [], "notes": [],
                "job_changes": [], "flags": [], "lease_changes": []}
-        rows = self.db.q("SELECT * FROM outbox WHERE session_id=? AND delivered_at IS NULL ORDER BY id", (sid,))
-        key = {"command": "commands", "note": "notes", "job_change": "job_changes", "flag": "flags",
-               "lease_change": "lease_changes"}
-        for r in rows:
-            if r["kind"] == "command" and self._superseded(r["payload"]):
-                continue
-            out[key.get(r["kind"], "commands")].append(r["payload"])
-        if not peek and rows:
-            self.db.x("UPDATE outbox SET delivered_at=? WHERE session_id=? AND delivered_at IS NULL AND id<=?",
-                      (now(), sid, rows[-1]["id"]))
-            self.changed()
+        self._deliver(sid, out, peek)
         return out
 
     def _superseded(self, c):
@@ -141,7 +143,10 @@ class SessionsMixin(object):
 
     def set_priority(self, sid, pr):
         s = self.session(sid)
-        pr = min(3, max(1, int(fnum(pr, 2))))
+        pr = fnum(pr)
+        if pr is None:
+            raise ApiError(400, "priority must be 1, 2 or 3")
+        pr = min(3, max(1, int(pr)))
         self.db.update("sessions", "id", sid, {"priority": pr})
         self.outbox(sid, "command", {"kind": "set_priority", "value": pr, "at": now()})
         self.event("Priority of '%s' set to %d" % (s["name"], pr), source="user", session_id=sid)
@@ -170,8 +175,8 @@ class SessionsMixin(object):
         if jid:
             return {"pause": lambda: self.request_pause(jid, "user"),
                     "resume": lambda: self.request_resume(jid),
-                    "stop_after_epoch": lambda: self.stop_after_epoch(jid),
-                    "stop_after_save": lambda: self.stop_after_epoch(jid),
+                    "stop_after_epoch": lambda: self.stop_after_save(jid),
+                    "stop_after_save": lambda: self.stop_after_save(jid),
                     "cancel": lambda: self.cancel(jid)}[kind]()
         if kind == "pause":
             return self.pause_session(sid)

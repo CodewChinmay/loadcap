@@ -4,10 +4,12 @@ macOS: a launchd user agent (~/Library/LaunchAgents/dev.loadcap.coordinator.plis
 Linux: a systemd user unit (~/.config/systemd/user/loadcap.service), when systemd is there.
 Neither needs root. Without a service, `start()` launches the coordinator as a detached process.
 """
+import errno
+import http.client
 import json
 import os
-import platform
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -17,7 +19,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from . import system
+from . import run_ci, system
 
 LABEL = "dev.loadcap.coordinator"
 UNIT = "loadcap.service"
@@ -26,6 +28,16 @@ DEFAULT_PORT = 7777
 
 def home():
     return os.path.abspath(os.path.expanduser(os.environ.get("LOADCAP_HOME") or "~/.loadcap"))
+
+
+def make_home():
+    """The data folder, for this user alone: the database, the logs of jobs and the shims are in it, and the home folder around it
+    can often be read by others. One that LOADCAP_HOME names and that was there before keeps its rights: it may have other uses."""
+    system.private_folder(home())
+    if os.name != "nt" and home() == os.path.expanduser("~/.loadcap"):
+        st = os.stat(home())
+        if st.st_mode & 0o077 and st.st_uid == os.getuid():     # (made by a version before 0.6.0)
+            os.chmod(home(), st.st_mode & 0o700)
 
 
 def port():
@@ -47,7 +59,7 @@ def url():
 
 
 def is_mac():
-    return platform.system() == "Darwin"
+    return sys.platform == "darwin"
 
 
 def plist_path():
@@ -59,31 +71,73 @@ def unit_path():
     return os.path.join(base, "systemd", "user", UNIT)
 
 
-_direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def _on_this_machine(host):
+    return host in ("localhost", "::1") or host.startswith("127.")
+
+
+CONNECT_S = 0.1
+
+
+def connect(address, timeout, source=None):
+    """socket.create_connection, but on Windows it is known soon that nobody listens on a port of this machine. Windows itself asks
+    again and again, for 2 s, before it says so. Where a program does listen, Windows takes the connection at once, however busy the
+    program or the machine is, until 200 wait. So only that gets the short limit, and a port that has its program all of `timeout`."""
+    if not system.WINDOWS or not _on_this_machine(address[0] or ""):
+        return socket.create_connection(address, timeout, source)
+    try:
+        s = socket.create_connection(address, min(timeout, CONNECT_S), source)
+    except socket.timeout:
+        if not _listens(address[1]):
+            raise ConnectionRefusedError(errno.ECONNREFUSED, "nobody listens there")
+        return socket.create_connection(address, timeout, source)
+    s.settimeout(timeout)
+    return s
+
+
+def _listens(port):
+    """Does a program listen on this port, as Windows' own list says? (In doubt it does: a job must not run past the queue.)"""
+    try:
+        import psutil
+        return any(c.laddr.port == port for c in psutil.net_connections("tcp") if c.status == psutil.CONN_LISTEN)
+    except Exception:
+        return True
+
+
+def _connection(host, **how):
+    c = http.client.HTTPConnection(host, **how)
+    c._create_connection = connect
+    return c
+
+
+class _Handler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_connection, req)
+
+
+_direct = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Handler)
 
 
 def urlopen(req, timeout):
     """urllib's urlopen, except that a request to this machine never goes to a proxy (http_proxy, or the one
     set in macOS): a proxy cannot reach our loopback address, so loadcap would look as if it were down."""
     host = urllib.parse.urlsplit(req if isinstance(req, str) else req.full_url).hostname or ""
-    local = host in ("localhost", "::1") or host.startswith("127.")
-    return (_direct.open if local else urllib.request.urlopen)(req, timeout=timeout)
+    return (_direct.open if _on_this_machine(host) else urllib.request.urlopen)(req, timeout=timeout)
 
 
-def healthy(timeout=1.0, base=None):
+def healthy(timeout=1.0):
     try:
-        with urlopen((base or url()) + "/health", timeout=timeout) as r:
+        with urlopen(url() + "/health", timeout=timeout) as r:
             return r.read().decode().strip() == "ok"
     except Exception:
         return False
 
 
-def wait_healthy(seconds, base=None, until=lambda: False):
+def wait_healthy(seconds, until=lambda: False):
     """Wait for /health; until() -> True means there is nothing left to wait for."""
     t0 = time.time()
     while time.time() - t0 < seconds:
         over = until()
-        if healthy(base=base):
+        if healthy():
             return True
         if over:
             return False
@@ -95,24 +149,37 @@ def _launchctl(*args):
     return subprocess.run(["/bin/launchctl"] + list(args), capture_output=True, text=True, timeout=20)
 
 
+def _agent():
+    """What launchctl calls the login service."""
+    return "gui/%d/%s" % (os.getuid(), LABEL)
+
+
 def launchd_loaded():
-    if not is_mac():
-        return False
-    return _launchctl("print", "gui/%d/%s" % (os.getuid(), LABEL)).returncode == 0
+    return is_mac() and _launchctl("print", _agent()).returncode == 0
 
 
-def launchd_unload(wait=10):
+def launchd_unload():
     """bootout, and wait until the coordinator is gone: launchctl returns before that, and until then the port is
     taken and a new bootstrap fails."""
-    _launchctl("bootout", "gui/%d/%s" % (os.getuid(), LABEL))
+    _launchctl("bootout", _agent())
     t0 = time.time()
-    while launchd_loaded() and time.time() - t0 < wait:
+    while launchd_loaded() and time.time() - t0 < 10:
         time.sleep(0.25)
+
+
+def systemctl(*args, timeout=20, text=False):
+    """Cron and `su -` can leave out the address of a running user session. Supply it to systemctl alone."""
+    env = os.environ.copy()
+    if os.name == "posix" and not env.get("XDG_RUNTIME_DIR") and not env.get("DBUS_SESSION_BUS_ADDRESS"):
+        own = "/run/user/%d" % os.getuid()
+        if os.path.isdir(own):
+            env["XDG_RUNTIME_DIR"] = own
+    return subprocess.run(["systemctl", "--user", *args], env=env, capture_output=True, timeout=timeout, text=text)
 
 
 def systemd_available():
     return (not is_mac()) and shutil.which("systemctl") is not None and \
-        subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, timeout=10).returncode == 0
+        systemctl("show-environment", timeout=10).returncode == 0
 
 
 def is_default():
@@ -126,10 +193,14 @@ def _service_owns_default():
         return None
     if is_mac() and os.path.exists(plist_path()):
         return "launchd"
-    # (a unit file is no use without a user session to run it: containers, WSL without systemd, su)
+    # (a unit file is no use without a user session to run it: containers, WSL without systemd)
     if not is_mac() and os.path.exists(unit_path()) and systemd_available():
         return "systemd"
     return None
+
+
+def has_service():
+    return _service_owns_default() is not None
 
 
 def how_to_restart():
@@ -185,13 +256,10 @@ def _outside(path):
         except (OSError, ValueError):
             return None
 
-    try:
-        here = os.getcwd()
-    except OSError:                         # (deleted: git worktree remove in another terminal)
-        here = os.environ.get("PWD") or os.path.expanduser("~")
+    from .run_max_wait import here          # (the current folder may have been deleted; that module needs this one)
     home_dir = real(os.path.expanduser("~"))
-    top = here = real(here)
-    for d in up(here):
+    top = real(here())
+    for d in up(top):
         if d == home_dir:
             break
         top = d if os.path.exists(os.path.join(d, ".git")) else top
@@ -203,7 +271,7 @@ def _outside(path):
     never = {same(p) for p in never} - {None}
 
     def stays(p):
-        if not os.path.isabs(p):
+        if not os.path.isabs(p) or real(p)[:4] == "\\\\?\\":        # (\\?\C:\x is C:\x, which realpath doesn't say)
             return False
         names = (os.path.normcase(p), real(p))      # (a link in the project that leads out of it can be changed too)
         if any({".venv", "venv", "node_modules"} & set(n.split(os.sep)) for n in names):
@@ -214,10 +282,12 @@ def _outside(path):
 
 def server_env():
     """For a coordinator that is started without a service. It goes on for days, outside of any sandbox, and starts programs by name."""
-    env = dict(os.environ)
+    env = run_ci.clean_env(os.environ) if run_ci.name() else dict(os.environ)
     env.update({k: _outside(env[k]) for k in ("PATH", "PYTHONPATH") if env.get(k)})
     if os.name != "nt":                     # (Windows' own default begins with the current folder)
         env["PATH"] = env.get("PATH") or os.defpath
+    if env.get("LOADCAP_HOME"):             # (it starts in that folder: a relative path would name another one there)
+        env["LOADCAP_HOME"] = home()
     pp = env.get("PYTHONPATH", "")
     if package_parent() not in pp.split(os.pathsep):
         env["PYTHONPATH"] = package_parent() + (os.pathsep + pp if pp else "")
@@ -235,16 +305,63 @@ def is_our_coordinator(pid):
         return False
 
 
+def stopped_mark():
+    """There while the user wants loadcap to be off: `loadcap shutdown` leaves it, and a coordinator that starts takes it away
+    (server.py). The agents' hook starts none while it is there."""
+    return os.path.join(home(), "run", "stopped")
+
+
+def held_jobs():
+    """Windows: how many running jobs have a CPU limit, their own or that of `loadcap cap`. It is lifted when the coordinator goes."""
+    try:
+        with urlopen(url() + "/state", timeout=5) as r:
+            st = json.loads(r.read().decode())
+        cap = st["cpu_cap"]
+        all_of_them = cap["limit_pct"] or cap["jobs"]["limit_pct"]
+        return sum(1 for j in st["jobs"] if j["state"] == "running" and j["pid"] and (all_of_them or j["max_cpu_by"]))
+    except Exception:
+        return 0
+
+
+def stay_off(say=True):
+    """stop(), and the hook is not to start it again."""
+    try:
+        if os.path.isdir(os.path.dirname(stopped_mark())):
+            with open(stopped_mark(), "w"):     # (first: an agent's command may come at any moment)
+                pass
+    except OSError:         # (a full disk: it is stopped all the same)
+        pass
+    held = held_jobs() if say and system.WINDOWS else 0
+    done = stop(quiet=not say)
+    if done and held:
+        print("%s no longer held to %s CPU limit, until `loadcap start`" % (
+            ("1 running job is", "its") if held == 1 else ("%d running jobs are" % held, "their")))
+    if not done and os.path.exists(stopped_mark()):
+        os.remove(stopped_mark())
+    return done
+
+
 problem = ""         # why the last start() failed, in words for the user
 SANDBOX_DOC = "https://github.com/Ibrahem-al/loadcap/blob/main/docs/agent-integration.md#codex-and-its-sandbox"
 
 
 def sandboxed():
-    """Inside the command sandbox of Codex / Claude Code, which normally blocks 127.0.0.1?"""
-    return os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") == "1" or os.environ.get("SANDBOX_RUNTIME") == "1"
+    """Inside an agent's command sandbox, which normally blocks 127.0.0.1? Codex, Claude Code and Gemini CLI (`gemini -s`) say so
+    in the environment. Others don't (Zed's agent, Antigravity, Copilot CLI): on macOS their sandboxes refuse the connection with
+    EPERM, whether or not something listens there."""
+    if (os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") == "1" or os.environ.get("SANDBOX_RUNTIME") == "1"
+            or os.environ.get("SANDBOX") == "sandbox-exec"):
+        return True
+    if not is_mac():
+        return False
+    try:
+        socket.create_connection(("127.0.0.1", port()), timeout=1).close()
+    except OSError as e:
+        return e.errno == errno.EPERM
+    return False
 
 
-def _own_url():
+def own_url():
     """Is the coordinator that is asked the one of this port? (LOADCAP_URL can name another; `loadcap run` sets it to this one for
     its command.)"""
     return url() in ("http://127.0.0.1:%d" % port(), "http://localhost:%d" % port())
@@ -254,19 +371,105 @@ def port_busy():
     """Does anything accept connections where the coordinator should be?"""
     u = urllib.parse.urlsplit(url())
     try:
-        socket.create_connection((u.hostname, u.port or 80), timeout=1).close()
+        connect((u.hostname, u.port or 80), 1).close()
         return True
-    except (ConnectionResetError, socket.timeout):      # (so many wait there that it takes no more; on Windows a port where
-        return os.name != "nt" and _own_url()           # nobody listens gives a timeout too)
+    except (ConnectionResetError, socket.timeout):      # (so many wait there that it takes no more)
+        return _on_this_machine(u.hostname)
     except (OSError, ValueError):
         return False
 
 
+def port_taken():
+    if os.environ.get("LOADCAP_URL"):
+        return "LOADCAP_URL=%s does not answer as a loadcap coordinator" % url()
+    other = port() + 1 if port() < 65535 else port() - 1
+    return ("port %d is in use by something that is not a loadcap coordinator\n"
+            "%s" % (port(), system.port_help(port(), other)))
+
+
+def home_unusable(e):
+    why, at = str(e.strerror or e), str(e.filename or "")
+    if os.path.islink(home()) and not os.path.exists(home()):       # (the disk with the folder is not connected)
+        why = "it is a link to %s, which is not there" % os.readlink(home())
+    elif at.startswith(home() + os.sep):        # (after a `sudo loadcap` often only one file in there is root's)
+        why += " (%s)" % at
+    return "cannot write to loadcap's data folder %s: %s. Fix that, or set LOADCAP_HOME to another folder" % (home(), why)
+
+
+def _cannot_start():
+    """What makes a start pointless, known without trying. -> a message, or None."""
+    if sandboxed():
+        return ("it cannot be started from inside this agent's sandbox, which blocks 127.0.0.1. Start it in a terminal; "
+                "if it already runs, `loadcap run`, `loadcap status` and `loadcap limits` (without options) work in here, and only they: %s" % SANDBOX_DOC)
+    if (port() != DEFAULT_PORT and not os.environ.get("LOADCAP_DB") and os.environ.get("LOADCAP_ISOLATED") != "0"
+            and os.path.realpath(home()) == os.path.realpath(os.path.expanduser("~/.loadcap"))):
+        return ("LOADCAP_PORT=%d needs its own data folder (~/.loadcap belongs to port %d); set LOADCAP_HOME too\n%s"
+                % (port(), DEFAULT_PORT, system.set_both_help(port())))
+    return None
+
+
+LOCK_S = 10.0           # longer than a coordinator that is told to stop goes on
+_lock = None
+
+
+def home_taken(keep=False):
+    """Does a coordinator on another port use this data folder? Each one locks a file beside its database for as long as it runs, and
+    one of our own port that is just ending gets LOCK_S for that. keep: the coordinator itself, which takes the lock.
+    -> a message, or None (also when nothing can be locked there: what is wrong then is said when it starts)"""
+    global _lock
+    import sqlite3          # (not for every `loadcap run`)
+    # (not state.db.lock: where a disk knows no locks, SQLite on macOS makes <file>.lock instead, so that one would lock the database.
+    # Such a file outlives a crash: it says nothing about a coordinator that runs)
+    path = os.path.expanduser(os.environ.get("LOADCAP_DB") or os.path.join(home(), "state.db")) + ".in-use"
+    if os.path.exists(path + ".lock"):
+        return None
+    try:
+        _lock = sqlite3.connect(path, timeout=LOCK_S)       # (SQLite's lock: the same on all systems, and gone with the process)
+        _lock.execute("BEGIN EXCLUSIVE")
+    except sqlite3.Error as e:
+        if "locked" in str(e):
+            return "LOADCAP_PORT=%d needs its own data folder (a coordinator on another port or computer uses %s); set LOADCAP_HOME to another folder\n%s" % (
+                port(), home(), system.set_both_help(port()))
+    finally:
+        if _lock and not keep:
+            _lock.close()
+    return None
+
+
+def _detached():
+    """The process of our coordinator that was started without a service, or None."""
+    try:
+        with open(pid_file()) as f:
+            pid = int(f.read())
+    except (OSError, ValueError):
+        return None
+    return pid if is_our_coordinator(pid) else None
+
+
+def _unnamed():
+    """Our coordinator, when the pid file doesn't name it. Until 0.6.0 a `loadcap run` that got no answer for a moment started another
+    one, which wrote its own pid there and ended at once, as the port was taken. The one that answers says who it is; it counts only
+    if it works in this data folder. -> its pid, or None"""
+    if _service_owns_default():         # (the login service's: only that ends it for good)
+        return None
+    try:
+        import psutil
+        with urlopen(url() + "/state", timeout=5) as r:
+            pid = json.loads(r.read().decode())["server"]["pid"]
+        return pid if is_our_coordinator(pid) and os.path.samefile(psutil.Process(pid).cwd(), home()) else None
+    except Exception:
+        return None
+
+
 def _service_runs():
-    owner = _service_owns_default()
-    return (owner == "launchd" and not _between_restarts(owner) or
-            owner == "systemd" and subprocess.run(["systemctl", "--user", "is-active", "--quiet", UNIT], capture_output=True,
-                                                  timeout=20).returncode == 0)
+    try:
+        owner = _service_owns_default()
+        if owner == "launchd":
+            return not _between_restarts(owner)
+        # An inactive systemd unit is not between restarts either. Its file alone says nothing about who took the port.
+        return owner == "systemd" and systemctl("is-active", "--quiet", UNIT, timeout=10).returncode == 0
+    except subprocess.TimeoutExpired:       # (as slow as everything else there)
+        return True
 
 
 def _starting():
@@ -278,61 +481,34 @@ def _starting():
         return False
 
 
+def _seems_there():
+    """Does the coordinator of this loadcap home run, as far as its process says?"""
+    return own_url() and (_service_runs() or _detached() is not None)
+
+
 def only_slow(started=False):
-    """Asked when there was no answer: does our own coordinator run all the same, as far as its process says, and have the port? On
-    a machine that is out of breath it takes its time, and that is when the queue matters most. started: start() has just been
+    """Asked when there was no answer: does our coordinator run all the same, and have the port? started: start() has just been
     tried, and one that is still starting has no port yet."""
-    if not _own_url():
-        return False
-    busy = port_busy()
-    if not busy and not started:
-        return False
-    try:
-        if _service_runs():
-            return True
-    except subprocess.TimeoutExpired:       # (as slow as everything else there)
-        return True
-    if not busy:
-        return _starting()
-    try:
-        with open(pid_file()) as f:
-            return is_our_coordinator(int(f.read()))
-    except (OSError, ValueError):
-        return False
-
-
-def port_taken():
-    """Why nothing is started while the port is taken and no coordinator answers there."""
-    if only_slow():
-        return "the coordinator runs, but does not answer at the moment; try again in a few seconds\n  log: %s" % log_path()
-    if os.environ.get("LOADCAP_URL"):
-        return "LOADCAP_URL=%s does not answer as a loadcap coordinator" % url()
-    other = port() + 1 if port() < 65535 else port() - 1
-    return ("port %d is in use by something that is not a loadcap coordinator\n"
-            "%s" % (port(), system.port_help(port(), other)))
-
-
-def home_unusable(e):
-    return ("cannot write to loadcap's data folder %s: %s. Fix that, or set LOADCAP_HOME to another folder"
-            % (home(), e.strerror or e))
-
-
-def _cannot_start():
-    """What makes a start pointless, known without trying. -> a message, or None."""
-    if sandboxed():
-        return ("it cannot be started from inside this agent's sandbox, which blocks 127.0.0.1. Start it in a terminal; "
-                "if it already runs, `loadcap run` and `loadcap status` work in here, and only they: %s" % SANDBOX_DOC)
-    if (port() != DEFAULT_PORT and not os.environ.get("LOADCAP_DB") and os.environ.get("LOADCAP_ISOLATED") != "0"
-            and os.path.realpath(home()) == os.path.realpath(os.path.expanduser("~/.loadcap"))):
-        return ("LOADCAP_PORT=%d needs its own data folder (~/.loadcap belongs to port %d); set LOADCAP_HOME too\n%s"
-                % (port(), DEFAULT_PORT, system.set_both_help(port())))
-    return None
+    if port_busy():
+        return _seems_there()
+    return started and own_url() and (_service_runs() or _starting())
 
 
 def _await_answer(wait):
-    """The port is taken, so nothing is started: a second coordinator could only end again, and would leave its own number in the
-    pid file. -> None when the one that is there answers, else what is wrong"""
-    return None if wait_healthy(wait if only_slow() else 2) else port_taken()
+    """The port is taken, so nothing is started: a second coordinator could only end again, and the pid file would name that one.
+    On a machine that is out of breath ours takes its time, and that is when the queue matters most. -> None when it answers,
+    else what is wrong."""
+    there = _seems_there()
+    if wait_healthy(wait if there else 2):
+        return None
+    return "it runs, but has not answered for %d s\n  log: %s" % (wait, log_path()) if there else port_taken()
+
+
+def no_answer():
+    """Why the port is taken, but no coordinator answers there."""
+    if _seems_there():
+        return "the coordinator runs, but does not answer at the moment; try again in a few seconds\n  log: %s" % log_path()
+    return port_taken()
 
 
 def log_path():
@@ -350,12 +526,20 @@ def _last_words(offset):
     """The last line the coordinator logged after offset: its reason for stopping (an exception's last line too)."""
     try:
         with open(log_path(), "rb") as f:
-            f.seek(offset)
+            f.seek(offset if offset <= os.path.getsize(log_path()) else 0)     # (it was too long and has begun anew)
             lines = f.read()[-20000:].decode("utf-8", "replace").split("\n")
     except OSError:
         return ""
     lines = [ln.strip() for ln in lines if ln.strip() and "Application startup failed" not in ln]   # (uvicorn's; no reason)
     return re.sub(r"^(ERROR|CRITICAL):\s+", "", lines[-1])[:500] if lines else ""
+
+
+def _other_version():
+    """After an upgrade the old coordinator goes on until somebody stops it: `loadcap start` says so."""
+    from . import check, doctor
+    running = doctor._server_version()
+    if running and running != check.__version__:
+        print("  " + check.other_version(running))
 
 
 def start(quiet=False, wait=20.0):
@@ -367,9 +551,16 @@ def start(quiet=False, wait=20.0):
     say = (lambda *a: None) if quiet else print
     if healthy():
         say("loadcap coordinator is running: %s" % url())
+        if not quiet and not os.environ.get("LOADCAP_URL"):      # (that one may be on another computer)
+            _other_version()
         return True
     try:
-        problem = _cannot_start() or (_await_answer(wait) if port_busy() else _start(wait))
+        problem = _cannot_start()
+        if not problem:
+            busy = port_busy()
+            taken = None if busy else home_taken()
+            # (taken, by ours after all? Another caller's may have come up since we looked at the port)
+            problem = _await_answer(wait) if busy or taken and port_busy() else taken or _start(wait)
     except OSError as e:
         problem = home_unusable(e)
     if not problem:
@@ -384,29 +575,56 @@ def start(quiet=False, wait=20.0):
 def _between_restarts(owner):
     """Has the service's coordinator exited, so that launchd / systemd is waiting to start it again?"""
     if owner == "launchd":
-        return "state = running" not in _launchctl("print", "gui/%d/%s" % (os.getuid(), LABEL)).stdout
-    r = subprocess.run(["systemctl", "--user", "is-active", UNIT], capture_output=True, text=True, timeout=20)
+        return "state = running" not in _launchctl("print", _agent()).stdout
+    r = systemctl("is-active", UNIT, text=True)
     return r.stdout.strip() in ("activating", "failed")
+
+
+def missing_python():
+    """The Python that the login service would start, when it is gone: the loadcap that wrote the service file was removed or
+    moved. launchd and systemd then try again for good and log nothing. -> its path, or None"""
+    try:
+        with open(plist_path() if is_mac() else unit_path(), "rb") as f:
+            text = f.read()
+        if is_mac():
+            import plistlib         # (not for every `loadcap run`)
+            path = plistlib.loads(text)["ProgramArguments"][0]
+        else:                       # (as install._sd_quote wrote it)
+            line = re.search(r"^ExecStart=(.*)$", text.decode("utf-8"), re.M).group(1)
+            path = shlex.split(line)[0].replace("%%", "%").replace("$$", "$")
+    except Exception:               # (none there, or changed by hand)
+        return None
+    return path if os.path.isabs(path) and not os.path.exists(path) else None
 
 
 def _start(wait):
     """-> None when the coordinator answers, else what went wrong."""
     offset, exited = _log_size(), False
     owner = _service_owns_default()
+    if owner and missing_python():
+        owner = None
+    if owner:           # (without this folder and a log that can be written, launchd and systemd start nothing and don't say why)
+        make_home()
+        os.makedirs(os.path.dirname(log_path()), exist_ok=True)
+        open(log_path(), "ab").close()
     if owner == "launchd":
-        target = "gui/%d/%s" % (os.getuid(), LABEL)
-        if _launchctl("print", target).returncode == 0:
-            _launchctl("kickstart", target)
+        if launchd_loaded():
+            _launchctl("kickstart", _agent())
         else:
-            _launchctl("bootstrap", "gui/%d" % os.getuid(), plist_path())
+            r = _launchctl("bootstrap", "gui/%d" % os.getuid(), plist_path())
+            if r.returncode != 0 and not launchd_loaded():
+                owner = None        # (over SSH with nobody logged in at the screen, or switched off in Login Items)
     elif owner == "systemd":
         # (`start` does nothing while the unit waits out its RestartSec after a crash)
         verb = "restart" if _between_restarts(owner) else "start"
-        subprocess.run(["systemctl", "--user", verb, UNIT], capture_output=True, timeout=20)
+        systemctl(verb, UNIT)
     if owner:
         up = wait_healthy(wait, until=lambda: _last_words(offset) and _between_restarts(owner))
         exited = not up and _between_restarts(owner)
-    else:
+        # The service's Python is there, but loadcap is not in it any more: it was moved to another installer (see missing_python)
+        if exited and "No module named" in _last_words(offset):
+            offset, owner = _log_size(), None
+    if not owner:
         up, exited = _spawn_detached(wait)
     if up:
         return None
@@ -425,6 +643,7 @@ def _spawn_detached(wait):
     atomic) keeps two callers from each starting one; a lock older than a minute, or whose owner is gone, is stale. One that
     names no owner yet was made just now, unless it is older than 5 s."""
     run_dir = os.path.join(home(), "run")
+    make_home()
     os.makedirs(run_dir, exist_ok=True)
     os.makedirs(os.path.dirname(log_path()), exist_ok=True)
     lock = os.path.join(run_dir, "start.lock")
@@ -471,48 +690,29 @@ def stop(quiet=False):
     say = (lambda *a: None) if quiet else print
     owner = _service_owns_default()
     stopped = False
+    if owner == "systemd" and systemctl("is-active", UNIT, text=True).stdout.strip() in ("inactive", "failed"):
+        owner = None            # (what answers, if anything, is not the unit's)
     if owner == "launchd" and launchd_loaded():
         launchd_unload()
         say("stopped (launchd agent unloaded until the next `loadcap start` or login)")
         stopped = True
     elif owner == "systemd":
-        subprocess.run(["systemctl", "--user", "stop", UNIT], capture_output=True, timeout=20)
+        systemctl("stop", UNIT)
         say("stopped (systemd user unit)")
         stopped = True
     stopped = stop_detached(say) or stopped
     if not stopped and healthy():
-        say("something answers on %s but it is not a coordinator this command started; left it alone" % url())
+        say("something answers on %s but it is not a coordinator this command started; left it alone. If it is `loadcap serve`, press Ctrl-C "
+            "in its terminal" % url())
         return False
     if not stopped:
         say("the coordinator was not running")
     return True
 
 
-def _unnamed():
-    """Our coordinator, when the pid file doesn't name it: a `loadcap run` that gets no answer for a moment starts another one,
-    whose pid is written there and which ends at once, as the port is taken. The one that answers says who it is; it counts
-    only if it works in this data folder. -> its pid, or None"""
-    if _service_owns_default():         # (the login service's: only that ends it for good)
-        return None
-    try:
-        import psutil
-        with urlopen(url() + "/state", timeout=5) as r:
-            pid = json.loads(r.read().decode())["server"]["pid"]
-        return pid if is_our_coordinator(pid) and os.path.samefile(psutil.Process(pid).cwd(), home()) else None
-    except Exception:
-        return None
-
-
 def stop_detached(say=lambda *a: None):
     """Stop the coordinator that was started without a service, if there is one. -> was there one?"""
-    stopped, pid = False, None
-    try:
-        with open(pid_file()) as f:
-            pid = int(f.read().strip())
-    except (OSError, ValueError):
-        pid = None
-    if not pid or not is_our_coordinator(pid):
-        pid = _unnamed()
+    pid = _detached() or _unnamed()
     if pid:
         wait_for_rest = system.when_ended(pid)
         os.kill(pid, signal.SIGTERM)
@@ -525,19 +725,9 @@ def stop_detached(say=lambda *a: None):
                 os.kill(pid, signal.SIGKILL if hasattr(signal, "SIGKILL") else signal.SIGTERM)
                 say("pid %d was still running 5 s after SIGTERM: killed" % pid)
         wait_for_rest()
-        say("stopped pid %d" % pid)
-        stopped = True
+        say("stopped loadcap (pid %d)" % pid)
     try:
         os.remove(pid_file())
     except OSError:
         pass
-    return stopped
-
-
-def status():
-    return {"url": url(), "healthy": healthy(), "home": home(), "service": _service_owns_default(),
-            "launchd_loaded": launchd_loaded() if is_mac() else None}
-
-
-if __name__ == "__main__":
-    print(json.dumps(status(), indent=2))
+    return pid is not None

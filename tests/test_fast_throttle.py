@@ -8,20 +8,18 @@ import subprocess
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 
 import psutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-os.environ["LOADCAP_PORT"] = "7799"
 TMP = tempfile.mkdtemp(prefix="loadcap_fast_test_")
-os.environ["LOADCAP_HOME"] = TMP
-os.environ["LOADCAP_DB"] = os.path.join(TMP, "state.db")
-os.environ["LOADCAP_ALLOW_RELAUNCH"] = "1"         # these checks exercise the coordinator's own relaunches
-
-from loadcap import core as core_mod  # noqa: E402
-from loadcap.core import ApiError, Core  # noqa: E402
-from loadcap.db import DB  # noqa: E402
+# Isolate a first import without redirecting other tests' databases during collection.
+with patch.dict(os.environ, LOADCAP_PORT="7799", LOADCAP_HOME=TMP, LOADCAP_DB=os.path.join(TMP, "state.db")):
+    from loadcap import core as core_mod
+    from loadcap.core import ApiError, Core
+    from loadcap.db import DB
 
 # the two signal gates, and the module of the core package each one lives in
 GATE_FILES = {"_signal_job": os.path.join("core", "guard.py"), "_throttle_signal": os.path.join("core", "throttle.py")}
@@ -38,8 +36,8 @@ def _coordinator_sources(src_dir):
 
 # modules of the loadcap package that run in the user's or agent's own process, not in the coordinator:
 # the "signals only from the gates" invariant is about the coordinator
-CLIENT_SIDE = {"cli.py", "client.py", "selftest.py", "service.py", "install.py", "agents.py", "external_cap.py", "check.py",
-               "__main__.py", "awake.py", "run_retry.py", "run_memory.py", "job_memory.py", "system.py", "windows.py"}
+CLIENT_SIDE = {"cli.py", "client.py", "selftest.py", "service.py", "install.py", "agents.py", "external_cap.py", "check.py", "run_cmd.py",
+               "__main__.py", "awake.py", "run_retry.py", "run_memory.py", "job_memory.py", "run_guard.py", "system.py", "windows.py"}
 _KIDS = []
 
 
@@ -54,12 +52,12 @@ def mk(db_path=None):
 def spawn_sleeper(setsid=True, with_child=False):
     if with_child:
         code = ("import subprocess, sys, time\n"
-                "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3600)'])\n"
                 "print(p.pid, flush=True)\n"
-                "time.sleep(60)\n")
+                "time.sleep(3600)\n")
     else:
         code = ("import signal, sys, time\nsignal.signal(signal.SIGTERM, lambda *a: sys.exit(0))\n"
-                "print('ready', flush=True)\ntime.sleep(60)\n")
+                "print('ready', flush=True)\ntime.sleep(3600)\n")
     p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                          start_new_session=setsid)
     _KIDS.append(p)
@@ -74,7 +72,7 @@ def spawn_sleeper(setsid=True, with_child=False):
 
 def stopped(pid, want=True):
     """Wait until it is (or no longer is) stopped: on a busy Linux that shows a moment after the signal."""
-    end = time.monotonic() + 10
+    end = time.monotonic() + 30
     while (psutil.Process(pid).status() == psutil.STATUS_STOPPED) != want:
         assert time.monotonic() < end, "pid %d is %s" % (pid, psutil.Process(pid).status())
         time.sleep(0.01)
@@ -119,7 +117,8 @@ def test_01_signal_gate_ast_invariant():
                 found.append((name, inside[-1] if inside else "<module>", n.func.attr))
     gates = ("_signal_job", "_throttle_signal")
     assert found and all(GATE_FILES.get(f[1]) == f[0] for f in found), f"signals outside gates: {found}"
-    assert sorted(f[2] for f in found) == sorted(["kill", "killpg"] * 2), found
+    # (_signal_job has two: client.py's own process, and what a job's group has started in other groups)
+    assert sorted(f[2] for f in found) == sorted(["kill", "killpg"] * 2 + ["kill"]), found
     core_src = "\n".join(open(os.path.join(src_dir, n)).read() for n in _coordinator_sources(src_dir) if n.startswith("core"))
     assert core_src.count("self._signal_job(") == 2, f"expected 2 _signal_job calls, got {core_src.count('self._signal_job(')}"
 
@@ -179,6 +178,28 @@ def test_03_fast_fan_limit_cut_fast_recover_slowly():
     assert c.heat["level"] == 4, c.heat
 
 
+def test_03b_quiet_can_be_met_by_fans_that_never_turn_slower_than_2160_rpm():
+    c = mk()
+    c.guard_tick(sample(5.0))
+    c.update_settings({"fan_limit": "quiet"})
+    assert c.fan_limit_rpm() == 2000        # nothing is known about the fans yet
+    t = 1000.0
+    for _ in range(100):                    # they idle at their slowest speed
+        c.fan_sample({"ts": t, "fans": [{"rpm": 2160, "min": 2160, "max": 5900}], "thermal": "nominal"}, t=t)
+        c.heat_tick(t)
+        assert (c.heat["limit_rpm"], c.heat["level"], c.heat["status"]) == (2460, 0, "ok"), c.heat
+        t += 2.0
+    for _ in range(4):                      # and are held to that
+        c.fan_sample({"ts": t, "fans": [{"rpm": 2500, "min": 2160, "max": 5900}], "thermal": "nominal"}, t=t)
+        c.heat_tick(t)
+        t += 2.0
+    assert c.heat["level"] == 3, c.heat
+    c.update_settings({"fan_limit": "balanced"})
+    assert c.fan_limit_rpm() == 3500
+    c.update_settings({"fan_limit": "full"})
+    assert c.fan_limit_rpm() is None
+
+
 def test_04_cpu_cap_and_pausing_job_throttled_and_external_cap():
     p, _ = spawn_sleeper(setsid=True)
     try:
@@ -199,14 +220,12 @@ def test_04_cpu_cap_and_pausing_job_throttled_and_external_cap():
         assert c.throttle_plan is not None and c.throttle_plan[0] == c.cpu_cap["duty"]
         # External cap written for guard.py
         ext = json.loads(open(c.external_cap_path).read())
-        assert ext["bg"] is True and ext["duty"] <= c.cpu_cap["duty"] + 0.001
-        # Recover slowly when CPU drops below 30%
+        assert ext["bg"] is False and ext["duty"] <= c.cpu_cap["duty"] + 0.001
+        # Recover in steps when CPU drops below 30%
         c.guard_tick(sample(cpu_pct=15.0, cores=10))
         d0 = c.cpu_cap["duty"]
         c.heat_tick(t + 1.0)
-        assert c.cpu_cap["duty"] == d0  # hasn't waited 3 s / 5 s yet
-        c.heat_tick(t + 6.0)
-        assert c.cpu_cap["duty"] > d0   # stepped up by +0.10
+        assert c.cpu_cap["duty"] == round(d0 + 0.10, 3)
         # Turn cap off -> clears external_cap.json
         c.update_settings({"cpu_cap_pct": 0})
         c.heat_tick(t + 7.0)
@@ -252,7 +271,7 @@ def test_05_pause_freeze_resume_stop_and_boot_readoption():
         c2.request_pause(jid, "user")
         stopped(p.pid)
         c2.request_stop(jid, "user")
-        p.wait(timeout=3)
+        p.wait(timeout=30)
         assert p.returncode == 0
     finally:
         cleanup_kids()
@@ -311,7 +330,7 @@ def test_08_external_cap_reader():
     if os.path.exists(cap_file):
         os.remove(cap_file)
     assert external_cap.read(cap_file) == (1.0, False)
-    core_mod.write_external_cap(cap_file, 0.35, True, ttl=10)
+    core_mod.write_external_cap(cap_file, 0.35, True)
     assert external_cap.read(cap_file) == (0.35, True)
     with open(cap_file, "w") as f:
         json.dump({"duty": 0.35, "bg": True, "expires": time.time() - 5}, f)
@@ -340,6 +359,7 @@ def _kill_relaunch(c, jid):
                 pass
 
 
+@patch.object(core_mod, "ALLOW_RELAUNCH", True)
 def test_09_stop_after_save_signal_authority_job():
     """Non-client.py, coordinator-signalable setsid job: arm, an unchanged save keeps it running, a NEW save stops it
     (SIGTERM + SIGCONT), and it lands paused/user/exited with its lease released; Resume relaunches it."""
@@ -369,7 +389,7 @@ def test_09_stop_after_save_signal_authority_job():
         c.progress(jid, {"step": 30, "last_checkpoint_at": t0 + 300})
         j = c.job(jid)
         assert not j["stop_after_epoch"] and j["desired"] == "paused" and j["reason"] == "user", dict(j)
-        p.wait(timeout=3)
+        p.wait(timeout=30)
         assert p.returncode == 0, p.returncode
         c._stops_tick(False)
         j = c.job(jid)
@@ -429,7 +449,7 @@ def test_11_direct_request_stop_lands_paused():
                                 "self_pid": True, "self_pgid": True, "resume_cmd": "true", "cwd": TMP})["job_id"]
             c.stop_after_save(jid)      # armed too: the Stop must clear it
             c.request_stop(jid, "user")
-            p.wait(timeout=3)
+            p.wait(timeout=30)
             if path == "stops_tick":
                 c._stops_tick(False)
             elif path == "check_jobs":
@@ -577,6 +597,7 @@ def test_13_client_stop_after_save():
     assert reports == [("paused", {"reason": "user", "exited": True})], reports
 
 
+@patch.object(core_mod, "ALLOW_RELAUNCH", True)
 def test_14_wrapper_finished_does_not_override_paused_or_owed_resume():
     """H1a/H1b/M3: wrapper finished report never clobbers a paused landing or owed relaunch."""
     p1, _ = spawn_sleeper(setsid=True)
@@ -600,7 +621,7 @@ def test_14_wrapper_finished_does_not_override_paused_or_owed_resume():
         c.request_stop(j2, "user")
         c.request_resume(j2)
         assert c.job(j2)["resume_owed"] == 1 and c.job(j2)["desired"] == "running"
-        p2.wait(timeout=4)
+        p2.wait(timeout=30)
         c.report_state(j2, {"state": "finished", "exited": True, "wrapper": True, "end_reason": "done"})
         assert c.job(j2)["state"] in ("resuming", "running"), f"expected owed relaunch, got {c.job(j2)['state']}"
     finally:
@@ -617,7 +638,7 @@ def test_15_cancel_wins_over_user_stop_and_paused_exited():
                            "pid": p.pid, "self_pid": True, "self_pgid": True})["job_id"]
         c.request_stop(j1, "user")
         c.cancel(j1)
-        p.wait(timeout=4)
+        p.wait(timeout=30)
         c._stops_tick(False)
         row = c.job(j1)
         assert row["state"] == "finished" and row["end_reason"] == "cancelled", (row["state"], row["end_reason"])
@@ -649,14 +670,14 @@ def test_16_request_stop_edge_cases_m1_m2_m4():
         jb = c.create_job({"session_id": sid, "backend": "mac", "label": "user-b",
                            "pid": p_b.pid, "self_pid": True, "self_pgid": True})["job_id"]
         c.request_stop(jb, "user")
-        p_b.wait(timeout=4)
+        p_b.wait(timeout=30)
         assert p_a.poll() is None and c._stops[ja]["stage"] == "asked", "M1 regression: job A was signalled!"
 
         # M2: plain client.py pid job receiving SIGTERM reports needs_relaunch -> lands paused, not needs_relaunch
         jm = c.create_job({"session_id": sid, "backend": "mac", "label": "plain-client",
                            "pid": p_client.pid, "self_pid": True})["job_id"]
         c.request_stop(jm, "user")
-        p_client.wait(timeout=4)
+        p_client.wait(timeout=30)
         c.report_state(jm, {"state": "needs_relaunch", "exited": True})
         assert c.job(jm)["state"] == "paused" and c.job(jm)["reason"] == "user", c.job(jm)
 

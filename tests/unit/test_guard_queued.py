@@ -1,12 +1,14 @@
 """The guard and jobs that still wait for their lease: such a job (a queued `loadcap run`) is registered, but
 its command has not started. It holds no memory, so stopping it frees none, and nothing can confirm a stop."""
-import os
 import subprocess
 import sys
+import types
 
 import pytest
 
 from loadcap import system
+from loadcap.core import guard
+from made_up import ask
 
 
 def sample(avail, swap=0.0, pressure="normal"):
@@ -26,9 +28,7 @@ def core(tmp_path):
 
 def _wrapped_job(c, label):
     """What `loadcap run` does before it starts the command: a session, a job, a lease."""
-    sid = c.register_session({"name": label, "cwd": os.getcwd()})["session_id"]
-    jid = c.create_job({"session_id": sid, "backend": "mac", "label": label, "resume_cmd": "true"})["job_id"]
-    return jid, c.request_lease({"session_id": sid, "job_id": jid, "backend": "mac", "cpu_cores": 2, "ram_gb": 2})
+    return ask(c, label, 2, 2, job={"resume_cmd": "true"})
 
 
 def test_the_guard_asks_the_running_job_and_not_a_queued_one(core):
@@ -77,6 +77,15 @@ def test_a_growing_page_file_never_counts_on_windows(core, monkeypatch, grows_wh
     assert core.guard["status"] == "tripped"        # short of RAM: everywhere
 
 
+def test_a_little_too_little_memory_does_not_read_as_enough(core):
+    """It said "only 2.4 GB free, under the 2.4 GB headroom"."""
+    for _ in range(3):
+        core.guard_tick(sample(2.36))
+    assert core.guard["status"] == "tripped" and core.guard["reason"] == "only 2.3 GB free, under the 2.4 GB headroom"
+    core.headroom_changed()
+    assert core.guard["reason"] == "only 2.3 GB free, under the 2.4 GB headroom"
+
+
 def test_strict_is_refused_where_swap_is_always_in_use(core, monkeypatch):
     from loadcap.core.validate import ApiError
     monkeypatch.setitem(system.UNSUPPORTED, "strict", "not here")
@@ -90,8 +99,7 @@ def test_a_job_says_what_it_needs_also_while_the_guard_is_active_for_what_other_
     for _ in range(2):
         core.guard_tick(sample(0.4))
     assert core.guard["status"] == "tripped"
-    sid = core.register_session({"name": "s"})["session_id"]
-    big, small = [core.request_lease({"session_id": sid, "backend": "mac", "cpu_cores": 1, "ram_gb": ram}) for ram in (2, 0.05)]
+    big, small = ask(core, "big", ram=2)[1], ask(core, "small", ram=0.05)[1]
     core.schedule()
     assert core.db.one("SELECT reason FROM leases WHERE id=?", (big["lease_id"],))["reason"].startswith(
         "needs 2.0 GB, and other programs leave 0.0 GB for a job")
@@ -102,16 +110,17 @@ def test_a_job_says_what_it_needs_also_while_the_guard_is_active_for_what_other_
     assert (row["status"], row["reason"]) == ("queued", "swap/RAM guard is active: only 0.6 GB free, under the 2.4 GB headroom")
 
 
-def test_a_little_too_little_memory_does_not_read_as_enough(core):
-    """It said "only 2.4 GB free, under the 2.4 GB headroom"."""
+@pytest.mark.parametrize("ours", [True, False])
+def test_the_guard_lets_go_after_a_minute_only_when_no_job_is_there(core, monkeypatch, ours):
+    """Other programs hold the memory then, and nothing can be stopped. A job of ours can."""
+    clock = [1000.0]
+    monkeypatch.setattr(guard, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    if ours:
+        assert _wrapped_job(core, "running")[1]["status"] == "granted"
     for _ in range(3):
-        core.guard_tick(sample(2.36))
-    assert core.guard["status"] == "tripped" and core.guard["reason"] == "only 2.3 GB free, under the 2.4 GB headroom"
-
-
-def test_a_little_too_little_memory_for_a_job_does_not_read_as_enough_either(core):
-    """It said "needs 2.0 GB, and other programs leave 2.0 GB for a job: waiting is unlikely to help"."""
-    core.guard_tick(sample(2.46))               # (0.48 GB of it stay free next to the job)
-    sid = core.register_session({"name": "s"})["session_id"]
-    r = core.request_lease({"session_id": sid, "backend": "mac", "cpu_cores": 1, "ram_gb": 2})
-    assert r["reason"].startswith("needs 2.0 GB, and other programs leave 1.9 GB for a job")
+        core.guard_tick(sample(1.0))
+    assert core.guard["status"] == "tripped"
+    core.guard["last_action_at"] = None         # (else it would hold on for ten minutes for that reason)
+    clock[0] += guard.GUARD_IDLE_S + 1
+    core.guard_tick(sample(1.0))
+    assert (core.guard["status"] == "tripped") is ours

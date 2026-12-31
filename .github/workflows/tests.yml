@@ -52,14 +52,14 @@ jobs:
           }
           if [ "$PART" = "unit tests" ]; then
             if [ "$SWIFT" = true ]; then compile > "$RUNNER_TEMP/swift.txt" 2>&1 & swift=$!; fi
-            units 0 -n 5 --ignore=$liveness --ignore=$memory
+            units 0 -n 8 --ignore=$liveness --ignore=$memory
             if [ "$SWIFT" = true ]; then
               wait $swift || failed="$failed Swift helpers,"
               cat "$RUNNER_TEMP/swift.txt"
             fi
           else
             python tests/run_all.py -j 5 > "$RUNNER_TEMP/suites.txt" 2>&1 & suites=$!
-            units 10 $liveness
+            units 10 -n 2 $liveness
             wait $suites || failed="$failed regression suites,"
             cat "$RUNNER_TEMP/suites.txt"
             units 0 -n 4 $memory
@@ -90,40 +90,43 @@ jobs:
 
   windows:
     # test_windows.py measures CPU shares and changes a startup entry, so it has computers for itself and runs one test at a time
-    # on each: parts.py divides it by the seconds that its tests took.
-    name: windows (experimental, py${{ inputs.half == 'first' && '3.12' || '3.9' }}, ${{ matrix.part }})
+    # on each: parts.py divides it by the seconds that its tests took. What can run beside others belongs in another file.
+    # Those take over two minutes together with four workers. Split them too, so the two shells in test_powershell_real.py run on
+    # different computers.
+    name: windows (experimental, py${{ inputs.half == 'first' && '3.13' || '3.9' }}, ${{ matrix.part }})
     runs-on: windows-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        part: [test_windows.py 1/3, test_windows.py 2/3, test_windows.py 3/3, the rest]
+        part: [test_windows.py 1/3, test_windows.py 2/3, test_windows.py 3/3, the rest 1/2, the rest 2/2]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/python
         with:
-          python-version: ${{ inputs.half == 'first' && '3.12' || '3.9' }}
+          python-version: ${{ inputs.half == 'first' && '3.13' || '3.9' }}
       - name: Unit tests (-rs names what is skipped on Windows, and why)
         shell: bash
         env:
           PART: ${{ matrix.part }}
         run: |
           case "$PART" in
-            "test_windows.py "*) which=(tests/unit/test_windows.py --part "${PART#* }") ;;
-            *) which=(-n 4 --ignore=tests/unit/test_windows.py) ;;
+            "test_windows.py "*) which=(tests/unit/test_windows.py) ;;
+            *) which=(tests/unit --ignore=tests/unit/test_windows.py -n 6 --dist=worksteal) ;;
           esac
-          python -m pytest -q -rs --durations=40 -o faulthandler_timeout=120 -o faulthandler_exit_on_timeout=true "${which[@]}"
+          python -m pytest -q -rs --durations=40 -o faulthandler_timeout=120 -o faulthandler_exit_on_timeout=true "${which[@]}" --part "${PART##* }"
       - name: Regression suites that apply to Windows
-        if: matrix.part == 'the rest'
+        if: matrix.part == 'the rest 2/2'
         run: python tests/run_all.py -v
-      - name: The installed command      # here because this part of the tests is the shortest
-        if: matrix.part == 'test_windows.py 1/3'
+      - name: The installed command
+        if: matrix.part == 'the rest 1/2'
         shell: cmd
         env:
           LOADCAP_HOME: ${{ runner.temp }}\loadcap home
           LOADCAP_PORT: "7860"
         run: |
           loadcap --version || exit /b 1
+          loadcap start || exit /b 1
           loadcap run --cpu 1 --ram 0.5 -- npm --version || exit /b 1
           loadcap run -q --cpu 1 --ram 0.5 -- cmd /c exit 7
           if not %errorlevel%==7 exit /b 1
@@ -153,6 +156,12 @@ jobs:
       - name: The public (relay) build leaks no control endpoints
         working-directory: web
         run: npm run build:public && npm run check:public
+      - name: A job shows only the buttons that work for it
+        working-directory: web
+        run: npm run check:controls
+      - name: The keyboard and a screen reader keep their place on the page
+        working-directory: web
+        run: test -x /usr/bin/google-chrome && npm run check:keyboard      # (without a Chrome that check only says so and passes)
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -173,6 +182,7 @@ jobs:
           python -m venv /tmp/v && /tmp/v/bin/pip install dist/*.whl
           /tmp/v/bin/loadcap --version
           export LOADCAP_HOME=$(mktemp -d) LOADCAP_PORT=7860
+          /tmp/v/bin/loadcap start      # (`loadcap run` starts none in a CI job)
           /tmp/v/bin/loadcap run --cpu 1 --ram 0.5 -- python -c "print('ok')"
           /tmp/v/bin/loadcap status
           /tmp/v/bin/loadcap shutdown

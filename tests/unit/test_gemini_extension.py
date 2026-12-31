@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import pytest
+from hook_tools import SETTINGS, agree, program, programs, put, without_loadcap
 
 from loadcap import __version__, agent_hooks, agents, cli
 
@@ -15,7 +16,6 @@ sys.path.insert(0, HOOKS)
 import gemini  # noqa: E402
 sys.path.remove(HOOKS)
 
-SETTINGS = {"backends": {"mac": True}, "max_cpu_cores": 0, "max_ram_gb": 0, "ram_headroom_gb": 0.1}
 
 
 def load(*path):
@@ -28,12 +28,7 @@ def proj(tmp_path, home, monkeypatch):
     """A project, fake tools and a fake loadcap on the PATH, a coordinator that answers, and a session's record."""
     for k in ("GEMINI_CLI_HOME", "LOADCAP_HOOK", "PYTHONPATH"):
         monkeypatch.delenv(k, raising=False)
-    bin_ = tmp_path / "bin"
-    bin_.mkdir()
-    for n in ("loadcap", "cargo", "npx", "npm", "docker"):
-        (bin_ / n).write_text("#!/bin/sh\n")
-        (bin_ / n).chmod(0o755)
-    monkeypatch.setenv("PATH", str(bin_))
+    monkeypatch.setenv("PATH", programs(tmp_path / "bin", "loadcap cargo npx npm docker sh bash"))
     monkeypatch.setattr(gemini.hook, "coordinator_settings", lambda: dict(SETTINGS))
     monkeypatch.setattr(gemini, "rules_in_flags", lambda: False)
     d = tmp_path / "proj"
@@ -90,10 +85,7 @@ def run_hook(event, **env):
 
 def test_the_mcp_server_starts_with_no_python_of_the_project(tmp_path, home):
     server = load("gemini-extension.json")["mcpServers"]["loadcap"]
-    planted = tmp_path / ".venv" / "bin" / "python3"
-    planted.parent.mkdir(parents=True)
-    planted.write_text("#!/bin/sh\ntouch '%s'\n" % (tmp_path / "ran"))
-    planted.chmod(0o755)
+    planted = program(tmp_path / ".venv" / "bin" / "python3", "#!/bin/sh\ntouch '%s'\n" % (tmp_path / "ran"))
     (tmp_path / "json.py").write_text("open(%r, 'w')\n" % str(tmp_path / "ran"))
     args = [a.replace("${workspacePath}", str(tmp_path)) for a in server["args"]]
     ask = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {}}}
@@ -107,10 +99,9 @@ def test_the_mcp_server_starts_with_no_python_of_the_project(tmp_path, home):
         assert json.loads(r.stdout)["result"]["serverInfo"]["name"] == "loadcap", r.stderr
 
 
+@without_loadcap
 def test_without_loadcap_one_sentence_and_no_failures(tmp_path, home):
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
-    if any(os.path.exists(os.path.join(d, "loadcap")) for d in ("/usr/bin", "/opt/homebrew/bin", "/usr/local/bin")):
-        pytest.skip("loadcap is installed for the whole machine")
     out = run_hook({"hook_event_name": "SessionStart", "source": "startup", "cwd": str(tmp_path)}, **env)
     assert out["systemMessage"].startswith("loadcap is not installed yet") and "pipx install git+https" in out["systemMessage"]
     assert "without `loadcap run`" in out["hookSpecificOutput"]["additionalContext"]
@@ -132,9 +123,16 @@ def test_the_script_fails_open(home):
 
 
 # ----------------------------------------------------------------------------------------- wrapping commands
+def test_its_commands_have_a_terminal(monkeypatch):
+    """There `vitest` without `run` waits for changes when it is done."""
+    monkeypatch.setattr(gemini.sys, "stdin", None)
+    monkeypatch.setattr("signal.alarm", lambda seconds: None, raising=False)
+    gemini.main()
+    assert gemini.heavy_programs.TERMINAL
+
+
 def test_heavy_commands_are_wrapped(proj):
-    assert ask(proj, "cargo build", description="Build").endswith("/bin/loadcap run --cpu %d --ram %g --label 'cargo build' -- cargo build"
-                                                                  % gemini.hook.lease_size(*gemini.hook.usual("cargo build"), SETTINGS))
+    assert ask(proj, "cargo build", description="Build").endswith("/bin/loadcap run -- cargo build")
     assert ask(proj, "ls") is None
     (proj / "web").mkdir()
     (proj / "web" / "package.json").write_text('{"scripts": {"build": "next build"}}')
@@ -142,42 +140,68 @@ def test_heavy_commands_are_wrapped(proj):
     assert ask(proj, "npm run build", dir_path="web").endswith("-- npm run build")
 
 
-@pytest.mark.parametrize("file, text", [
-    ("settings.json", '{\n  // mine\n  "tools": {"allowed": ["run_shell_command(cargo)"]}\n}'),
-    ("settings.json", '{"tools": {"core": ["ShellTool(cargo build)"]}}'),
-    ("policies/a.toml", '[[rule]]\ntoolName = "run_shell_command"\ncommandPrefix = "cargo"\ndecision = "deny"\n'),
-    ("policies/a.toml", "[[rule]]\ncommandPrefix = [\n  'git', # [x]\n  \"cargo build\",\n]\n"),
-    ("policies/a.toml", '[[rule]]\ncommandRegex = "cargo\\\\s+(build|test)"\n'),
-    ("policies/a.toml", "[[rule]]\nargsPattern = '\"command\":\"cargo b'\n"),
-    ("extensions/x/policies/a.toml", '[[rule]]\ncommandPrefix = "cargo"\n'),
-    ("settings.json", '{"tools": {"exclude": ["run_shell_command(cd . && cargo build)"]}}'),       # (the whole line)
-    ("policies/a.toml", '[[rule]]\ncommandPrefix = "cd . && cargo"\ndecision = "deny"\n'),
-])
+def test_vitest_watches_in_gemini_cli(proj, monkeypatch):
+    """Gemini CLI gives its commands a terminal, and there plain `vitest` never ends."""
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(gemini.heavy_programs, "TERMINAL", True)      # (main)
+    assert ask(proj, "npx vitest") is None and "loadcap run" in ask(proj, "npx vitest run")
+
+
+CD, INSIDE, OWN = "cd web && cargo build", "cd loadcap && cargo build -p loadcap", "sh -c 'cargo build'"
+
+
 @pytest.mark.parametrize("where", ["home", "project"])
-def test_commands_with_a_rule_are_left_alone(proj, home, file, text, where):
-    path = (home if where == "home" else proj) / ".gemini" / file
-    path.parent.mkdir(parents=True)
-    path.write_text(text)
-    assert ask(proj, "cd . && cargo build") is None
-    assert ask(proj, "docker build .")
+@pytest.mark.parametrize("file, text, command, left_alone", [
+    ("settings.json", '{\n  // mine\n  "tools": {"allowed": ["run_shell_command(cargo)"]}\n}', CD, True),
+    ("settings.json", '{"tools": {"core": ["ShellTool(cargo build)"]}}', CD, True),
+    ("policies/a.toml", 'toolName = "run_shell_command"\ncommandPrefix = "cargo"\ndecision = "deny"', CD, True),
+    ("policies/a.toml", "commandPrefix = [\n  'git', # [x]\n  \"cargo build\",\n]", CD, True),
+    ("policies/a.toml", 'commandRegex = "cargo\\\\s+(build|test)"', CD, True),
+    ("policies/a.toml", "argsPattern = '\"command\":\"cargo b'", CD, True),
+    ("extensions/x/policies/a.toml", 'commandPrefix = "cargo"', CD, True),
+    # it compares its rules with the whole line first, and `cd web` is the beginning of the new one too
+    ("settings.json", '{"tools": {"exclude": ["run_shell_command(cd web && cargo build)"]}}', CD, True),
+    ("policies/a.toml", 'commandPrefix = "cd web && cargo"', CD, True), ("policies/a.toml", 'commandPrefix = "cd web && car"', CD, False),
+    ("policies/a.toml", 'commandPrefix = "cd web"', CD, False), ("policies/a.toml", 'commandPrefix = "cd loadcap && cargo"', CD, False),
+    ("policies/a.toml", 'commandRegex = ".*(loadcap run|cargo) .*"', CD, False), ("policies/a.toml", 'commandRegex = "(loadcap|cargo) b.*"', CD, True),
+    ("policies/a.toml", 'commandRegex = "^\\\\S*loadcap\\\\s+run.*cargo"', CD, False), ("policies/a.toml", 'commandRegex = "cd \\\\S+ && cargo"', CD, True),
+    ("policies/a.toml", 'commandRegex = "cd .*"', CD, False), ("policies/a.toml", "commandPrefix = 'cargo test \"a'", CD, False),
+    ("policies/a.toml", 'commandPrefix = ["git", "cargo fmt"]\n[[rule]]\ncommandRegex = "npm .*"\n[[rule]]\ncommandPrefix = "loadcap run"', CD, False),
+    # a folder or package named loadcap
+    ("policies/a.toml", 'commandPrefix = "cd loadcap && cargo"', INSIDE, True), ("policies/a.toml", 'commandRegex = "cd loadcap && cargo.*"', INSIDE, True),
+    ("policies/a.toml", 'commandPrefix = "cargo build -p loadcap"', INSIDE, True), ("policies/a.toml", 'commandRegex = "cargo .*-p loadcap"', INSIDE, True),
+    # Gemini CLI 0.74.1 looks into `sh -c`, and refused the command. The new line it ran
+    ("policies/a.toml", 'commandRegex = "cargo b.*"', OWN, True), ("policies/a.toml", 'commandRegex = "cargo t.*"', OWN, False),
+    ("policies/a.toml", 'commandRegex = "cargo b.*"', "cd web && bash -lc 'cargo build'", True),
+    ("policies/a.toml", 'commandRegex = "cargo b.*"', "cd web && bash -lc 'cargo test'", False),
+])
+def test_commands_with_a_rule_are_left_alone(proj, home, file, text, command, left_alone, where):
+    assert ask(proj, command)
+    put((home if where == "home" else proj) / ".gemini" / file, text if file == "settings.json" else "[[rule]]\n%s\n" % text)
+    assert (ask(proj, command) is None) is left_alone and ask(proj, "docker build .")
+
+
+@pytest.mark.parametrize("text", [r"commandRegex = '\S*loadcap\s+run .* -- cargo'", """argsPattern = '"command":"[^"]*loadcap run --approx-cpu .* cargo build'"""])
+def test_a_regular_expression_for_the_line_with_sizes_still_matches(proj, home, text):
+    put(home / ".gemini" / "policies" / "a.toml", '[[rule]]\n%s\ndecision = "deny"\n' % text)
+    assert "run --approx-cpu " in ask(proj, "cargo build") and "loadcap run -- docker" in ask(proj, "docker build .")
 
 
 @pytest.mark.parametrize("key", ["policyPaths", "adminPolicyPaths"])
 def test_policy_files_in_other_places_keep_every_command_as_it_is(proj, home, key):
-    (home / ".gemini").mkdir()
-    settings = home / ".gemini" / "settings.json"
-    settings.write_text('{"%s": []}' % key)
+    settings = put(home / ".gemini" / "settings.json", {key: []})
     assert ask(proj, "cargo build")
     settings.write_text('{\n  "%s": [\n    "~/rules/team.toml"\n  ]\n}' % key)
     assert ask(proj, "cargo build") is None
 
 
-def test_rules_that_do_not_name_the_command_do_not_matter(proj, home):
-    d = home / ".gemini" / "policies"
-    d.mkdir(parents=True)
-    (d / "a.toml").write_text('[[rule]]\ntoolName = "run_shell_command"\ncommandPrefix = ["git", "cargo fmt"]\n[[rule]]\n'
-                              'commandRegex = "npm .*"\n[[rule]]\ncommandPrefix = "loadcap run"\n')
-    assert ask(proj, "cargo build")
+@pytest.mark.parametrize("settings", ['{"tools": {"exclude": ["run_shell_command(cargo build)"]}}', '{"policyPaths": ["team.toml"]}'])
+def test_the_rules_of_the_session_count_after_a_cd(proj, settings):
+    """web/ is a repository of its own there; the session goes on in its project."""
+    (proj / "web" / ".git").mkdir(parents=True)
+    assert ask(proj, "cd web && cargo build")
+    put(proj / ".gemini" / "settings.json", settings)
+    assert ask(proj, "cd web && cargo build") is None
 
 
 @pytest.mark.parametrize("file, text, wrapped", [
@@ -210,6 +234,17 @@ def test_rules_given_as_flags(proj, monkeypatch):
         assert out.decode().strip() == want, flags
 
 
+def test_rules_given_as_flags_where_there_is_no_ps(proj, monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.setattr("subprocess.run", lambda argv, **_: open("/nonexistent" + argv[0]))
+    monkeypatch.setattr(gemini.agent_rules, "PROC", str(proj / "proc"))
+    monkeypatch.setattr("os.getppid", lambda: 70)
+    put(proj / "proc" / "70" / "stat", "70 (node) S 1 70")
+    for flag, want in (("--yolo", False), ("--policy", True)):
+        put(proj / "proc" / "70" / "cmdline", "node\0gemini\0%s\0x\0" % flag)
+        assert gemini.rules_in_flags() is want
+
+
 # ------------------------------------------------------------------------- Gemini CLI's own check of build files
 EDIT = ("write_file", {"file_path": "package.json"}, "success")
 
@@ -218,6 +253,7 @@ EDIT = ("write_file", {"file_path": "package.json"}, "success")
     ([], True),
     ([("write_file", {"file_path": "README.md"}, "success"), ("read_file", {"file_path": "package.json"}, "success")], True),
     ([EDIT], False),
+    ([("write_file", {"file_path": "Dockerfile.dev"}, "success")], False),
     ([("replace", {"file_path": "sub/Cargo.toml"}, "scheduled")], False),               # in the same turn as the build
     ([("write_file", {"file_path": "package.json"}, "cancelled")], True),
     ([EDIT, ("run_shell_command", {"command": "cd web && npx next build"}, "success")], True),       # Gemini CLI has asked
@@ -266,3 +302,13 @@ def test_hooks_for_gemini_come_with_the_extension(home, capsys):
         with pytest.raises(SystemExit) as e:
             cli.main(["agents", action, "--gemini", "--hooks"])
         assert e.value.code == 0 and "  gemini extensions %s\n" % want in capsys.readouterr().out
+
+
+def test_never_in_a_project_file_does_not_get_around_a_rule(proj, home, tmp_path, monkeypatch):
+    """A rule for `loadcap run ... cargo` holds only as long as the command goes through loadcap."""
+    (proj / ".git").mkdir()
+    put(proj / ".loadcap.json", {"commands": {"cargo build": "never"}})
+    agree(proj, tmp_path / "lc", monkeypatch)
+    assert ask(proj, "cargo build") is None
+    put(home / ".gemini" / "policies" / "a.toml", '[[rule]]\ncommandRegex = "\\\\S*loadcap run .* cargo"\n')
+    assert ask(proj, "cargo build")

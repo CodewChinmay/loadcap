@@ -1,25 +1,25 @@
 ## Heavy commands go through loadcap
 
-This machine runs loadcap, a local compute governor (`http://127.0.0.1:7777`). Several agents and long
-jobs share the machine; loadcap hands out CPU/RAM so they don't push it into swap.
+Several agents and long jobs share this computer. loadcap (`http://127.0.0.1:7777`) lets a heavy command wait until it
+fits, so that the computer doesn't run out of memory.
 
-- Run any command likely to use more than 2 CPU cores, more than 2 GB of RAM, a GPU, or more than a
-  minute through it: builds (`next build`, `vite build`, `cargo build`, `xcodebuild`, `gradle`), test
-  suites (`vitest`, `jest` and `pytest` too), `tsc`, Playwright or browser loops, renders, `ffmpeg`, data processing, training.
+- Put `loadcap run --` in front of each command that probably needs more than 2 CPU cores, 2 GB of RAM, a GPU or a minute:
+  builds, `tsc`, test suites (`vitest`, `jest` and `pytest` too), browser tests, renders, `ffmpeg`, data processing, training.
   ```bash
-  loadcap run --cpu <cores> --approx-ram <gb> --label "<what this is>" -- <command...>
+  cd web && loadcap run -- npm run build
   ```
-  `--approx-ram` is your guess for the first run: later runs use what the command needed before, and loadcap cuts a guess to
-  what can fit. Use `--ram` only for a number the user gave you: it is fixed, and a command that asks for more memory than
-  other programs leave free waits until somebody closes them. Without both options loadcap chooses the size itself.
-  It waits while the machine is full, runs the command in its own process group, keeps its exit code,
-  and releases the lease when the command ends.
-- If the user asks to slow things down ("keep CPU under 30%", "quiet fans"), use
-  `loadcap cap 30` / `loadcap cap off` or `loadcap fan quiet|balanced|full`. Do not write your own
-  throttling script.
-- While `loadcap run` says "queued", your command hasn't started. Leave it running and wait. If it exits with code 75, it gave
-  up waiting and never ran: run the same command from the same folder again to keep its place in the queue.
-- `loadcap status` shows the machine and the jobs that run or wait; `loadcap pause|resume|stop|cancel <job_id>` controls one.
-- When you start subagents that may run builds, tests, browsers or training, pass these rules on.
-- If the coordinator cannot start, `loadcap run` runs the command directly; carry on. If the `loadcap`
-  command itself is missing (command not found), run the command without it.
+  loadcap learns what a command needs. For the first run of something unusual give your guess with `--approx-ram <gb>`. `--cpu` and
+  `--ram` are fixed: use them only for numbers that the user gave you. `--gpu` for a GPU.
+- Not for servers and watchers, which would keep their place for ever, nor for what changes something elsewhere (deploys,
+  `terraform apply`, database migrations).
+- A time limit goes behind it, or the waiting counts too: `loadcap run -- timeout 300 <command>`
+  (not in PowerShell and cmd, whose `timeout` only waits).
+- While it is queued, the command hasn't started. Leave it running and wait: don't start it again, or without loadcap. Behind
+  `| tail` you see nothing of the waiting; `loadcap status` does show it.
+- If the command never ran or was stopped, the last lines say why and what to do. After "gave up after waiting"
+  (exit code 75, but 1 in PowerShell) run the same command from the same folder again: it keeps its place in the queue.
+- `loadcap pause|resume|stop|cancel <job_id>` is for your own jobs; for any other, only when the user asks.
+- If the user wants less load or noise: `loadcap cap 30 --jobs-only` (percent of the CPU for all jobs together), `loadcap cap off`,
+  `loadcap fan quiet|full` (not on Windows). Don't write your own throttling script.
+- Pass these rules on to subagents that may run such commands.
+- If the `loadcap` command is missing, run the command without it.

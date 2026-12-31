@@ -1,90 +1,78 @@
 # Choosing a queue for local builds
 
-A coding agent ran these tests on behalf of the loadcap project on 26 December 2026,
-using an Apple silicon Mac with 64 GB of RAM and macOS 27.2.1. These are small scheduling
-tests. They tell you when commands started and what happened to their output. They don't
-measure speed, memory savings or how a laptop feels during a real build. For a lock file, GNU `sem`, Task Spooler and
+For a fixed list of jobs, a loop may be enough, and for jobs that should never overlap, one shared lock.
+[`make -j4`, `nice`, `systemd-run` and others](faq.md#why-not-make--j4-nice-systemd-run-gnu-parallel-or-a-semaphore)
+
+A coding agent tried the tools below for the loadcap project on an Apple silicon Mac with 64 GB of RAM and macOS 27.2.1: ahenobarbus, Ramroom and
+Takt on 30 December 2026, the others on 26 December. These were small tests of when commands start and end, not of speed or memory. Newer versions may differ. For a lock file, GNU `sem`, Task Spooler and
 Pueue, see [the guide to build queues](https://ibrahem-al.github.io/loadcap/build-queue-for-coding-agents/).
 
 ## Which queue fits your workflow?
 
 | If you need | Try | What happened here |
 |---|---|---|
-| A fixed number of jobs across terminals | [heavy 0.1.2](https://github.com/mokevnin/heavy/tree/v0.1.2) | One binary. When both slots were full, heavy listed both holders. With a one-second wait limit it exited 75 without starting the command. |
-| Named queues under a common limit | [Agent Task Queue 0.4.1](https://github.com/block/agent-task-queue/tree/v0.4.1) | With a parent capacity of two, `build/a` and `build/b` ran while `build/c` waited. Its `tq` CLI also wrote queue messages to stdout. |
-| Project tasks with different weights and short agent timeouts | [loadmaster 0.18.1](https://github.com/ktanaka101/loadmaster/tree/v0.18.1) | A TOML file defined the tasks. After `--max-wait 1` expired, retrying the same task from the same directory with a longer wait resumed the same ticket. |
-| A memory queue without a service | [Robosled 1.2.0](https://github.com/robosled/robosled/tree/v1.2.0) | It showed available memory, position and holders. With `--no-wait` it exited 75 when full. With `--strict` it refused to run without access to its queue. |
-| Room for short checks while large jobs wait | [Menisk 0.12.0](https://github.com/MaximeCornaton/menisk/tree/v0.12.0) | With the large lane full, a 1 GB request ran ahead of a waiting 2 GB request. `menisk explain` showed the lane and estimate without starting a command. |
-| CPU and memory requests together, or a shared queue from a read-only Codex session | [loadcap 0.4.0](https://github.com/Ibrahem-al/loadcap/tree/v0.4.0) | With the coordinator already running, a sandboxed request waited behind terminal jobs and appeared on the dashboard. A request above the configured CPU cap was refused. |
-
-For a fixed list, a loop may be enough. A single shared lock suits jobs that should never overlap.
+| A fixed number of jobs across terminals | [heavy 0.1.2](https://github.com/mokevnin/heavy/tree/v0.1.2) | One binary. When both slots were full, it listed both holders. With a one-second wait limit it exited 75 without starting the command. |
+| Named queues under a common limit | [Agent Task Queue 0.4.1](https://github.com/block/agent-task-queue/tree/v0.4.1) | With a total of two, `build/a` and `build/b` ran while `build/c` waited. Its command `tq` also wrote queue messages to stdout. |
+| Project tasks with weights, and short agent timeouts | [loadmaster 0.18.1](https://github.com/ktanaka101/loadmaster/tree/v0.18.1) | A TOML file defines the tasks. After `--max-wait 1` ran out, the same task from the same folder got its old place back. |
+| A memory queue without a service | [Robosled 1.2.0](https://github.com/robosled/robosled/tree/v1.2.0) | It showed free memory, position and holders. With `--no-wait` it exited 75 when full. With `--strict` it refused to run without its queue. |
+| Room for short checks while large jobs wait | [Menisk 0.12.0](https://github.com/MaximeCornaton/menisk/tree/v0.12.0) | With the lane for large jobs full, a 1 GB request ran ahead of a waiting 2 GB request. `menisk explain` showed the lane and estimate. |
+| A Mac that gets hot, or heavy commands that agents start without the queue | [ahenobarbus 0.4.5](https://github.com/farilyaz/ahenobarbus/tree/v0.4.5) (`aheno`) | `aheno run --slots 2` needed no service. Its hook held `npm run build` back for 22 seconds and named a running `vitest` that had not been started with it. Its guard moves jobs to slower cores or pauses them when the Mac is hot or short of memory: not tried. Windows is an early version. |
+| Memory only, and a waiting agent that hears when its turn may come | [Ramroom 0.3.0](https://github.com/mcpware/ramroom/tree/v0.3.0) | Refused to run until `ramroom setup`. In the second round it named the minute in which the job should start, and the smaller `--mem` that would start now. It can also close browsers that agents left open and idle Claude Code sessions: not tried. |
+| Builds spread over several computers, or in containers and VMs | [Takt 0.4.4](https://github.com/crmne/takt/tree/v0.4.4) | One coordinator and one worker on this Mac, with `--here` (the job runs in your folder). Without it, jobs need a container, a VM or its sandbox. More computers, GPUs and VMs: not tried. |
+| CPU and memory together, or a shared queue from a read-only Codex session | [loadcap 0.4.0](https://github.com/Ibrahem-al/loadcap/tree/v0.4.0) | A request in the sandbox waited behind terminal jobs; the coordinator has to run already. A request above the CPU limit was refused. |
 
 ## What happened in a terminal
 
-Two separate shells each ran `sleep 8`. Each printed a start and end
-marker. The third command could not fit alongside them. A fourth wrapper received SIGINT while waiting. A separate command exited 37. The memory sizes below are requests only. No sleep allocated
-that amount.
+Two shells each ran `sleep 8`, a third command did not fit beside them, and a fourth was interrupted while it waited. All nine tools ran the two together,
+held the third until there was room, and never started the interrupted one. Another command that exited 37 returned 37 through each tool.
+They differ when a request is too large even for an idle queue:
 
-All six ran the two sleeps together, held the third command until room opened, never printed
-the interrupted command’s start marker and returned 37 for the failing command. The interruption
-returned 130 for `tq`, loadmaster, Robosled and loadcap. heavy ended on SIGINT (130 in a shell).
-Menisk returned 143.
-
-| Tool | Example command | Request too large even on an idle queue |
+| Tool | Example command | Too large a request |
 |---|---|---|
-| heavy | `heavy --slots 2 -- sleep 8` | One slot per invocation. Tested with a full pool. |
-| Agent Task Queue | `tq --queue-capacity=global=2 run sleep 8` | One place per invocation. Tested with a full queue. |
-| loadmaster | `loadmaster run check -- -c 'sleep 8'` | A weight of 3 ran with `LOADMASTER_WEIGHT=2` at capacity 2. |
-| Robosled | `robosled run --restart=no --mem 1G -- sleep 8` | A 99G request warned and ran alone. |
-| Menisk | `menisk run --cost 2 -- sleep 8` | A cost of 99 ran on an idle queue. |
-| loadcap | `loadcap run --cpu 1 --ram 0.1 -- sleep 8` | A request for 3 cores at a cap of 2 or for 99 GB exited 1 without starting. |
+| heavy | `heavy --slots 2 -- sleep 8` | Doesn't exist: each command takes one slot. |
+| Agent Task Queue | `tq --queue-capacity=global=2 run sleep 8` | Doesn't exist: each command takes one place. |
+| loadmaster | `loadmaster run check -- -c 'sleep 8'` | A weight of 3 ran at a capacity of 2. |
+| Robosled | `robosled run --restart=no --mem 1G -- sleep 8` | 99G ran alone, with a warning. |
+| Menisk | `menisk run --cost 2 -- sleep 8` | A cost of 99 ran. |
+| ahenobarbus | `aheno run --slots 2 sleep 8` | Doesn't exist: each command takes one slot. |
+| Ramroom | `ramroom run --mem 7G -- sleep 8` | 99G waited, and it said that 14.9G or less would fit. With `--max-wait 8` it exited 75. |
+| Takt | `takt run --here --mem 25G -- sleep 8` | 99G exited 1 without starting, and it named the largest size. |
+| loadcap | `loadcap run --cpu 1 --ram 0.1 -- sleep 8` | 3 cores at a limit of 2, or 99 GB, exited 1 without starting. |
 
-The loadmaster machine config set `capacity = 2` and `adapt_to_outside_cpu = false`.
-The project’s `.loadmaster.toml` had a `[tasks.check]` entry with `cmd = ["/bin/sh"]` and
-`weight = 1`. The loadcap setting was `max_cpu_cores = 2`. Each waiting job requested 64G in
-Robosled and 40 GB in Menisk, enough to wait for both sleepers in this run.
+How much time each adds to a command that doesn't wait, on 30 December (`true`, five times, on a busy Mac): `aheno run` 7 to 13 ms, `ramroom run` 37 to 54 ms,
+`loadcap run` 0.6.0 130 to 159 ms, `takt run --here` 180 to 225 ms. For a build that is nothing; for hundreds of quick commands, choose the first.
 
 ### If a wrapper dies
 
-In another trial, only the first wrapper received SIGKILL, one second after the waiting job
-was submitted. The two commands requested eight and six seconds of sleep respectively.
-The table shows which markers had appeared after nine seconds.
+The first of two running wrappers was killed with SIGKILL while a third job waited.
 
-| Tool | First shell printed its end marker? | Waiting job |
+| Tool | Did the killed wrapper's command go on? | The waiting job |
 |---|---|---|
-| heavy | Yes | Started while both original shells were still running. |
-| `tq` | No | Reported killing the orphan and started before the second sleep finished. |
-| loadmaster | Yes | Started when the second sleep ended. |
-| Robosled | Yes | Started after both sleeps ended. |
-| Menisk | No | Started after the second sleep ended. |
+| heavy | Yes | Started while both commands were still running. |
+| `tq` | No | Reported killing the orphan, and started before the second command had finished. |
+| loadmaster | Yes | Started when the second command ended. |
+| Robosled | Yes | Started after both had ended. |
+| Menisk | No | Started after the second had ended. |
+| ahenobarbus | Yes | Started at once, while both commands were still running. |
+| Ramroom | Yes | Started when the killed wrapper's command had ended. |
+| loadcap 0.4.0 | Yes | Started when the killed wrapper's command had ended. |
+| loadcap 0.6.0 | [No](architecture.md#when-loadcap-run-is-killed) | Started once that command was gone. |
 
-In the loadcap trial, the **coordinator** received SIGKILL and was restarted two seconds later.
-The two sleeps finished, the same job IDs reappeared and the waiter ran after the shorter sleep.
-If a job ends during the outage, [check its output before retrying](faq.md#what-happens-if-the-coordinator-crashes).
-This test says nothing about killing an individual loadcap wrapper.
+Takt is missing here: it asks `ps` for the processes of a job, and the environment of this test did not allow `ps`.
+The loadcap rows are from 29 December; 0.6.0 did the same again on the 30th, shortly before its release. On the 26th its **coordinator** was killed, and started again two seconds later: the two commands
+finished, and the waiting job ran after the shorter one. [What happens after a crash](faq.md#what-happens-if-the-coordinator-crashes)
 
 ## Codex sandbox
 
-With Codex CLI 0.180.0 and a clean home, `codex sandbox -- …` blocked writes
-to the working directory and temporary directory. `codex sandbox -P :workspace -- …`
-allowed both but still blocked writes to the home directory. File writes confirmed these permissions.
-The installed tools and state were all temporary. Every participant in a trial used the **same**
-queue directory. The read-only probe used an idle queue. The workspace probe ran behind
-the two sleeps. In a separate check, a read-only loadcap job waited behind two terminal jobs.
+Codex CLI 0.180.0 with a clean home. `codex sandbox -- …` blocked writes to the project and the temporary folder. `codex sandbox -P :workspace -- …` allowed them
+there, not in the home folder. The tools other than loadcap and Menisk were pointed to a shared folder with `HEAVY_DIR`,
+`TASK_QUEUE_DATA_DIR`, `LOADMASTER_STATE_DIR` or `ROBOSLED_STATE_DIR`. ahenobarbus, Ramroom and Takt were not tried here.
 
-| Tool | State readable but outside writable directories | Workspace profile with shared writable state in `$TMPDIR` |
+| Tool | Its folder can only be read | Its folder is in `$TMPDIR`, with the workspace profile |
 |---|---|---|
-| heavy | Exit 1, operation not permitted. | Queued and ran, including with its default `$TMPDIR/heavy`. |
-| `tq` | Exit 1, SQLite open or write error. | In two trials, the sandboxed client reported clearing stale locks and ran before the two terminal jobs finished. |
-| loadmaster | Exit 125. `loadmaster doctor` identified the directory and explained why switching just one client would split the queue. | Queued and ran. |
-| Robosled | Warned and ran outside the budget. With `--strict`, exited 75. | Queued and ran. |
-| Menisk | In both profiles it retried reading macOS memory pressure. Each idle check was stopped at 14 seconds before the command started. | No separate directory tested. It used the temporary home. |
-| loadcap | Queued and ran with the coordinator already up. | No directory change needed. |
-
-`HEAVY_DIR`, `TASK_QUEUE_DATA_DIR`, `LOADMASTER_STATE_DIR` and `ROBOSLED_STATE_DIR`
-selected the shared directories. The second `tq` check started two five-second sleeps in a terminal
-and ran `codex sandbox -P :workspace -- tq --queue-capacity=global=2 run echo check` with the same
-capacity and data directory. Both terminal wrappers were still running when it returned.
-
-Menisk used `~/.menisk`. loadcap used its own `LOADCAP_HOME` and
-`LOADCAP_PORT`. The tests covered the wrappers. They did not measure how often agents chose to use them.
+| heavy | Exit 1, operation not permitted. | Queued and ran, also with its default folder there. |
+| `tq` | Exit 1, SQLite error. | In two trials it reported clearing stale locks, and ran before the two terminal jobs had finished. |
+| loadmaster | Exit 125. `loadmaster doctor` named the folder and the danger of splitting the queue. | Queued and ran. |
+| Robosled | Warned and ran outside the queue. With `--strict`, exit 75. | Queued and ran. |
+| Menisk | In both profiles it kept trying to read the memory pressure, and was stopped after 14 seconds. | Not tried with a folder of its own. |
+| loadcap | Queued and ran, with the coordinator already running. | No other folder needed. |

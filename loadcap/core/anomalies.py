@@ -17,8 +17,6 @@ _METRIC_FLAG_RE = re.compile(r"^Anomaly flag: .*(?: in run '.*' is [-\w.]+ at st
 
 
 class AnomaliesMixin(object):
-    """Anomaly flags: NaN/inf and loss spikes in metrics, stalled runs, stale checkpoints."""
-
     # ------------------------------------------------------------------ anomalies
     def flag(self, rule, key, msg, session_id=None, job_id=None, tab_id=None, cooldown=600, private=False, level="warn",
              inputs_from=None):
@@ -117,7 +115,8 @@ class AnomaliesMixin(object):
         for j in self.db.q("SELECT * FROM jobs WHERE state='running'"):
             if self._no_reports(j):
                 continue
-            ref = max(j["last_checkpoint_at"] or 0, j["running_since"] or j["created_at"] or 0)
+            ref = max(j["last_checkpoint_at"] or 0, j["running_since"] or j["created_at"] or 0,
+                      (self.last_wake_at or 0) if j["backend"] == "mac" else 0)         # (asleep, it could save nothing)
             if now() - ref > CKPT_MAX_AGE_S:
                 self.flag("checkpoint", "%s|ckpt" % j["id"], "'%s' has not saved a checkpoint for %d min (limit 15)"
                           % (j["label"], (now() - ref) / 60), session_id=j["session_id"], job_id=j["id"],

@@ -5,7 +5,9 @@ import sys
 
 import pytest
 
-from loadcap import cli, own_command
+from loadcap import cli, own_command, system
+
+COMMAND = "loadcap.exe" if system.WINDOWS else "loadcap"
 
 
 @pytest.fixture
@@ -15,7 +17,7 @@ def venv(tmp_path, monkeypatch):
     (lib / "loadcap").mkdir(parents=True)
     scripts.mkdir()
     (lib / "loadcap" / "cli.py").write_text(open(cli.__file__).read())
-    (scripts / "loadcap").write_text("#!%s\n" % sys.executable)
+    (scripts / COMMAND).write_text("#!%s\n" % sys.executable)
     monkeypatch.setattr(own_command, "HERE", str(lib / "loadcap"))
     monkeypatch.setattr(own_command.sysconfig, "get_path", lambda n: str(lib if n == "purelib" else scripts))
     monkeypatch.setattr(own_command.sys, "prefix", str(tmp_path / "v"))
@@ -26,7 +28,7 @@ def venv(tmp_path, monkeypatch):
 
 
 def test_an_installed_loadcap_names_its_own_command(venv):
-    assert own_command.approx_command() == os.path.realpath(str(venv[1] / "loadcap"))
+    assert own_command.approx_command() == os.path.realpath(str(venv[1] / COMMAND))
 
 
 def test_a_version_without_the_options_installed_over_a_running_coordinator_is_not_named(venv):
@@ -50,11 +52,30 @@ def test_a_clone_is_named_only_when_the_command_imports_it(venv, tmp_path, monke
     assert own_command.approx_command()
 
 
+@pytest.mark.skipif(system.WINDOWS, reason="each Python has its own folder of commands there")
 def test_a_shared_folder_of_commands_counts_only_for_the_python_that_owns_the_command(venv, monkeypatch):
     monkeypatch.setattr(own_command.sys, "base_prefix", own_command.sys.prefix)
     assert own_command.approx_command()
     (venv[1] / "loadcap").write_text("#!/usr/bin/some-other-python\n")
     assert own_command.approx_command() is None
+
+
+def test_on_windows_the_command_is_an_exe(venv, monkeypatch):
+    lib, scripts = venv
+    monkeypatch.setattr(system, "WINDOWS", True)
+    (scripts / COMMAND).unlink()
+    assert own_command.approx_command() is None
+    (scripts / "loadcap.exe").write_bytes(b"MZ\x90")
+    assert own_command.approx_command() == os.path.realpath(str(scripts / "loadcap.exe"))
+    # pip without admin rights: beside the user's packages, not in a virtual environment
+    user = scripts.parent / "Python" / "Python313"
+    (user / "Scripts").mkdir(parents=True)
+    lib.rename(user / "site-packages")
+    (scripts / "loadcap.exe").rename(user / "Scripts" / "loadcap.exe")
+    monkeypatch.setattr(own_command, "HERE", str(user / "site-packages" / "loadcap"))
+    monkeypatch.setattr(own_command.site, "getusersitepackages", lambda: str(user / "site-packages"))
+    monkeypatch.setattr(own_command.sys, "base_prefix", own_command.sys.prefix)
+    assert own_command.approx_command() == os.path.realpath(str(user / "Scripts" / "loadcap.exe"))
 
 
 def test_it_is_not_a_setting(tmp_path):
@@ -73,11 +94,13 @@ def test_get_settings_has_it_and_put_does_not(tmp_path):
     from instance import Instance
     with Instance() as inst:
         with urllib.request.urlopen(inst.url + "/settings") as r:
-            assert "approx_command" in json.load(r)
-        req = urllib.request.Request(inst.url + "/settings", b'{"stall_steps": 5, "approx_command": "/x"}',
+            s = json.load(r)
+            assert "approx_command" in s and s["finds_sizes"] is True and s["ram_total_gb"] > 0
+        req = urllib.request.Request(inst.url + "/settings", json.dumps(s).encode(),
                                      {"Content-Type": "application/json"}, method="PUT")
         with urllib.request.urlopen(req) as r:
-            assert "approx_command" not in json.load(r)
+            s = json.load(r)
+            assert "approx_command" not in s and "ignored" not in s     # (sent back with the rest: no mistake to name)
 
 
 def test_the_options_exist_and_only_the_ram_guess_is_in_the_help():

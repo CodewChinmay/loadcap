@@ -9,7 +9,10 @@ import time
 
 import pytest
 
-from loadcap import app, cli, hwmon
+from loadcap import app, cli, hwmon, system
+from loadcap.core import Core
+from loadcap.core.procs import now
+from loadcap.db import DB
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # as `grep . /sys/class/hwmon/hwmon*/*` prints them
@@ -183,8 +186,47 @@ def test_which_monitor_is_started(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("fans, note", [([{"rpm": 900, "max": None}], False), ([], True), (None, True)])
 def test_the_command_says_when_there_are_no_readings(monkeypatch, capsys, fans, note):
-    monkeypatch.setattr(cli, "api", lambda method, path, body=None: {"mac": {"fans": fans}} if path == "/state" else body)
+    settings = {"fan_limit": "full", "fan_max_rpm": 3000}
+    monkeypatch.setattr(cli, "api", lambda method, path, body=None: settings.update(body) if method == "PUT" else
+                        {"mac": {"fans": fans}, "settings": dict(settings)})
     with pytest.raises(SystemExit) as end:
         cli.main(["fan", "quiet"])
     assert end.value.code == 0
-    assert ("no fan readings" in capsys.readouterr().out) is note
+    out = capsys.readouterr().out
+    assert ("needs fan readings, and there are none" in out) is ("loadcap cap 30 --jobs-only" in out) is note and "Undo: loadcap fan full" in out
+
+
+@pytest.mark.skipif(bool(system.refuse("fan")), reason="no fan limit here")
+def test_a_new_fan_limit_says_at_once_what_it_does_and_how_to_go_back(tmp_path, monkeypatch, capsys):
+    """After `loadcap fan full` it said that the fans are over the limit and that jobs are slowed, and "Undo" was always `full`."""
+    core = Core(DB(str(tmp_path / "fan.db")))
+    core.peer_on, core.external_cap_path = False, None
+    monkeypatch.setattr(cli, "api", lambda method, path, body=None: core.update_settings(body) if method == "PUT" else core.build_state())
+
+    def fan(*words):
+        with pytest.raises(SystemExit) as end:
+            cli.main(["fan"] + list(words))
+        assert end.value.code == 0
+        return capsys.readouterr().out.splitlines()
+
+    def over():
+        t = now()
+        for at in (t - 7, t):
+            core.fan_sample({"fans": [{"rpm": 3000, "min": 1200, "max": 6000}]}, t=at)
+            core.heat_tick(at)
+        assert (core.heat["status"], core.heat["level"]) == ("over", 3)
+
+    core.fan_sample({"fans": [{"rpm": 1500, "min": 1200, "max": 6000}]})
+    assert fan("quiet") == ["Fan limit: quiet (2000 RPM). Now: jobs aren't slowed for it", "Undo: loadcap fan full"]
+    over()
+    said = fan("balanced")
+    assert said[0].startswith("Fan limit: balanced (3500 RPM). Now: the fans are under it again, ") and said[1:] == ["Undo: loadcap fan quiet"]
+    said = fan("2500")[0]           # (the jobs are still slowed, and the fans over this one)
+    assert said.startswith("Fan limit: 2500 RPM. Now: the fans are over it, ")
+    core.heat_tick(now())
+    assert core.heat["status"] == "over"
+    assert fan("full") == ["Fan limit: off", "Undo: loadcap fan 2500"] and core.heat["level"] == 0
+    assert fan("full") == ["Fan limit: off"]
+    assert fan("quiet")[0] == "Fan limit: quiet (2000 RPM). Now: jobs aren't slowed for it"
+    core.heat["action"] = "Mac jobs run at full speed (the Mac is asleep)"      # (it has woken up since)
+    assert fan() == ["Fan limit: quiet (2000 RPM). Now: jobs aren't slowed for it"]

@@ -1,0 +1,42 @@
+{
+  "name": "loadcap",
+  "displayName": "loadcap: build and test queue",
+  "description": "For several coding agents on one computer: see in the status bar which builds and tests run and which wait, pause and resume them. Needs loadcap, a free local queue.",
+  "version": "0.1.0",
+  "publisher": "ibrahem-al",
+  "license": "Apache-2.0",
+  "repository": {"type": "git", "url": "https://github.com/Ibrahem-al/loadcap.git", "directory": "packaging/integrations/vscode"},
+  "homepage": "https://ibrahem-al.github.io/loadcap/",
+  "qna": "https://github.com/Ibrahem-al/loadcap/discussions",
+  "icon": "icon.png",
+  "preview": true,
+  "categories": ["Other"],
+  "keywords": ["build", "test", "queue", "memory", "cpu", "coding agents", "parallel agents", "claude code", "codex", "worktree", "status bar"],
+  "engines": {"vscode": "^1.90.0"},
+  "extensionKind": ["workspace"],
+  "capabilities": {"untrustedWorkspaces": {"supported": true}, "virtualWorkspaces": true},
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      {"command": "loadcap.menu", "category": "loadcap", "title": "Show the Queue"},
+      {"command": "loadcap.dashboard", "category": "loadcap", "title": "Open Dashboard"},
+      {"command": "loadcap.pauseAll", "category": "loadcap", "title": "Pause All Jobs"},
+      {"command": "loadcap.resumeAll", "category": "loadcap", "title": "Resume All Jobs"}
+    ],
+    "configuration": {
+      "title": "loadcap",
+      "properties": {
+        "loadcap.port": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 65535,
+          "scope": "machine",
+          "description": "The port loadcap listens on. 0: the one in LOADCAP_PORT, otherwise 7777."
+        }
+      }
+    }
+  },
+  "scripts": {"test": "node --test test.js"}
+}

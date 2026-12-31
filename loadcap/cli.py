@@ -1,84 +1,55 @@
-"""loadcap: command-line interface.
-
-  loadcap init                       install the background service, then ask about your agents
-  loadcap run [--cpu N] [--ram G] [--max-ram G] [--gpu] [--label TEXT] -- <cmd...>
-                                     lease CPU/RAM (waits while the machine is full), run <cmd> in its own
-                                     process group, release the lease when it ends; keeps <cmd>'s exit code
-  loadcap status [--json]            the machine, the CPU cap, the fan limit and every active job
-  loadcap cap <pct|off>              live CPU cap for jobs started through loadcap (10-95 %)
-  loadcap fan <quiet|balanced|full|RPM>   fan limit (needs fan readings)
-  loadcap pause|resume|stop|cancel <job_id> [--json]   control one job (cancel: end it and drop it from the list)
-  loadcap sizes [forget|off|on]      the sizes learned from earlier runs; forget them, or stop learning
-  loadcap leftovers [--stop [ID ...]]  what coding agents left running (dev servers, browsers, tests), and end it
-  loadcap awake [-m MIN | --off | -- cmd]   keep the machine from idle-sleeping
-  loadcap agents install|uninstall|show [--codex] [--claude] [--gemini] [--cursor DIR] [--all] [--hooks]
-  loadcap mcp                        stdio MCP server, for agents that speak the Model Context Protocol
-  loadcap install | uninstall [--purge]
-  loadcap doctor [--quick]           does everything work, and what is left to do (--quick: without the two test jobs)
-  loadcap start | shutdown | serve   start in the background / stop / run in the foreground
-"""
+"""The commands of `loadcap`: what they are called with (build_parser) and the small ones themselves. `loadcap --help` lists them.
+What a larger one does is in a module of its own; `loadcap run` is class Run, with run_*.py for its special cases."""
 import argparse
 import http.client
 import json
+import math
 import os
+import re
 import shutil
 import signal
 import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
-from . import (__version__, process_id, run_endings, run_max_wait, run_memory, run_nested, run_retry, run_sizes, run_wait,
-               run_workers, sandbox_queue, sandbox_status, service, status_json, system, usual_sizes)
+from . import (__version__, job_words, limits_cmd, project_file, run_limits, run_max_wait, run_memory, run_nested, run_retry,
+               run_sizes, run_wait, sandbox_status, service, shims, slots_cmd, status_json, system)
 
 
-def base_url():
-    return service.url()
-
-
-_box = None     # in an agent's sandbox: the way around the network (sandbox_queue.Client), set by cmd_run
+# What 0.5.0 doesn't know. Once `brew upgrade` has removed its folder it answers that with 500 instead of 404, and `loadcap run`
+# would take it for broken and start the command without the queue.
+_NEW_IN_0_6 = re.compile(r"/(disk|report|slots)\b|/(jobs|leases)/[^/]+/(claim|limits|memory-watch|nested)$")
 
 
 def api(method, path, body=None, timeout=10):
-    if _box is not None:
-        return _box.api(method, path, body)
-    data = None if body is None else json.dumps(body).encode("utf-8")
+    # (replace: a file name that isn't UTF-8 has "?" there. It is only shown; the command itself keeps it)
+    data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8", "replace")
     req = urllib.request.Request(
-        base_url() + path,
+        service.url() + path,
         data=data,
         method=method,
         headers={"Content-Type": "application/json"} if data is not None else {},
     )
-    with service.urlopen(req, timeout=timeout) as r:
-        raw = r.read().decode("utf-8", "replace")
-        return json.loads(raw) if raw.strip() else {}
-
-
-def ensure_up():
-    if service.healthy(timeout=1.5):
-        return True
-    given = os.environ.get("LOADCAP_URL", "").rstrip("/")
-    if given and given not in ("http://127.0.0.1:%d" % service.port(), "http://localhost:%d" % service.port()):
-        service.problem = "nothing answers at LOADCAP_URL=%s" % given
-        return False        # someone else's coordinator: never start one for it
-    if service.only_slow():
-        return True         # (run_retry.Patient waits for its answer, for up to a minute, and says so)
-    if os.environ.get("LOADCAP_NO_START"):
-        service.problem = "it has stopped"
-        return False        # (`loadcap doctor` tries the coordinator that is there, and starts none: check.py)
-    if service.sandboxed():
-        service.problem = "it cannot be started from inside this agent's sandbox"
-        return False        # (it may well run: sandbox_queue.connect finds out)
-    return service.start(quiet=True, wait=20) or service.only_slow(started=True)
+    try:
+        with service.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode("utf-8", "replace")
+            return json.loads(raw) if raw.strip() else {}
+    except urllib.error.HTTPError as e:
+        if e.code == 500 and _NEW_IN_0_6.match(path):
+            from . import doctor
+            if doctor._server_version() not in (None, __version__):
+                e.code = 404
+        raise
 
 
 # --------------------------------------------------------------------------------------------- status
 def _active_jobs(st):
-    """-> [(job, its state in a word, its place in the queue, what it waits for)] from GET /state."""
+    """-> [(job, its state in a word, its place in the queue, what it waits for)] from GET /state, in the order for people."""
     waiting = {lease.get("job_id") for lease in (st.get("leases") or []) if lease.get("status") == "queued"}
     queue = {row.get("job_id"): row for row in (st.get("queue") or []) if row.get("job_id")}
     out = []
@@ -86,26 +57,101 @@ def _active_jobs(st):
         if j.get("state") != "finished":
             row = queue.get(j["id"]) or {}
             reason = row.get("reason") if row.get("reason") != "waiting" else None
-            out.append((j, "queued" if j["id"] in waiting and not j.get("pid") else j["state"], row.get("position") or None,
-                        run_wait.plain(reason, 200) if reason else None))
-    return out
+            queued = j["id"] in waiting and not j.get("pid") and j["state"] != "paused"
+            out.append((j, "queued" if queued else j["state"], row.get("position") or None,
+                        run_wait.said(reason) if reason else None))
+    # (what runs first, then the queue in its order. A job that hasn't asked for its place yet comes last)
+    return sorted(out, key=lambda a: a[2] or (float("inf") if a[1] == "queued" else 0))
+
+
+def _use_words(j, total=None):
+    """What a running job asked for and uses, for its line in `loadcap status`, or None. total: the GB of the machine"""
+    use = j.get("use") or {}
+    over = []
+    if use.get("over_cpu_cores"):
+        over.append("asked for %s, uses %g: next time run it with --cpu %g, or hold it to %g with --max-cpu %g" % (
+            (run_wait.cores(use["asked_cpu_cores"]),) + (use["over_cpu_cores"],) * 2 + (max(use["asked_cpu_cores"], run_limits.LEAST),) * 2))
+    if use.get("over_ram_gb"):
+        over.append("asked for %s, uses %g GB: next time run it with --ram %g" % (run_wait.memory(use["asked_ram_gb"]), use["used_ram_gb"], use["over_ram_gb"]))
+    if over:
+        can = run_limits.over_now(j, use["used_ram_gb"] if use.get("over_ram_gb") else None, use["asked_cpu_cores"] if use.get("over_cpu_cores") else None,
+                                  total)
+        return "; ".join(over + ["now: " + ", ".join(can)] * bool(can))
+    if use.get("used_cpu_cores") is None:
+        return None
+    words = "asked for %s and %s, uses %s" % (run_wait.cores(use["asked_cpu_cores"]), run_wait.memory(use["asked_ram_gb"]), run_wait.cores(use["used_cpu_cores"]))
+    if use.get("used_ram_gb") is not None:
+        words += " and %g GB" % use["used_ram_gb"]
+    if use["used_cpu_cores"] < 0.5 and run_sizes.by_daemon(j.get("resume_cmd") or j.get("label") or "", run_sizes.AWAY):
+        words += " (a daemon that ran before isn't counted)"      # (else a build at full speed seems to do nothing)
+    return words
+
+
+def _use_json(j):
+    """asked and used for `loadcap status --json` (a value that isn't measured: null), or {} for a job without a local lease."""
+    use = j.get("use")
+    return {which: {k: use.get("%s_%s" % (which, k)) for k in ("cpu_cores", "ram_gb")} for which in ("asked", "used")} if use else {}
 
 
 def _status_json():
     try:
         st = api("GET", "/state")
         if not isinstance(st, dict) or not isinstance(st.get("jobs"), list):
-            raise ValueError("what answers at %s is not loadcap" % base_url())
+            raise ValueError("what answers at %s is not loadcap" % service.url())
     except (OSError, http.client.HTTPException, ValueError) as e:       # (ValueError: no JSON)
         if isinstance(e, OSError) and sandbox_status.applies(e):
             return sandbox_status.show(as_json=True)
         return status_json.no_answer(connection_error_text(e))
     return status_json.answer([
-        (j["id"], run_wait.plain(j["label"], 200), state, position, reason or run_wait.plain(j.get("reason") or "", 200) or None)
+        (j["id"], run_wait.plain(j["label"], 200), state, position,
+         reason or run_wait.plain(j.get("reason") or "", 200) or "; ".join(run_limits.not_held(j)) or None,
+         dict(_use_json(j), max_cpu=j.get("max_cpu"), max_ram=j.get("max_ram"), unwaited=j.get("unwaited"),
+              **({"paused": j["paused"]} if j.get("paused") else {})))
         for j, state, position, reason in _active_jobs(st)])
 
 
+FANS = {"ok": "jobs aren't slowed for it", "over": "the fans are over it, so jobs are slowed and new ones wait",
+        "cooling": "the fans are under it again, and the jobs get faster step by step",
+        "no_readings": "no fan readings, so it does nothing"}
+
+
+def _fan_line(st):
+    """The fan limit and what it does now."""
+    heat, name = st.get("heat") or {}, (st.get("settings") or {}).get("fan_limit")
+    rpm, status = heat.get("limit_rpm"), heat.get("status")
+    if not rpm and status in (None, "ok"):
+        return "Fan limit: off"
+    if status == "ok" and not (st.get("mac") or {}).get("fans"):
+        status = "no_readings"
+    return "Fan limit: %s. Now: %s%s" % (
+        "off" if not rpm else "%s (%s RPM)" % (name, rpm) if name in ("quiet", "balanced") else "%s RPM" % rpm,
+        FANS.get(status, status), " (%s)" % heat["action"] if heat.get("action") and status != "ok" else "")
+
+
+def _about(j, state, position, reason, st):
+    """What `loadcap status` says about a job behind its label."""
+    gone, paused = bool(j.get("exited")), j.get("paused")
+    out = [job_words.after_stop(j) or (gone and "exited"), run_wait.unwaited(j.get("unwaited"), j["id"]),
+           run_wait.paused(paused, j["id"], time.time()) if paused else j.get("frozen") and "frozen",      # (paused: it keeps what it asked for)
+           j.get("throttle") and job_words.slowed(j, st)]
+    if not gone and (not paused or (j.get("use") or {}).get("over_ram_gb")):
+        out.append(_use_words(j, (st.get("mac") or {}).get("ram_total_gb")))
+    if j.get("reason") not in (None, "", "user") and not paused and not (state == "paused" and reason):      # (already said)
+        out.append(run_wait.held_by(j["reason"]))
+    out += [run_limits.words_of(j), position and "number %s in the queue" % position, reason]
+    if reason and state == "queued":
+        out.append(run_wait.ends(reason))
+        out += [run_wait.needs(dict(l, reason=reason)) for l in st.get("leases") or [] if l.get("job_id") == j["id"]]
+    slots = next((l["slots"] for l in st.get("leases") or [] if l.get("job_id") == j["id"] and l.get("status") == "granted" and l.get("slots")), None)
+    if slots and not paused:
+        out.append("holds %s" % slots_cmd.words(list(slots)))
+    return [x for x in out if x]
+
+
 def cmd_status(args):
+    if getattr(args, "line", False):
+        from . import status_line       # (usually __main__.py has already gone there)
+        return status_line.main()
     if getattr(args, "json", False):
         return _status_json()
     try:
@@ -115,50 +161,59 @@ def cmd_status(args):
             raise
         return sandbox_status.show()
     mac = st.get("mac") or {}
-    heat = st.get("heat") or {}
-    cap = st.get("cpu_cap") or {}
     fans = mac.get("fans") or []
     fan_str = ", ".join("%s RPM" % f["rpm"] for f in fans) if fans else "n/a"
-    print("Machine: CPU %s%% (%s cores) | RAM %s/%s GB free | Swap %s MB | Fans: %s" % (
+    print("Machine: CPU %s%% (%s cores) | RAM %s/%s GB free | Swap %s MB | Fans: %s%s" % (
         mac.get("cpu_pct", "?"), mac.get("cores", "?"), mac.get("ram_available_gb", "?"),
-        mac.get("ram_total_gb", "?"), mac.get("swap_used_mb", "?"), fan_str))
-    limit = cap.get("limit_pct")
-    print("CPU cap: %s | active=%s | duty=%.0f%% %s" % ("%s%%" % limit if limit else "off", cap.get("active"),
-                                                       100 * (cap.get("duty") or 1.0),
-                                                       "| " + cap["action"] if cap.get("action") else ""))
-    print("Fan limit: %s | status=%s | level=%s %s" % (heat.get("limit_rpm") or "full", heat.get("status"),
-                                                      heat.get("level", 0),
-                                                      "| " + heat["action"] if heat.get("action") else ""))
+        mac.get("ram_total_gb", "?"), mac.get("swap_used_mb", "?"), fan_str, limits_cmd.free(st)))
+    if run_wait.disk_full(st):
+        print("Disk full: " + run_wait.disk_full(st))
+    version = (st.get("server") or {}).get("version")
+    if version and version != __version__ and not os.environ.get("LOADCAP_URL"):        # (that one may be on another computer)
+        from . import check
+        print("Version: " + check.other_version(version))
+    for line in limits_cmd.live_lines(st):
+        print(line)
+    heat = st.get("heat") or {}
+    if heat.get("limit_rpm") or heat.get("level") or heat.get("status") not in (None, "ok"):       # (also: it still holds jobs, though it is off)
+        print(_fan_line(st))
+    if limits_cmd.by_rule(st):
+        print(limits_cmd.by_rule(st))
+    if (st.get("guard") or {}).get("status") == "tripped":
+        print("Memory guard active: " + ", ".join(run_wait.guard_words(st["guard"])))
+    from . import report, top
     active = _active_jobs(st)
-    if not active:
-        print("Active jobs: none")
-    else:
-        print("Active jobs (%d):" % len(active))
-        for j, state, position, reason in active:
-            extra = []
-            gone = bool(j.get("exited"))
-            if gone:
-                extra.append("exited")
-            if j.get("frozen"):
-                extra.append("frozen")
-            if j.get("throttle"):
-                extra.append("throttle L%s" % j["throttle"])
-            if j.get("reason"):
-                extra.append(run_wait.plain(j["reason"], 200))
-            if position:
-                extra.append("number %s in the queue" % position)
-            if reason:
-                extra += filter(None, [reason, state == "queued" and run_wait.ends(reason)])
-            tag = " [%s]" % ", ".join(extra) if extra else ""
-            pid = "-" if gone else str(j.get("pid") or "-")     # (an exited job's last pid may belong to someone else now)
-            label = run_wait.plain(j["label"], 200)
-            print("  %s  %-14s  pid=%-6s  %s%s" % (j["id"], state, pid, label, tag))
-    queued = [lease for lease in (st.get("leases") or []) if lease.get("status") == "queued"]
-    if queued:
-        print("Queued leases: %d" % len(queued))
+    where = top.apart([a[0] for a in active])
+    print("Active jobs (%d):" % len(active) if active else "Active jobs: none")
+    for j, state, position, reason in active:
+        about = _about(j, state, position, reason, st)
+        pid = "-" if j.get("exited") else str(j.get("pid") or "-")      # (an exited job's last pid may belong to someone else now)
+        print("  %s  %-14s  pid=%-6s  %s%s%s" % (j["id"], job_words.shown(j, state), pid, run_wait.plain(j["label"], 200),
+                                                 where[j["id"]], " [%s]" % ", ".join(about) if about else ""))
+    for line in run_nested.status_lines(st):
+        print(line)
+    if active or st.get("leases"):
+        n = job_words.counts(st["jobs"], st.get("leases") or [])
+        if any(n.values()):
+            print("Jobs: " + job_words.count_line(n))
+    for tip in sorted({run_wait.disk_tip(reason) for _, _, _, reason in active} - {None}):
+        print("Disk: " + tip)
     for line in run_max_wait.status_lines(st):
         print(line)
+    week = report.last_days(api, st)
+    if week:
+        print(week)
     return 0
+
+
+def cmd_top(args):
+    from . import top
+    return top.main(args, api, _active_jobs, connection_error_text)
+
+
+def cmd_report(args):
+    from . import report
+    return report.main(args, api)
 
 
 class UsageError(Exception):
@@ -166,383 +221,104 @@ class UsageError(Exception):
 
 
 def cmd_cap(args):
-    val = args.value.strip().lower().rstrip("%")
-    if val in ("off", "none", "full", "0"):
-        pct = 0
-    else:
-        try:
-            pct = int(val)
-        except ValueError:
-            raise UsageError("cap: expected a whole number from 10 to 95, or off (got %r)" % args.value)
-    res = api("PUT", "/settings", {"cpu_cap_pct": pct})
-    print("cpu_cap_pct = %s%%" % res.get("cpu_cap_pct") if res.get("cpu_cap_pct") else "cpu_cap_pct = off")
-    return 0
+    try:
+        pct = None if args.value is None else limits_cmd.percent(args.value)
+    except argparse.ArgumentTypeError as e:
+        raise UsageError("cap: %s" % e)
+    if args.jobs_only and pct is None:
+        raise UsageError("cap: --jobs-only: say how much, for example loadcap cap 50 --jobs-only")
+    return limits_cmd.cap(args, api, pct)
+
+
+def _fan_set(settings):
+    """What `loadcap fan` takes for the limit in these settings."""
+    return "%d" % settings["fan_max_rpm"] if settings["fan_limit"] == "custom" else settings["fan_limit"]
 
 
 def cmd_fan(args):
-    val = args.value.strip().lower()
-    if val in ("quiet", "balanced", "full"):
-        res = api("PUT", "/settings", {"fan_limit": val})
-        print("fan_limit = %s" % res.get("fan_limit"))
-    else:
+    val = (args.value or "").strip().lower()
+    patch = {"fan_limit": "full" if val == "off" else val}
+    if val not in ("", "quiet", "balanced", "full", "off"):
         try:
             rpm = int(val)
         except ValueError:
-            raise UsageError("fan: expected quiet, balanced, full or a speed in RPM (got %r)" % args.value)
-        res = api("PUT", "/settings", {"fan_limit": "custom", "fan_max_rpm": rpm})
-        print("fan_limit = custom (%s RPM)" % res.get("fan_max_rpm"))
-    if not (api("GET", "/state").get("mac") or {}).get("fans"):
-        print("note: there are no fan readings now; without them the fan limit has no effect")
+            rpm = 0
+        if not 1500 <= rpm <= 7000:         # (as in core/settings_table.py, which would answer with the name of the setting)
+            raise UsageError("fan: expected quiet, balanced, full or a speed from 1500 to 7000 RPM (got %r)" % args.value)
+        patch = {"fan_limit": "custom", "fan_max_rpm": rpm}
+    if val:
+        before = _fan_set(api("GET", "/state")["settings"])
+        api("PUT", "/settings", patch)
+    st = api("GET", "/state")
+    print(_fan_line(st))
+    if val not in ("full", "off") and not (st.get("mac") or {}).get("fans"):
+        print("A fan limit needs fan readings, and there are none now. Without them, this makes it quieter: loadcap cap 30 --jobs-only")
+    if val and before != _fan_set(st["settings"]):
+        print(run_limits.NO_UNDO if (st.get("limits") or {}).get("locked") else "Undo: loadcap fan " + before)
     return 0
-
-
-DONE = {"pause": "pause requested", "resume": "resume requested", "stop": "stop requested",
-        "cancel": "cancelled", "stop-after-save": "will stop after its next save"}
-
-
-def job_line(action, jid, res):
-    """One line for a person: what was asked, and the state the job is in now."""
-    state, desired = res.get("state"), res.get("desired")
-    words = DONE.get(action, action)
-    if action == "cancel" and state != "finished":
-        words = "cancel requested"
-    now_ = state or "?"
-    if state == "pausing" and desired == "paused":
-        now_ = "pausing"
-    line = "%s: %s (now %s%s)" % (res.get("job_id") or jid, words, now_,
-                                  ", " + res["reason"] if res.get("reason") and res["reason"] != "user" and state != "finished" else "")
-    tips = []
-    if action == "stop" and state != "finished":
-        tips.append("it stays listed until it is resumed or cancelled: `loadcap cancel %s` drops it" % (res.get("job_id") or jid))
-    if state == "needs_relaunch":
-        tips.append("nothing restarts it by itself: start the command again yourself, or let its agent do it")
-    return line + "".join("\n  " + t for t in tips)
 
 
 def cmd_job_action(action, jid, as_json=False):
-    res = api("POST", "/jobs/%s/%s" % (jid, action), {})
-    print(json.dumps(res, indent=2) if as_json else job_line(action, jid, res))
+    if as_json:
+        print(json.dumps(api("POST", "/jobs/%s/%s" % (jid, action), {}), indent=2))
+    else:
+        print(job_words.act(api, action, jid))
     return 0
 
 
+def cmd_priority(args):
+    text, code = job_words.priority(api, args.job_id, args.priority)
+    print(text, file=sys.stderr if code else sys.stdout)
+    return code
+
+
 # ------------------------------------------------------------------------------------------------ run
-def _keep_awake_while(pid):
-    """macOS: no idle sleep while pid runs (the display may still sleep; closing the lid still sleeps)."""
-    if os.path.exists("/usr/bin/caffeinate"):
+class _Extras(object):
+    """sys.stderr of `loadcap run`: what loadcap says is an extra. If it can't be written (a log on a full disk, a pipe that nobody
+    reads any more), the command runs all the same and keeps its exit code."""
+
+    def __init__(self, stream):
+        self._stream = stream           # (None: it was closed from the start)
+
+    def write(self, text):
         try:
-            subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(pid)], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        except OSError:
+            return self._stream.write(text)
+        except (OSError, ValueError, AttributeError):
+            return len(text)
+
+    def flush(self):                    # (Python calls it at the end too: an error there would be exit code 120)
+        try:
+            self._stream.flush()
+        except (OSError, ValueError, AttributeError):
             pass
 
-
-def shell_rc(rc):
-    """A child's return code as a shell reports it: killed by signal N -> 128 + N (SIGTERM -> 143)."""
-    return system.exit_code(rc)
-
-
-def _run_directly(cmd, why, limit, memory, started=None):
-    """Without the coordinator, but never not at all (unless --strict says so)."""
-    why = " (%s)" % why.split("\n")[0] if why else ""
-    if limit.strict:
-        return limit.refuse(why)
-    print("loadcap run: coordinator unavailable%s, running the command directly" % why, file=sys.stderr, flush=True)
-    return _call(cmd, memory, started)
-
-
-def _call(cmd, memory, started=None):
-    try:
-        return memory.ended(run_retry.call(cmd, memory.popen, started))
-    except (OSError, run_memory.CannotLimit) as e:
-        memory.not_started = _why_not_started(cmd, e)
-        return _not_started(cmd, e)
-
-
-def _why_not_started(cmd, e):
-    if isinstance(e, run_memory.CannotLimit):
-        return "%s: %s" % (run_memory.CANNOT, e)
-    if isinstance(e, FileNotFoundError):
-        return "command not found: %s" % cmd[0]
-    return "cannot run %s: %s" % (cmd[0], e.strerror or e)
-
-
-def _not_started(cmd, e):
-    """The command itself could not be started: say so, with a shell's exit codes."""
-    if isinstance(e, run_memory.CannotLimit):
-        print("loadcap run: %s, so the command was not run: %s" % (run_memory.CANNOT, e), file=sys.stderr)
-        return run_max_wait.EX_NO_QUEUE
-    missing = isinstance(e, FileNotFoundError)
-    print("loadcap run: %s%s" % (_why_not_started(cmd, e), " (for a shell builtin, alias or several commands: "
-                                 "loadcap run -- %s)" % system.SHELL_HINT if missing else ""), file=sys.stderr)
-    return 127 if missing else 126
-
-
-CANCELLED = "loadcap run: the job was cancelled before its command had started; the command was not run"
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
 
 
 def cmd_run(args):
-    global _box
-    cmd = args.cmd
-    if cmd and cmd[0] == "--":
-        cmd = cmd[1:]
+    cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
     if not cmd:
-        print("loadcap run: missing command after --", file=sys.stderr)
+        print("loadcap run: missing command after --, for example: loadcap run -- npm run build", file=sys.stderr)
         return 2
-    if args.max_ram and args.ram and args.ram > args.max_ram:
-        raise UsageError("run: --ram %g reserves more than --max-ram %g lets the command use" % (args.ram, args.max_ram))
-    memory = run_memory.Limit(args.max_ram, args.ram, cmd)
-    limit = run_max_wait.Limit(args, cmd)
-    up = ensure_up()
-    _box = None if up else sandbox_queue.connect()
-    if _box is not None:
-        _box.strict = limit.strict
-        _box.named = bool(args.label)
-    if not up and _box is None:
-        return _run_directly(cmd, service.problem, limit, memory)
-
-    ask = run_retry.Patient(api, args.quiet, limit)    # from here on nothing starts a coordinator: it is waited for
-    try:
-        outer = run_nested.outer_lease(ask) if _box is None else _box.outer
-    except run_retry.Gone as e:
-        return _run_directly(cmd, str(e), limit, memory)
-    if outer is not None:
-        if not args.quiet:
-            print(run_nested.line(outer, args.cpu, args.ram, args.gpu), file=sys.stderr, flush=True)
-        memory.nested()
-        return _call(cmd, memory)
-    cwd = os.getcwd()
-    label = args.label or " ".join(cmd)[:120]
-    sid = args.session or os.environ.get("LOADCAP_SESSION_ID")
-    own_session = False
-
-    def open_session():
-        nonlocal sid, own_session
-        r = ask("POST", "/sessions", {
-            "name": args.name or os.path.basename(cwd) or "loadcap-run",
-            "task": label,
-            "priority": args.priority,
-            "cwd": cwd,
-        })
-        sid = r["session_id"]
-        own_session = True
-
-    if not sid:
-        try:
-            open_session()
-        except run_retry.Gone as e:
-            return _run_directly(cmd, str(e), limit, memory)
-
-    jid = None
-    lid = None
-    proc = None
-    launched = False
-    never_ran = {"end_reason": "cancelled"}     # how a job whose command never started has ended
-    tidy = None
-    stop_hb = threading.Event()
-
-    def hb_loop():
-        while not stop_hb.wait(20.0):
-            try:
-                api("POST", "/sessions/%s/heartbeat" % sid, {"keepalive": True, "holding": label}, timeout=5)
-            except Exception:
-                pass
-
-    hb_thread = threading.Thread(target=hb_loop, daemon=True)
-    hb_thread.start()
-
-    def open_job():
-        nonlocal jid
-        r = ask("POST", "/jobs", {
-            **about,
-            "session_id": sid,
-            "tab_id": args.tab,
-            "backend": "mac",
-            "label": label,
-            "resume_cmd": system.command_line(memory.again(cmd)),
-            "cwd": cwd,
-            "waiter": process_id.myself(),
-        })
-        jid = r["job_id"]
-        return r
-
-    def open_lease():
-        nonlocal lid
-        r = ask("POST", "/leases", {
-            "session_id": sid,
-            "job_id": jid,
-            "backend": "mac",
-            "cpu_cores": sizes.cpu,
-            "ram_gb": sizes.ram,
-            "guessed": sizes.guessed,
-            "gpu": bool(args.gpu),
-            "vram_gb": args.vram,
-            "est_minutes": args.est,
-            "place": limit.place(),
-        }, already=lambda: run_retry.lease_of(api, jid))
-        lid = r.get("lease_id")
-        return r
-
-    def open_lease_again():
-        """The lease is not there any more. None: because someone ended the job or the session."""
-        job = ask("GET", "/jobs/%s" % jid, missing_ok=True)
-        try:
-            if job is None:         # it came back with another database
-                open_session()
-                open_job()
-            elif run_retry.ended_by_user(job):
-                return None
-            return open_lease()
-        except urllib.error.HTTPError as e:
-            if job is None:
-                raise run_retry.Gone("it answers with HTTP %d" % e.code)
-            return None
-
-    try:
-        early = None            # a list while the command is being started: the signals that arrive meanwhile
-
-        def on_signal(signum, _frame):
-            if proc is not None:
-                if proc.poll() is None:
-                    try:
-                        system.pass_on(proc, signum, missed=_frame is None)
-                    except OSError:
-                        pass
-            elif early is not None:
-                early.append(signum)            # (quitting now would leave the command running without its lease)
-            else:
-                raise SystemExit(128 + signum)  # unwinds through `finally`: the queued job and lease are cleaned up
-        for s in (signal.SIGTERM, system.SIGHUP):
-            if s != system.SIGHUP or signal.getsignal(s) != signal.SIG_IGN:     # (nohup: ignored here, and so by the command too)
-                signal.signal(s, on_signal)
-        workers = run_workers.Workers(args.cpu, cmd, cwd, off=args.no_worker_limits)
-        about = run_sizes.job_fields(cmd, cwd, workers.size_word())
-        jr = open_job()
-        if jr.get("state") == "finished":       # (the first answer got lost, and somebody cancelled the job meanwhile)
-            print(CANCELLED, file=sys.stderr)
-            return 1
-        sizes = run_sizes.choose(args.cpu, args.ram, jr.get("learned"),
-                                 {"cpu_cores": args.approx_cpu, "ram_gb": args.approx_ram}, about.get("size_name", ""),
-                                 usual_sizes.usual(cmd))
-        if memory.gb and sizes.ram > memory.gb:       # (a size loadcap chose: it cannot use more)
-            sizes.ram = memory.gb
-        lr = open_lease()
-        status = lr.get("status")
-        if status == "refused":
-            print("loadcap run: lease refused: %s" % lr.get("reason", "unknown"), file=sys.stderr)
-            never_ran = {"end_reason": "refused"}
-            return 1
-        if sizes.line(lr) and not args.quiet:
-            print(sizes.line(lr), file=sys.stderr, flush=True)
-        if run_max_wait.back(lr) and not args.quiet:
-            print(run_max_wait.back(lr), file=sys.stderr, flush=True)
-        waiting, cur = run_wait.Waiting(args.quiet), lr
-        while status == "queued":
-            leases = ask("GET", "/leases", expect=list)
-            cur = next((x for x in leases if x.get("id") == lid), None)
-            if cur is not None and cur.get("status") == "queued":
-                if limit.left() > 0:
-                    waiting.update(cur, leases)
-                    time.sleep(limit.nap())
-                    continue
-                cur = limit.leave(ask, cur)     # (exits, unless it is not queued any more)
-                if cur["status"] != "granted":
-                    continue
-            if cur is None:
-                cur = open_lease_again()
-                if cur is None:
-                    print("loadcap run: the job was ended while it waited; the command was not run", file=sys.stderr)
-                    return 1
-                if cur.get("status") == "queued":
-                    time.sleep(2.0)
-                    continue
-            status = cur.get("status")
-            if status == "refused":
-                print("loadcap run: lease refused: %s" % cur.get("reason", "unknown"), file=sys.stderr)
-                never_ran = {"end_reason": "refused"}
-                return 1
-
-        limit.check()           # (exits: the answers took so long that the time is well over)
-        if run_retry.cancelled(api, jid):
-            print(CANCELLED, file=sys.stderr)
-            return 1
-        if not args.quiet and run_wait.alone(cur):
-            print(run_wait.alone(cur), file=sys.stderr, flush=True)
-        if workers.line() and not args.quiet:
-            print(workers.line(), file=sys.stderr, flush=True)
-        if status == "granted":
-            waiting.over()
-        env = workers.apply(dict(os.environ, LOADCAP_SESSION_ID=sid, LOADCAP_JOB_ID=jid, LOADCAP_URL=base_url()))
-        # MSBuild's server (.NET 11) and workers would build for other jobs too: Pause and Stop then miss a build, or hit another's
-        env.setdefault("MSBUILDDISABLENODEREUSE", "1")
-        usage = run_sizes.Usage()
-        early = []              # from here on a signal is for the command
-        signal.signal(signal.SIGINT, on_signal)
-        try:
-            proc = memory.popen(cmd, env)
-        except (OSError, run_memory.CannotLimit) as e:
-            never_ran = {"end_reason": "not_started", "reason": _why_not_started(cmd, e)}
-            return _not_started(cmd, e)
-        launched = True
-        for s in early:
-            on_signal(s, None)
-        _keep_awake_while(os.getpid())
-        # the child is its own process group: the coordinator may throttle / freeze / stop exactly that group
-        its = {"pid": proc.pid, "self_pid": True, "self_pgid": system.in_own_group(proc), "step": 0}
-
-        def say_it_runs():
-            try:
-                api("POST", "/jobs/%s/progress" % jid, its)
-            except Exception:
-                pass
-        said = threading.Thread(target=say_it_runs, daemon=True)        # (a slow answer is no time the command took)
-        said.start()
-        if _box is not None:
-            said.join()         # (no waiting there, and only the heartbeat may come from another thread)
-
-        rc = system.wait(proc)
-        system.ended(proc)      # (Windows counts the CPU time there)
-        used, ended = usage.fields(), time.monotonic()
-        said.join()
-        code = memory.ended(rc)     # a command killed by a signal exits as in a shell: 128 + the signal
-        run_endings.tell(api, jid, {        # (kept in a file if the coordinator is away)
-            "state": "finished",
-            "exited": True,
-            "wrapper": True,
-            "end_reason": "done" if rc == 0 else "failed",
-            "ended_s_ago": round(time.monotonic() - ended, 2),
-            **memory.report(),
-            **used,
-        }, proc.pid, sid if own_session else None)
-        return code
-    except run_retry.Gone as e:     # (only requests before the start of the command raise it)
-        if limit.strict:            # (it does not run, so it did not fail)
-            tidy = run_retry.Tidy(api, jid, lid, sid if own_session else None, reason=run_max_wait.NOT_WITHOUT)
-            return _run_directly(cmd, str(e), limit, memory)
-        direct = run_retry.Tidy(api, jid, lid, sid if own_session else None, runs=True)
-        if direct.ended_meanwhile():
-            print("loadcap run: the job was ended while it waited; the command was not run", file=sys.stderr)
-            return 1
-        tidy = direct
-        return tidy.ran(_run_directly(cmd, str(e), limit, memory, tidy.started), memory.report())
-    finally:
-        stop_hb.set()
-        if ask.failing:     # interrupted while it did not answer, or run without it: one short try
-            (tidy or run_retry.Tidy(api, jid, lid, sid if own_session else None, reason=limit.reason)).finish()
-            jid = lid = sid = None
-        if jid and not launched:    # refused, or interrupted while queued: the job never ran
-            if limit.reason:
-                never_ran["reason"] = limit.reason
-            run_endings.tell(api, jid, {"state": "finished", "exited": True, **never_ran}, None, sid if own_session else None)
-        if lid:
-            try:
-                api("DELETE", "/leases/%s" % lid)
-            except Exception:
-                pass
-        if own_session and sid:
-            try:
-                api("DELETE", "/sessions/%s" % sid)
-            except Exception:
-                pass
+    if cmd[0] == "cd":          # (macOS has a program of that name: it succeeds, and `&& npm run build` would run where it shouldn't, unqueued)
+        raise UsageError("run: cd belongs in front, as it can't change the folder for what follows: cd %s && loadcap run -- <command>" % (
+            system.command_line(cmd[1:]) or "<folder>"))
+    for what, size, most, words in (("ram", args.ram, args.max_ram, run_wait.memory), ("cpu", args.cpu, args.max_cpu, "{:g}".format)):
+        if most and size and size > most:
+            raise UsageError("run: --%s %s asks for more than --max-%s %s lets the command use" % (what, words(size), what, words(most)))
+    for locked in (run_memory.past_lock("--max-ram", args.max_ram, run_memory.KEY, "GB", args.ram),
+                   run_memory.past_lock("--max-cpu", args.max_cpu, run_memory.CPU_KEY, "cores", args.cpu)):
+        if locked:
+            raise UsageError("run: " + locked)
+    from . import run_cmd
+    run = run_cmd.Run(args, cmd, api)
+    if len(run.limit.slots) > slots_cmd.MOST:
+        raise UsageError("run: at most %d different --slot" % slots_cmd.MOST)
+    code = run.main()
+    if run.memory.rc == -signal.SIGINT:
+        raise KeyboardInterrupt
+    return code
 
 
 def cmd_sizes(args):
@@ -551,17 +327,34 @@ def cmd_sizes(args):
         return 0
     if args.action in ("on", "off"):
         api("PUT", "/settings", {"learn_sizes": args.action == "on"})
+    from . import top
     st = api("GET", "/sizes")
+    folders = top.folders([{"id": i, "cwd": s.get("cwd")} for i, s in enumerate(st["sizes"])])
+    rows = [dict({k: v for k, v in s.items() if k != "cwd"}, folder=folders[i],         # (as much of the folder as `loadcap top` shows)
+                 label=run_wait.plain(s["label"], 200) if s.get("label") else None) for i, s in enumerate(st["sizes"])]
+    if args.json:
+        print(json.dumps({"schema": 1, "on": st["on"], "sizes": rows}, indent=2))
+        return 0
     if not st["on"]:
         print("learning is off: `loadcap run` without --cpu/--ram asks for the usual size of a well-known command, or 2 cores and 2 GB "
               "(`loadcap sizes on` turns it on)")
     elif not st["sizes"]:
         print("nothing learned yet")
     else:
-        for s in st["sizes"]:
-            print("%-20s %3g cores  %5g GB  from %d run%s, last %s ago" % (
-                s["name"] or "?", s["cpu_cores"], s["ram_gb"], s["runs"], "" if s["runs"] == 1 else "s",
-                run_wait.ago(time.time() - s["updated_at"])))
+        shown, before = [], None
+        for s in rows:
+            # (a test command is remembered twice: as it is, and for the same with another filter. Both were written just now)
+            same = dict(s, updated_at=None, similar=None)
+            if before == same and abs(shown[-1]["updated_at"] - s["updated_at"]) < 1:
+                before, shown[-1] = None, dict(s, similar=bool(s.get("similar") and shown[-1].get("similar")))
+            else:
+                before = same
+                shown.append(s)
+        for s in shown:
+            print("%-12s %3g %-5s  %5g GB  %-16s %s%s  (%d run%s, last %s ago%s)" % (
+                s["name"] or "?", s["cpu_cores"], "core" if s["cpu_cores"] == 1 else "cores", s["ram_gb"], s["folder"] or "-",
+                run_wait.plain(s["label"], 60) or "-", ", with any filter" if s.get("similar") else "", s["runs"], "" if s["runs"] == 1 else "s",
+                run_wait.ago(time.time() - s["updated_at"]), ", in an agent's sandbox" if s.get("sandbox") else ""))
     return 0
 
 
@@ -570,20 +363,22 @@ def _awake_state():
     return os.path.join(service.home(), "run", "awake.json")
 
 
-def _read_json(path):
+def _holder():
+    """What keep_awake wrote down, if that holder still runs, else {}."""
     try:
-        with open(path) as f:
-            return json.load(f)
-    except (OSError, ValueError):
+        import psutil
+        with open(_awake_state()) as f:
+            st = json.load(f)
+        return st if st.get("cmd", "caffeinate") in " ".join(psutil.Process(int(st["pid"])).cmdline()) else {}
+    except Exception:
         return {}
 
 
-def _pid_is(pid, name):
+def _end_holder(st):
     try:
-        import psutil
-        return name in " ".join(psutil.Process(int(pid)).cmdline())
-    except Exception:
-        return False
+        os.kill(int(st["pid"]), signal.SIGTERM)
+    except (KeyError, OSError):
+        pass
 
 
 def _inhibitor(seconds=None, pid=None):
@@ -596,85 +391,61 @@ def _inhibitor(seconds=None, pid=None):
     return None
 
 
+def _hold(argv, **kw):
+    """Start the inhibitor. -> (process, the file with its error output). That is an unnamed temporary file, not a pipe: a holder
+    that stays keeps it after loadcap has ended, so a later message can't block it or end it with SIGPIPE."""
+    err = tempfile.TemporaryFile()
+    try:
+        return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, **kw), err
+    except OSError as e:
+        err.close()
+        raise RuntimeError("the machine is not kept awake: %s" % e)
+
+
+def _awake_failed(holder, err):
+    """Why the inhibitor has ended at once, or None. systemd-inhibit can be refused: over SSH it wants an administrator's
+    password by default. (An exit code of 0 is no error: a very short hold may simply be over already.)"""
+    with err:
+        try:
+            rc = holder.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            return None
+        except KeyboardInterrupt:
+            holder.terminate()          # no hold is recorded for it, so none is left running unnamed
+            raise
+        if not rc:
+            return None
+        err.seek(0)
+        name = os.path.basename(holder.args[0])
+        return err.read(8192).decode("utf-8", "replace").strip() or (
+            "%s was ended by signal %d" % (name, -rc) if rc < 0 else "%s exited with code %d" % (name, rc))
+
+
 def keep_awake(minutes):
-    """One shared holder; a longer request replaces it, a shorter one is a no-op."""
-    path = _awake_state()
-    until = time.time() + minutes * 60.0
-    st = _read_json(path)
-    old = st.get("pid")
-    if old and _pid_is(old, st.get("cmd", "caffeinate")) and float(st.get("until", 0)) >= until - 5:
-        return st
+    """One shared holder; a longer request replaces it, a shorter one is a no-op. -> the older hold, when that one stays"""
+    path, old, until = _awake_state(), _holder(), time.time() + minutes * 60.0
+    if old and float(old.get("until", 0)) >= until - 5:
+        return old
     argv = _inhibitor(seconds=max(1, minutes * 60))    # caffeinate takes 0 seconds as "no limit"
     if argv is None:
         raise RuntimeError("no way to keep this machine awake (needs caffeinate or systemd-inhibit)")
-    # systemd-inhibit can be refused (over SSH it wants an administrator's password by default) and then
-    # ends at once with an error: look for half a second, so that is said instead of "kept awake". Its
-    # error output goes to an unnamed temporary file, not a pipe: a holder that stays keeps that file
-    # descriptor after loadcap ends, so a later message cannot block it or end it with SIGPIPE. An exit
-    # code of 0 is no error: a very short hold may simply be over already. Nothing is written and an
-    # older holder is not ended until the new one is known to have started.
-    err = tempfile.TemporaryFile()
-    try:
-        try:
-            p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
-                                 start_new_session=True)
-        except OSError as e:
-            raise RuntimeError("the machine is not kept awake: %s" % e)
-        try:
-            rc = p.wait(timeout=0.5)
-        except subprocess.TimeoutExpired:
-            rc = None
-        except KeyboardInterrupt:
-            p.terminate()       # no hold is recorded for it, so none is left running unnamed
-            raise
-        if rc:
-            err.seek(0)
-            detail = err.read(8192).decode("utf-8", "replace").strip()
-            if not detail:
-                detail = ("%s was ended by signal %d" % (os.path.basename(argv[0]), -rc) if rc < 0
-                          else "%s exited with code %d" % (os.path.basename(argv[0]), rc))
-            raise RuntimeError("the machine is not kept awake: %s" % detail)
-    finally:
-        err.close()
-    st = {"pid": p.pid, "until": until, "since": time.time(), "cmd": os.path.basename(argv[0])}
+    # (nothing is written, and an older holder is not ended, until the new one is known to have started)
+    p, err = _hold(argv, start_new_session=True)
+    why = _awake_failed(p, err)
+    if why:
+        raise RuntimeError("the machine is not kept awake: %s" % why)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".tmp", "w") as f:
-        json.dump(st, f)
+        json.dump({"pid": p.pid, "until": until, "since": time.time(), "cmd": os.path.basename(argv[0])}, f)
     os.replace(path + ".tmp", path)
-    if old and _pid_is(old, "caffeinate") or (old and _pid_is(old, "systemd-inhibit")):
-        try:
-            os.kill(int(old), signal.SIGTERM)
-        except OSError:
-            pass
-    return st
-
-
-def awake_left():
-    st = _read_json(_awake_state())
-    if st.get("pid") and _pid_is(st["pid"], st.get("cmd", "caffeinate")):
-        return max(0.0, float(st.get("until", 0)) - time.time())
-    return 0.0
-
-
-def awake_release():
-    st = _read_json(_awake_state())
-    if st.get("pid") and _pid_is(st["pid"], st.get("cmd", "caffeinate")):
-        try:
-            os.kill(int(st["pid"]), signal.SIGTERM)
-        except OSError:
-            pass
-    try:
-        os.remove(_awake_state())
-    except OSError:
-        pass
+    _end_holder(old)
 
 
 def cmd_awake(args):
     if system.refuse("awake"):
         raise UsageError("awake: " + system.refuse("awake"))
     cmd = args.cmd
-    has_sep = bool(cmd and cmd[0] == "--")
-    if has_sep:
+    if cmd and cmd[0] == "--":
         cmd = cmd[1:]
         if not cmd:
             raise UsageError("awake: missing command after --")
@@ -684,25 +455,38 @@ def cmd_awake(args):
         except ValueError:
             minutes = 0.0
         if 0 < minutes < float("inf"):
-            raise UsageError(
-                "awake: to keep the machine awake for %s minutes: loadcap awake -m %s" % (cmd[0], cmd[0])
-            )
+            raise UsageError("awake: to keep the machine awake for %s minutes: loadcap awake -m %s" % (cmd[0], cmd[0]))
     if cmd:
-        p = subprocess.Popen(cmd)
-        argv = _inhibitor(pid=p.pid)
-        if argv:
-            subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            return shell_rc(p.wait())
+            p = subprocess.Popen(cmd)
+        except OSError as e:
+            from .run_cmd import why_not_started
+            print("loadcap awake: %s" % why_not_started(cmd, e), file=sys.stderr)
+            return 127 if isinstance(e, FileNotFoundError) else 126
+        argv = _inhibitor(pid=p.pid)
+        held = _hold(argv) if argv else None
+        try:
+            try:
+                return system.exit_code(p.wait(0.5))
+            except subprocess.TimeoutExpired:
+                pass
+            why = _awake_failed(*held) if held else "needs caffeinate or systemd-inhibit"
+            if why:
+                print("loadcap awake: the machine is not kept awake: %s" % why, file=sys.stderr, flush=True)
+            return system.exit_code(p.wait())
         except KeyboardInterrupt:
             p.send_signal(signal.SIGINT)
-            return shell_rc(p.wait())
+            return system.exit_code(p.wait())
     if args.off:
-        awake_release()
+        _end_holder(_holder())
+        try:
+            os.remove(_awake_state())
+        except OSError:
+            pass
         print("keep-awake released")
         return 0
     if args.status:
-        left = awake_left()
+        left = max(0.0, float(_holder().get("until", 0)) - time.time())
         print("keep-awake: %s" % ("%.0f min left" % (left / 60) if left else "off"))
         return 0
     hold = keep_awake(args.minutes)
@@ -717,15 +501,24 @@ def cmd_awake(args):
 
 
 # ------------------------------------------------------------------------------------------ leftovers
-def _job_pids():
-    """The processes of loadcap's running jobs, if a coordinator runs. (It is not needed, and not started for this.)"""
+def _open_jobs():
+    """loadcap's jobs that are not over, if a coordinator runs. (It is not needed, and not started for this.)"""
     try:
         if not service.healthy(timeout=1):
-            return set()
-        jobs = [j for j in (api("GET", "/state", timeout=3).get("jobs") or []) if j.get("state") != "finished"]
+            return []
+        return [j for j in (api("GET", "/state", timeout=3).get("jobs") or []) if j.get("state") != "finished"]
     except (OSError, http.client.HTTPException, ValueError):
-        return set()
-    return {j[k] for j in jobs for k in ("pid", "launch_pgid") if j.get(k)}
+        return []
+
+
+def _job_pids():
+    """The processes of loadcap's running jobs."""
+    return {j[k] for j in _open_jobs() for k in ("pid", "launch_pgid") if j.get(k)}
+
+
+def cmd_disk(args):
+    from . import disk_cmd
+    return disk_cmd.main(args, api)
 
 
 def cmd_leftovers(args):
@@ -734,13 +527,28 @@ def cmd_leftovers(args):
     if args.yes and args.stop is None:
         raise UsageError("leftovers: --yes goes with --stop")
     from . import leftovers
-    return leftovers.main(args, _job_pids)
+    return leftovers.main(args, _job_pids, lambda: [j for j in _open_jobs() if j.get("unwaited")])
 
 
 # -------------------------------------------------------------------------------- service and install
 def cmd_mcp(_args):
     from . import mcp_server
     return mcp_server.main()
+
+
+def cmd_hook(args):
+    """For the agents whose hook file calls loadcap; Codex, Claude Code and Gemini CLI start theirs themselves."""
+    if system.refuse("hook_command"):
+        raise UsageError("hook: " + system.refuse("hook_command"))
+    other_agents = shims.other_agents()
+    if args.file or args.write:
+        if args.write:
+            return other_agents.write(args.agent)
+        sys.stdout.write(other_agents.text(args.agent))
+        return 0
+    if sys.stdin is not None and sys.stdin.isatty():
+        raise UsageError("hook %s: %s starts this by itself. To set it up: loadcap hook %s --write" % ((args.agent,) * 3))
+    return other_agents.main(args.agent)
 
 
 def cmd_serve(_args):
@@ -750,17 +558,11 @@ def cmd_serve(_args):
 
 
 def cmd_start(_args):
-    if not service.start(wait=30):
-        return 1
-    from . import doctor
-    old = doctor._server_version()
-    if old and old != __version__:      # (it was running already: an upgrade does not replace it)
-        print("  But loadcap %s is still running, and %s is installed. To switch: %s" % (old, __version__, service.how_to_restart()))
-    return 0
+    return 0 if service.start(wait=30) else 1
 
 
 def cmd_shutdown(_args):
-    return 0 if service.stop() else 1
+    return 0 if service.stay_off() else 1
 
 
 def cmd_install(args):
@@ -770,7 +572,11 @@ def cmd_install(args):
 
 def cmd_uninstall(args):
     from . import install
-    return 0 if install.uninstall(purge=args.purge) else 1
+    ok = install.uninstall(purge=args.purge)
+    from . import init_asks, report
+    if ok and init_asks.person_reads():
+        print("If loadcap wasn't for you, the reason helps: %s (public)" % report.TELL)
+    return 0 if ok else 1
 
 
 def cmd_doctor(args):
@@ -778,20 +584,12 @@ def cmd_doctor(args):
     return doctor.run(quick=args.quick)
 
 
-def _agent_names(args, default_all=False):
-    from . import agents
-    names = [n for n in agents.TARGETS if getattr(args, n, False)]
-    if args.all or (default_all and not names):
-        names = list(agents.TARGETS)
-    return names
-
-
 def cmd_agents(args):
     from . import agents
     if args.action == "show":
         print(agents.block())
         return 0
-    names = _agent_names(args)
+    names = [n for n in agents.TARGETS if args.all or getattr(args, n)]
     if not names and not args.cursor:
         print("pick at least one: --codex --claude --gemini --cursor DIR, or --all", file=sys.stderr)
         found = agents.detected()
@@ -807,14 +605,13 @@ def cmd_agents(args):
         return _agent_hooks(names, "install") if args.hooks else 0
     if not args.hooks:          # with --hooks: only the hooks go, the rules stay
         agents.uninstall(names, cursor_dir=args.cursor)
+        for line in filter(None, (shims.left(), args.all and shims.other_agents().left())):
+            print(line)
     return _agent_hooks(names, "uninstall", quiet=not args.hooks)
 
 
 def _agent_hooks(names, action, quiet=False):
     from . import agent_hooks
-    if action == "install" and system.refuse("hooks"):
-        print("hooks not installed: " + system.refuse("hooks"), file=sys.stderr)
-        return 1
     rc, done = 0, []
     for n in names:
         if n not in agent_hooks.AGENTS:
@@ -833,8 +630,14 @@ def _agent_hooks(names, action, quiet=False):
             print("%s: hook not changed: %s" % (n, e), file=sys.stderr)
             rc = 1
     if "codex" in done:
-        print("codex: the next time you start Codex it asks to review the hook: trust it (also under /hooks). Until then Codex skips it.\n"
-              "  In Codex's default sandbox, commands queue only while the coordinator runs: loadcap start (after an upgrade, first\n"
+        from . import check
+        trust = check.codex_trust_now()
+        if trust == "off":
+            print("codex: the hook is switched off in Codex (/hooks, or [features] in its config.toml)")
+        elif trust != "trusted":        # (a hook that has not changed is still trusted)
+            print("codex: the next time you start Codex it asks to review the hook: trust it (also under /hooks,\n"
+                  "  or in the desktop app: Settings > Hooks). Until then Codex skips it.")
+        print("codex: in Codex's default sandbox, commands queue only while the coordinator runs: loadcap start (after an upgrade, first\n"
               "  loadcap shutdown)")
     if "claude" in done:
         print("claude: the hook works in new sessions; /hooks lists it")
@@ -846,7 +649,7 @@ def _impossible(names, hooks):
     setup would be hard to repair."""
     from . import agent_hooks, agents
     stuck = [agents.obstacle(n) for n in names]
-    if hooks and not system.refuse("hooks"):        # (_agent_hooks says that)
+    if hooks:
         stuck += [agent_hooks.obstacle(n) for n in names if n in agent_hooks.AGENTS]
     stuck = [why for why in stuck if why]
     if stuck:
@@ -857,7 +660,7 @@ def _impossible(names, hooks):
 
 
 def cmd_init(args):
-    from . import agents, install
+    from . import agent_hooks, agents, install
     if args.hooks and not args.agents:
         raise UsageError("init: --hooks needs --agents, for example: loadcap init --agents codex,claude --hooks")
     names, hooks = [], args.hooks
@@ -871,13 +674,14 @@ def cmd_init(args):
     t0 = time.time()
     print("loadcap %s: setting up (no root needed)\n" % __version__)
     ok = install.install(load=not args.no_load, helpers=not args.no_helpers)
+    agent_hooks.renew()
     print("")
-    found = agents.detected()
+    from . import init_asks
+    found = init_asks.new_agents()
     if args.agents:
         if _impossible(names, hooks):
             return 1
     elif ok and not args.no_load:
-        from . import init_asks
         asked = time.time()
         names = init_asks.ask()
         hooks, t0 = bool(names), t0 + time.time() - asked       # (the time to think is not ours)
@@ -886,11 +690,11 @@ def cmd_init(args):
         if hooks and _agent_hooks(names, "install"):
             print("\nThe agents' hook is not set up: see above. loadcap itself is.", file=sys.stderr)
             return 1
-    elif ok:
+    elif ok and (found or not agents.detected()):       # (else all that are here have it)
         print("Agents use loadcap when their instructions say so. To add a short block of rules (`loadcap agents show`")
         print("prints it; a backup of each file is written first):")
         print("  loadcap agents install " + (" ".join("--" + n for n in found) or "--codex   # or --claude, --gemini"))
-        if not system.refuse("hooks") and (not found or {"codex", "claude"} & set(found)):
+        if not found or {"codex", "claude"} & set(found):
             print("Add --hooks to also wrap heavy commands automatically (Codex CLI, Claude Code).")
             print("Or all in one step: loadcap init --agents %s --hooks" % (",".join(found) or "codex"))
         print("Cursor (per project): loadcap agents install --cursor .")
@@ -912,63 +716,69 @@ def cmd_init(args):
 
 
 # ----------------------------------------------------------------------------------------------- main
-_MEMORY_UNITS = (("gb", 1.0), ("mb", 1.0 / 1024), ("g", 1.0), ("m", 1.0 / 1024))
-_MEMORY_OPTIONS = ("--ram", "--approx-ram", "--vram")
-
-
 def _parse_memory_gb(text):
-    raw = text.strip().lower()
-    scale = 1.0
-    for suffix, factor in _MEMORY_UNITS:
-        if raw.endswith(suffix):
-            raw = raw[:-len(suffix)].strip()
-            scale = factor
-            break
-    value = float(raw) * scale
-    if not 0 <= value < float("inf"):
+    """4, 4G and 4GB are GB; 512M and 512MB are MB. ValueError for anything else."""
+    m = re.fullmatch(r"(.*?)\s*(gb?|mb?)?", text.strip().lower(), re.S)
+    value = float(m.group(1)) / (1024 if (m.group(2) or "g")[0] == "m" else 1)
+    if not 0 <= value < math.inf:
         raise ValueError("not finite non-negative")
     return value
 
 
-def _gigabytes(text):
-    try:
-        return _parse_memory_gb(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(
-            "expected a number of GB, for example 4 or 512M, or 0 for no limit (got %s)" % text)
-
-
-def _non_negative_finite(option):
-    """Return an argparse type for a finite, non-negative resource value."""
-    is_memory = option in _MEMORY_OPTIONS
-
-    def parse(text):
-        if is_memory:
-            try:
-                return _parse_memory_gb(text)
-            except ValueError:
-                raise argparse.ArgumentTypeError(
-                    "expected a number of GB for %s, for example 4 or 512M (got %s)" % (option, text))
+def _number(expected, parse=float, zero=True):
+    """An argparse type: a finite number from 0 on, or above 0. expected: what is said about anything else."""
+    def of(text):
         try:
-            value = float(text)
+            value = parse(text)
         except ValueError:
-            raise argparse.ArgumentTypeError(
-                "expected a finite non-negative number for %s (got %s)" % (option, text))
-        if value < 0 or value != value or value == float("inf"):
-            raise argparse.ArgumentTypeError(
-                "expected a finite non-negative number for %s (got %s)" % (option, text))
+            value = -1.0
+        if not 0 <= value < math.inf or not (value or zero):
+            raise argparse.ArgumentTypeError("%s (got %s)" % (expected, text))
         return value
-    return parse
+    return of
 
 
-def _minutes(text):
-    try:
-        minutes = float(text)
-    except ValueError:
-        minutes = 0.0
-    if not 0 < minutes < float("inf"):
-        raise argparse.ArgumentTypeError("expected a number of minutes above 0 (got %s)" % text)
-    return minutes
+_seconds = _number("expected a number of seconds above 0", zero=False)
+
+
+def _amount(option):
+    return _number("expected a number of %s for %s, for example 4" % ("minutes" if option == "--est" else "cores", option))
+
+
+def _gigabytes(option):
+    return _number("expected a number of GB for %s, for example 4 or 512M" % option, _parse_memory_gb)
+
+
+def _max_cpu(text):
+    cores = _amount("--max-cpu")(text)
+    if 0 < cores < run_limits.LEAST:
+        raise argparse.ArgumentTypeError("expected at least %g cores, or 0 for no limit (got %s)" % (run_limits.LEAST, text))
+    return cores
+
+
+NEED_A_JOB = ("pause", "resume", "stop", "cancel")
+
+
+def _job_id(text):
+    if not run_limits.JOB.match(text.strip()):
+        raise argparse.ArgumentTypeError("expected the id of a job, as `loadcap status` shows it (got %r)" % text)
+    return text.strip()
+
+
+# `loadcap --help`: (heading, its commands); the others stand under "More", between the second and the third
+GROUPS = [("Every day", ("run", "status", "top", "limits", "pause", "resume", "stop", "cancel", "doctor")),
+          ("Set up", ("init", "agents", "hook", "shims", "start", "shutdown", "uninstall")),
+          ("Started by programs", ("mcp", "serve"))]
+
+
+def _help(p, words):
+    """words: {command: what it does}, in the order of the parser."""
+    named = {c for _, cs in GROUPS for c in cs}
+    groups = GROUPS[:2] + [("More", [c for c in words if c not in named])] + GROUPS[2:]
+    wide = max(len(c) for c in words)
+    return "\n".join([p.format_usage(), p.description] + ["\n%s:\n%s" % (
+        title, "\n".join("  %-*s  %s" % (wide, c, words[c]) for c in cs)) for title, cs in groups]
+        + ["\nThe options of a command: loadcap <command> --help\n"])
 
 
 def build_parser():
@@ -979,92 +789,159 @@ def build_parser():
     sub.required = True
 
     r = sub.add_parser("run", help="wait for CPU and RAM, then run a command",
+                       usage="loadcap run [--cpu CORES] [--ram GB] [--max-cpu CORES] [--max-ram GB]\n"
+                             "                   [--slot NAME] [--max-wait TIME] [--priority 1|2|3]\n"
+                             "                   [--label TEXT] [...] -- <command>",
                        description="Queue a command using estimated CPU and RAM. The command can exceed these "
-                                   "estimates (--max-ram ends it then). If the coordinator is unavailable, the "
-                                   "command runs directly (with --strict, not at all).",
-                       epilog="Example: loadcap run --cpu 2 --ram 4 -- npm run build")
-    r.add_argument("--cpu", type=_non_negative_finite("--cpu"), default=None,
-                   help="estimated CPU cores (default: past runs, else usual for the command, else 2)")
-    r.add_argument("--ram", type=_non_negative_finite("--ram"), default=None,
-                   help="estimated peak RAM in GB (default: past runs, else usual for the command, else 2)")
-    r.add_argument("--max-ram", type=_gigabytes, default=None, metavar="GB",
+                                   "estimates (--max-cpu and --max-ram are limits). If the coordinator is unavailable, the "
+                                   "command runs directly. It does not start at all with --strict, --slot or --disk, or with a "
+                                   "--max-cpu that only the coordinator can hold.",
+                       epilog="0 means none. --cpu 0 and --ram 0 ask for nothing: leave them out to let loadcap choose. --max-cpu 0, "
+                              "--max-ram 0 and --max-wait 0 set no limit. --disk 0 needs no free space. "
+                              "Example: loadcap run --cpu 2 --ram 4 -- npm run build")
+    rare = r.add_argument_group("rarely needed")
+    r.add_argument("--cpu", type=_amount("--cpu"), default=None, metavar="CORES",
+                   help="estimated CPU cores (default: the project's .loadcap.json, else past runs, else usual for the command, else 2)")
+    r.add_argument("--ram", type=_gigabytes("--ram"), default=None, metavar="GB",
+                   help="estimated peak RAM in GB (default: as for --cpu)")
+    r.add_argument("--max-cpu", type=_max_cpu, default=None, metavar="CORES",
+                   help="hold the command and everything it started to this average CPU use, by pausing it for moments; exact only "
+                        "where the system does it (Linux with systemd, Windows) (default: %s in config.json, "
+                        "else none)" % run_limits.KEY)
+    r.add_argument("--max-ram", type=_number("expected a number of GB, for example 4 or 512M, or 0 for no limit", _parse_memory_gb),
+                   default=None, metavar="GB",
                    help="end the command and everything it started when they use more than this, with exit code %d "
-                        "(0: no limit; default: %s in config.json, else none)" % (run_memory.EXIT, run_memory.KEY))
-    # estimates (the agents' hook): a size learned from earlier runs is better, and they are cut to fit
-    r.add_argument("--approx-cpu", type=_non_negative_finite("--approx-cpu"), default=None, help=argparse.SUPPRESS)
-    r.add_argument("--approx-ram", type=_non_negative_finite("--approx-ram"), default=None, metavar="GB",
-                   help="like --ram, for a guess: past runs count more, and it is cut to what fits")
-    r.add_argument("--no-worker-limits", action="store_true",
-                   help="don't tell cargo, go, cmake and pytest-xdist to start about --cpu workers "
-                        "(always off: LOADCAP_WORKER_LIMITS=0)")
-    run_max_wait.add_options(r)
-    r.add_argument("--gpu", action="store_true", help="the command uses the GPU")
-    r.add_argument("--vram", type=_non_negative_finite("--vram"), default=0.0, help="GPU memory in GB")
-    r.add_argument("--est", type=_non_negative_finite("--est"), default=10.0, help="expected minutes (default 10)")
+                        "(default: %s in config.json, else none)" % (run_memory.EXIT, run_memory.KEY))
+    # estimates (the agents' hook up to 0.5.0): a size learned from earlier runs is better, and they are cut to fit
+    rare.add_argument("--approx-cpu", type=_amount("--approx-cpu"), default=None, help=argparse.SUPPRESS)
+    rare.add_argument("--approx-ram", type=_gigabytes("--approx-ram"), default=None, metavar="GB",
+                      help="like --ram, for a guess: past runs count more, and it is cut to what fits")
+    rare.add_argument("--no-worker-limits", action="store_true",
+                      help="don't tell cargo, go, cmake, pytest-xdist and others to start about --cpu workers "
+                           "(always off: LOADCAP_WORKER_LIMITS=0)")
+    slots_cmd.add_option(r)
+    run_max_wait.add_options(r, rare)
+    rare.add_argument("--gpu", action="store_true", help="the command uses the GPU")
+    rare.add_argument("--vram", type=_gigabytes("--vram"), default=0.0, metavar="GB", help="GPU memory it needs")
+    rare.add_argument("--disk", type=_gigabytes("--disk"), default=None, metavar="GB",
+                      help="wait until this much disk space is free on the volume of this folder, next to what running jobs asked "
+                           "for. A check before the command starts, not a limit on what it writes. Can't be checked: exit code %d"
+                           % run_max_wait.EX_NO_QUEUE)
+    rare.add_argument("--est", type=_amount("--est"), default=10.0, metavar="MINUTES", help="expected minutes (default 10)")
+
     r.add_argument("--priority", type=int, default=2, choices=(1, 2, 3),
                    help="1 = someone is waiting, 2 = normal, 3 = background")
-    r.add_argument("--label", default="", help="what this is, shown on the dashboard")
-    r.add_argument("--name", default="", help="session name, when no session is given")
-    r.add_argument("--session", default="", help="existing session id (default: $LOADCAP_SESSION_ID)")
-    r.add_argument("--tab", default=None, help=argparse.SUPPRESS)
-    r.add_argument("-q", "--quiet", action="store_true", help="don't say which sizes were chosen, or why the job waits")
-    r.add_argument("cmd", nargs=argparse.REMAINDER, help="the command, after --")
+    r.add_argument("--label", default="", metavar="TEXT", help="what this is, shown on the dashboard")
+    rare.add_argument("--name", default="", help="session name, when no session is given")
+    rare.add_argument("--session", default="", help="existing session id (default: $LOADCAP_SESSION_ID)")
+    rare.add_argument("--tab", default=None, help=argparse.SUPPRESS)
+    rare.add_argument("-q", "--quiet", action="store_true", help="don't say which sizes were chosen, or why the job waits")
+    r.add_argument("cmd", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     r.set_defaults(fn=cmd_run)
 
-    s = sub.add_parser("status", help="machine, caps and active jobs")
-    s.add_argument("--json", action="store_true", help="print the jobs and their places in the queue as JSON, for other tools")
+    s = sub.add_parser("status", help="the machine, and the jobs that run and wait")
+    how = s.add_mutually_exclusive_group()
+    how.add_argument("--json", action="store_true", help="print the jobs and their places in the queue as JSON, for other tools")
+    how.add_argument("--line", action="store_true", help="print one short line, for a status bar or a shell prompt")
     s.set_defaults(fn=cmd_status)
 
-    sz = sub.add_parser("sizes", help="sizes learned from earlier runs: show or forget them, switch learning off or on")
+    tp = sub.add_parser("top", help="the same live, with keys to pause, stop and reorder",
+                        description="Shows the machine, the running and the waiting jobs, live. Keys: arrows choose a job. p pauses or "
+                                    "resumes one that runs. s stops a job (a training can go on later from its last save), c cancels it "
+                                    "for good; both ask first. + raises its priority, - lowers it. q quits. "
+                                    "Without a terminal it prints once.")
+    tp.add_argument("--once", action="store_true", help="print it once, without colours, for agents and scripts")
+    tp.set_defaults(fn=cmd_top)
+
+    rp = sub.add_parser("report", help="the last days: long waits, bad ends, wrong sizes",
+                        description="Covers what was asked for through loadcap in the last 7 days (--days). What a command used comes from its "
+                                    "remembered runs, which can be older.")
+    rp.add_argument("--days", type=int, default=7, metavar="N", help="how many days back, 1 to 60 (default 7)")
+    rp.add_argument("--json", action="store_true", help="print JSON, for scripts")
+    rp.set_defaults(fn=cmd_report)
+
+    sz = sub.add_parser("sizes", help="sizes learned from earlier runs: show or forget them",
+                        description="Sizes learned from earlier runs: show or forget them, switch learning off or on.")
     sz.add_argument("action", nargs="?", default="show", choices=("show", "forget", "off", "on"))
+    sz.add_argument("--json", action="store_true", help="print what was learned as JSON, for other tools")
     sz.set_defaults(fn=cmd_sizes)
 
-    c = sub.add_parser("cap", help="live CPU cap for loadcap jobs (10-95, or off)")
-    c.add_argument("value")
+    slots_cmd.add_parser(sub, lambda a: slots_cmd.main(a, api))
+
+    pr = sub.add_parser("project", help="what the commands of this project need (.loadcap.json)",
+                        usage=project_file.USAGE,
+                        description="check: is .loadcap.json right, and how do its numbers compare with what was measured here. init: "
+                                    "write a first one from what was measured. trust: agree to its limits and \"never\". "
+                                    "-- <command>: which sizes this command would get and where they are from; it is not run.")
+    pr.add_argument("words", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    pr.set_defaults(fn=lambda a: project_file.main(api, a.words))
+
+    c = sub.add_parser("cap", help="live CPU target: slow the jobs that run (10-95, or off)")
+    c.add_argument("value", nargs="?", help="percent of the whole computer from 10 to 95, or off; without it: what is set, and what it does now")
+    c.add_argument("--jobs-only", action="store_true", help=limits_cmd.JOBS_ONLY)
     c.set_defaults(fn=cmd_cap)
 
-    f = sub.add_parser("fan", help="fan limit: quiet | balanced | full | RPM (needs fan readings)")
-    f.add_argument("value")
+    limits_cmd.add_parser(sub, _parse_memory_gb, lambda *a: api(*a))
+
+    f = sub.add_parser("fan", help="slow the jobs until the fans are quieter",
+                       description="Slows the jobs until the fans are quieter. Needs fan readings.")
+    f.add_argument("value", nargs="?", help="quiet, balanced, a speed in RPM, or full for no limit; without it: what is set, and what it does now")
     f.set_defaults(fn=cmd_fan)
 
-    for act, helptext in (("pause", "pause a job"), ("resume", "resume a job"),
-                          ("stop", "stop a job and free its memory"),
-                          ("cancel", "end a job and drop it from the list (stops it first if it still runs)"),
-                          ("stop-after-save", "stop a training job right after its next checkpoint")):
-        sp = sub.add_parser(act, help=helptext)
-        sp.add_argument("job_id")
+    for act, helptext, more in (("pause", "pause a job", None), ("resume", "resume a job", None),
+                                ("stop", "end a job; a training can go on later from its last save",
+                                 "Ends a job and frees its memory. A training can go on later from its last save."),
+                                ("cancel", "end a job and drop it from the list",
+                                 "Drops a job from the list, and stops it first if it still runs."),
+                                ("stop-after-save", "stop a training right after its next checkpoint", None)):
+        sp = sub.add_parser(act, help=helptext, description=more)
+        sp.add_argument("job_id", type=_job_id, help="as `loadcap status` shows it")
         sp.add_argument("--json", action="store_true", help="print the coordinator's raw answer")
         sp.set_defaults(fn=lambda a, _act=act: cmd_job_action(_act, a.job_id, a.json))
 
-    lo = sub.add_parser("leftovers", help="what coding agents left running (dev servers, browsers, test runs), and end it",
-                        description="Lists dev servers, headless browsers, test runs, type checkers and MCP servers whose parent has "
-                                    "ended, with the evidence. Listing changes nothing. It works without the coordinator.")
+    py = sub.add_parser("priority", help="who is next in the queue: 1 (first), 2 or 3 (last)",
+                        description="Changes the priority of a job, and of the jobs started with the same --session. A running job keeps running.")
+    py.add_argument("job_id", type=_job_id, help="as `loadcap status` shows it")
+    py.add_argument("priority", type=int, choices=(1, 2, 3))
+    py.set_defaults(fn=cmd_priority)
+
+    dk = sub.add_parser("disk", help="free disk space, and the build folders that take most",
+                        description="Shows the free space, and what takes most where loadcap jobs ran lately: worktrees, temporary "
+                                    "copies and build folders (target, node_modules, .next, ...). It deletes nothing.")
+    dk.add_argument("--seconds", type=_seconds, default=20.0, metavar="N", help="look for at most this long (default 20)")
+    dk.set_defaults(fn=cmd_disk)
+
+    lo = sub.add_parser("leftovers", help="what coding agents left running, and end it",
+                        description="Lists dev servers, headless browsers, test runs, type checkers, MCP servers and build helpers "
+                                    "whose parent has ended, with the evidence, and test runs that something starts again. "
+                                    "Listing changes nothing. It works without the coordinator.")
     lo.add_argument("--stop", nargs="*", metavar="ID", default=None,
                     help="end these; without an id, all that are certainly left over (never a \"maybe\"). Asks first")
     lo.add_argument("--yes", "-y", action="store_true", help="with --stop: don't ask")
     lo.add_argument("--json", action="store_true", help="print JSON, for scripts")
     lo.set_defaults(fn=cmd_leftovers)
 
-    aw = sub.add_parser("awake", help="keep the machine from idle-sleeping")
-    aw.add_argument("--minutes", "-m", type=_minutes, default=60.0, help="how long (default 60)")
+    aw = sub.add_parser("awake", help="keep the computer from going to sleep by itself")
+    aw.add_argument("--minutes", "-m", type=_number("expected a number of minutes above 0", zero=False), default=60.0, help="how long (default 60)")
     aw.add_argument("--off", action="store_true", help="release the hold now")
     aw.add_argument("--status", action="store_true", help="show minutes left")
     aw.add_argument("cmd", nargs=argparse.REMAINDER, help="optional: -- <command> keeps awake while it runs")
     aw.set_defaults(fn=cmd_awake)
 
-    i = sub.add_parser("init", help="install the login service and optionally add agent rules")
+    i = sub.add_parser("init", help="start loadcap at login, and set up your agents")
     i.add_argument("--agents", default="", help="comma list (codex,claude,gemini or all) to install rules for")
     i.add_argument("--hooks", action="store_true", help="with --agents: also install the Codex / Claude Code hook")
-    i.add_argument("--no-load", action="store_true", help="write the service file but don't start it")
+    i.add_argument("--no-load", action="store_true", help="set up the start at login (on Linux without turning it on), but don't start loadcap now")
     i.add_argument("--no-helpers", action="store_true", help="don't compile the macOS helpers")
     i.set_defaults(fn=cmd_init)
 
-    ins = sub.add_parser("install", help="create ~/.loadcap, build the macOS helpers, install the service")
-    ins.add_argument("--no-load", action="store_true", help="write the service file but don't start it")
+    ins = sub.add_parser("install", help="only the first part of init: folder, helpers, service",
+                         description="Creates ~/.loadcap, builds the macOS helpers and installs the service.")
+    ins.add_argument("--no-load", action="store_true", help="set up the start at login (on Linux without turning it on), but don't start loadcap now")
     ins.add_argument("--no-helpers", action="store_true", help="don't compile the macOS helpers")
     ins.set_defaults(fn=cmd_install)
 
-    un = sub.add_parser("uninstall", help="remove the service (keeps data unless --purge)")
+    un = sub.add_parser("uninstall", help="remove the service; your data stays without --purge")
     un.add_argument("--purge", action="store_true", help="also delete the loadcap home folder")
     un.set_defaults(fn=cmd_uninstall)
 
@@ -1074,7 +951,7 @@ def build_parser():
     d.add_argument("--quick", action="store_true", help="without the two test jobs (for scripts and bug reports)")
     d.set_defaults(fn=cmd_doctor)
 
-    ag = sub.add_parser("agents", help="add/remove loadcap rules in agent instruction files")
+    ag = sub.add_parser("agents", help="rules and hooks for Codex, Claude Code, Gemini, Cursor")
     ag.add_argument("action", choices=("install", "uninstall", "show"))
     for n, what in (("codex", "~/.codex/AGENTS.md"), ("claude", "~/.claude/CLAUDE.md and the skill"),
                     ("gemini", "~/.gemini/GEMINI.md")):
@@ -1086,50 +963,68 @@ def build_parser():
     ag.add_argument("--no-skill", action="store_true", help="with --claude: don't install the skill folder")
     ag.set_defaults(fn=cmd_agents)
 
-    sub.add_parser("mcp", help="stdio MCP server (tools for agents; see docs/agent-integration.md)").set_defaults(fn=cmd_mcp)
-    sub.add_parser("start", help="start the coordinator without installing a service").set_defaults(fn=cmd_start)
-    sub.add_parser("shutdown", help="stop the coordinator").set_defaults(fn=cmd_shutdown)
-    sub.add_parser("serve", help="run the coordinator in the foreground").set_defaults(fn=cmd_serve)
+    h = sub.add_parser("hook", help="the hook for other agents, such as Cline and opencode",
+                       description="For other agents (Cline, opencode, ...): put heavy commands behind `loadcap run`. See docs/works-with.md")
+    h.add_argument("agent", choices=("antigravity", "cline", "copilot", "cursor", "kilo", "opencode", "qwen"))
+    what = h.add_mutually_exclusive_group()
+    what.add_argument("--write", action="store_true", help="save the file that the agent needs in its place; never over another file")
+    what.add_argument("--file", action="store_true", help="print that file; installs nothing")
+    h.set_defaults(fn=cmd_hook)
+
+    shims.add_parser(sub)
+
+    sub.add_parser("mcp", help="MCP server with tools for agents (stdio)").set_defaults(fn=cmd_mcp)
+    sub.add_parser("start", help="start loadcap now, without a service").set_defaults(fn=cmd_start)
+    sub.add_parser("shutdown", help="stop loadcap; the next `loadcap run` starts it again").set_defaults(fn=cmd_shutdown)
+    sub.add_parser("serve", help="the coordinator itself, in the foreground").set_defaults(fn=cmd_serve)
+    for a in sub._get_subactions():
+        c = sub.choices[a.dest]
+        c.description = c.description or a.help[0].upper() + a.help[1:] + "."
+    p.commands = sub.choices
+    p.format_help = lambda: _help(p, {a.dest: a.help for a in sub._get_subactions()})
     return p
-
-
-def http_error_text(e):
-    """The coordinator's own words for an HTTP error ({"error": ...}), else the status and body."""
-    raw = e.read().decode("utf-8", "replace")
-    try:
-        doc = json.loads(raw)
-    except ValueError:
-        doc = None
-    if isinstance(doc, dict):
-        msg = doc.get("error") or doc.get("detail")
-        if isinstance(msg, str) and msg:
-            return msg
-    return "HTTP %s: %s" % (e.code, raw.strip()[:300] or e.reason)
 
 
 def connection_error_text(e):
     """What to do about a request that failed. (Other OSErrors, such as a file's, keep their own words.)"""
     if (isinstance(e, (urllib.error.URLError, http.client.HTTPException, ValueError, ConnectionError, socket.timeout))
             and service.port_busy() and not service.healthy()):
-        return service.port_taken()
+        return service.no_answer()
     if isinstance(e, urllib.error.HTTPError):
-        return http_error_text(e)
+        return run_retry.http_error_text(e)
     if isinstance(e, urllib.error.URLError):
         if service.sandboxed():
             return ("cannot reach the coordinator at %s from inside this agent's sandbox, which blocks 127.0.0.1: only "
-                    "`loadcap run` and `loadcap status` work in here: %s" % (base_url(), service.SANDBOX_DOC))
-        return "cannot reach the coordinator at %s (%s); start it with `loadcap start`" % (base_url(), e.reason)
+                    "`loadcap run`, `loadcap status` and `loadcap limits` (without options) work in here: %s" % (service.url(), service.SANDBOX_DOC))
+        # (what to do comes first: `loadcap top` has one line for it)
+        return "cannot reach the coordinator: start it with `loadcap start` (%s: %s)" % (service.url(), e.reason)
     return str(e)
 
 
 def main(argv=None):
     system.prepare_output()
     parser = build_parser()
-    if not (sys.argv[1:] if argv is None else argv):
+    given = sys.argv[1:] if argv is None else argv
+    if not given:
         parser.print_help(sys.stderr)
         sys.exit(2)
-    args = parser.parse_args(argv)
+    if given[0] == "help":          # (`loadcap help run`, as with git and brew)
+        argv = given = [c for c in given[1:2] if c in parser.commands] + ["--help"]
+    if len(given) == 1 and given[0] in NEED_A_JOB:
+        print("loadcap %s: which job? `loadcap status` shows them with their ids, then: loadcap %s ID%s" % (
+            given[0], given[0], ". To stop loadcap itself: loadcap shutdown" if given[0] == "stop" else ""), file=sys.stderr)
+        sys.exit(2)
+    if not given[0].startswith("-") and given[0] not in parser.commands:       # (`loadcap npm test`: `run` is easily forgotten)
+        near = [c for c in parser.commands if given[0] + "s" == c or given[0] == c + "s"]       # (`loadcap limit 50%`)
+        print("loadcap: %s is not one of its commands: %sloadcap --help lists them. To put a command into the queue: loadcap run -- %s" % (
+            run_wait.plain(given[0], 100), "did you mean `loadcap %s`? " % near[0] if near else "", run_wait.plain(system.command_line(given), 300)), file=sys.stderr)
+        sys.exit(2)
+    args, unknown = parser.parse_known_args(argv)
+    if unknown:             # (parse_args would show the usage of `loadcap` alone, without the options of the command)
+        parser.commands[args.sub].error("unrecognized arguments: %s" % " ".join(unknown))
     try:
+        if args.fn is cmd_run:
+            sys.stderr = _Extras(sys.stderr)
         service.port()          # (a bad LOADCAP_PORT is said before anything is done)
         service.url()
         sys.exit(args.fn(args))
@@ -1137,9 +1032,11 @@ def main(argv=None):
         print("loadcap %s" % e, file=sys.stderr)
         sys.exit(2)
     except (OSError, http.client.HTTPException, json.JSONDecodeError) as e:     # (OSError: urllib's errors too)
-        print("loadcap: %s" % connection_error_text(e), file=sys.stderr)
+        gone = isinstance(e, FileNotFoundError) and e.filename is None     # (from os.getcwd())
+        print("loadcap: %s" % ("the current folder has been deleted: cd to another one" if gone else connection_error_text(e)), file=sys.stderr)
         sys.exit(1)
     except KeyboardInterrupt:
+        system.end_by_ctrl_c()
         sys.exit(130)
     except Exception as e:
         print("loadcap: %s" % e, file=sys.stderr)

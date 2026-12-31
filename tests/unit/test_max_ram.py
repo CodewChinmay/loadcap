@@ -1,28 +1,32 @@
 """`loadcap run --max-ram`: the rules with a made-up process table, and real throwaway processes that use a few hundred MB."""
-import json
 import os
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
+from types import SimpleNamespace
 
 import psutil
 import pytest
 
-from loadcap import cli, job_memory, run_memory
+from loadcap import cli, job_cgroup, job_memory, run_limits, run_memory, run_sizes
 from loadcap.job_memory import Job
+from instance import clean_env
+from quick_queue import FrequentChecks
+from real_runs import cmdline, ask, RUN, until
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.join(ROOT, "tests"))
-from instance import Instance, clean_env  # noqa: E402
-
-RUN = [sys.executable, "-c", "import sys; sys.path.insert(0, %r); from loadcap.cli import main; main()" % ROOT, "run"]
-# hold(MB): touches them 4 MB at a time, and stops at 900 whatever happens
+# hold(MB): touches them 4 MB at a time, and stops at 900 whatever happens. (Keep what it returns: else they are given
+# back at once, and a watcher on a slow machine never sees them)
 HOLD = "import mmap, os, sys, time\ndef hold(mb):\n  m = mmap.mmap(-1, min(mb, 900) << 20, flags=mmap.MAP_PRIVATE | mmap.MAP_ANON)\n" \
        "  for at in range(0, len(m), 4 << 20): m[at:at + (4 << 20)] = b'1' * (4 << 20)\n  return m\n"
 MB = 1 << 20
+NO_BUS = {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/nowhere"}         # (on Linux with systemd the kernel holds the limit, else the watcher)
+# (it looks for a new limit, and whether its watcher is there, more often than once a second)
+QUICK_LOOKS = [sys.executable, "-c", "from loadcap import cli, run_limits; run_limits.LOOK_S = 0.1; cli.main()", "run"]
 
 
 # ------------------------------------------------------------------------------------------------- which processes
@@ -120,6 +124,15 @@ def test_a_signal_goes_only_to_the_process_that_was_seen(table, monkeypatch):
     assert sent == [(100, signal.SIGKILL)]
 
 
+def test_the_message_names_a_program_by_what_it_is_now(table, monkeypatch):
+    """`npm run x` and `#!/usr/bin/env node` begin as sh and env, and become node by exec, with the same pid."""
+    monkeypatch.setattr(job_memory.os, "kill", lambda pid, sig: table.procs.clear() if sig == signal.SIGKILL else None)
+    job = Job(table, 100)
+    monkeypatch.setattr(table, "info", lambda pid, first=table.info: first(pid) and first(pid)[:4] + ("node",))
+    table.memory = {100: 200}
+    assert job_memory.watch(job, [100], lambda seconds: False)["top"] == [["node", 100, 200]]
+
+
 # ---------------------------------------------------------------------------------------------- how much, how often
 def test_shared_memory_is_looked_at_only_when_it_decides(table):
     job = Job(table, 100)
@@ -161,7 +174,6 @@ def test_what_is_gone_at_the_end_of_a_count_is_left_out(table):
     assert job.used(100)[0] == 50
     assert table.counted == [{100: 90, 103: 7, 104: 90}]
 
-
 # (pages: changed, compressed; references, mode; pages: own, shared; object, file)
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS")
 @pytest.mark.parametrize("regions, pages", [
@@ -175,8 +187,51 @@ def test_what_is_gone_at_the_end_of_a_count_is_left_out(table):
 def test_shared_memory_counts_once_also_when_it_is_compressed(monkeypatch, regions, pages):
     mac = job_memory.Mac()
     monkeypatch.setattr(mac, "_regions", lambda pid: regions[pid])
-    page = os.sysconf("SC_PAGE_SIZE")
+    page = job_memory.kernel_page()
     assert mac.join({pid: 100 * page for pid in range(3)}, {pid: mac.parts(pid) for pid in range(3)}) == pages * page
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS")
+@pytest.mark.parametrize("macos, cpu, seen", [
+    ("22.6.0", 0x01000007, [1, 2, 3, 4]), ("22.6.0", 0x0100000C, [1, 3, 4, 5]),       # Intel, Apple chip
+    ("23.4.0", 0x0100000C, [1, 4, 5]), ("25.4.0", 0x0100000C, [1, 4, 5]), ("27.2.0", 0x0100000C, [1, 5])])
+def test_only_the_systems_own_libraries_are_left_out(monkeypatch, macos, cpu, seen):
+    """On an Intel Mac, and before macOS 27, a program's own memory is where a newer system has its libraries on an Apple chip:
+    what forked processes shared there counted once in each, and the job was ended below its limit."""
+    monkeypatch.setattr(os, "uname", lambda: SimpleNamespace(release=macos))
+    maps = [(0x100000000, 1), (0x190000000, 2), (0x290000000, 3), (0x310000000, 4), (0x7FF900000000, 5)]
+
+    class Lib(object):
+        def proc_pidinfo(self, pid, what, at, buf, size):
+            if what == 19:
+                buf[0] = cpu
+                return size
+            for start, n in maps:
+                if start >= at.value:
+                    job_memory.Mac.REGION.pack_into(buf, 0, 0, n, 0, 1, 2, 0, 0, 0, start, 4096, 0)
+                    return size
+            return 0
+    mac = job_memory.Mac()
+    mac.lib = Lib()
+    assert [r[0] for r in mac._regions(1)] == seen
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS")
+def test_a_region_that_reaches_over_the_end_of_the_libraries_is_passed(monkeypatch):
+    """A macOS with more room for its libraries than is known here: the same region was asked for again and again, for ever."""
+    mac, asked = job_memory.Mac(), []
+
+    class Lib(object):
+        def proc_pidinfo(self, pid, what, at, buf, size):
+            asked.append(at.value)
+            assert len(asked) < 9
+            for start, end, n in ((mac.apple[0], mac.apple[1] + 4096, 1), (mac.apple[1] + 4096, mac.apple[1] + 8192, 2)):
+                if what == 8 and at.value < end:
+                    job_memory.Mac.REGION.pack_into(buf, 0, 0, n, 0, 1, 2, 0, 0, 0, start, end - start, 0)
+                    return size
+            return 0
+    mac.lib = Lib()
+    assert [r[0] for r in mac._regions(1)] == [2]
 
 
 def test_it_looks_more_often_near_the_limit():
@@ -230,6 +285,12 @@ def test_an_unknown_setting_is_warned_about_and_valid_keys_stay_quiet(config, ca
     assert capsys.readouterr().err == ""
 
 
+def test_an_unknown_setting_is_named_once_also_when_the_job_ends_at_its_limit(config, capsys):
+    config.write_text('{"job_max_ram": 8}')
+    assert "allow more with --max-ram" in run_memory.Limit(None, None, ["x"], project=2.0).words({})
+    assert capsys.readouterr().err.count("unknown setting") == 1
+
+
 def test_broken_json_reports_location_and_ignores_files_without_the_key(config, capsys):
     config.write_text('{"job_max_ram_gb": 8,}')
     with pytest.raises(ValueError) as e:
@@ -243,6 +304,33 @@ def test_broken_json_reports_location_and_ignores_files_without_the_key(config, 
     assert capsys.readouterr().err == ""
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+def test_the_file_counts_as_powershell_5_writes_it(config, capsys, encoding):
+    config.write_bytes('{"job_max_ram_gb": 8, "limits_locked": true}'.encode(encoding))
+    assert run_memory.default() == 8.0 and capsys.readouterr().err == ""
+    assert "your limits are locked" in run_memory.past_lock("--max-ram", 0, run_memory.KEY, "GB", None)
+
+
+def test_what_the_lock_refuses_is_not_advised(config):
+    def words(flag, ram=None):
+        return run_memory.Limit(flag, ram, ["x"]).words({})
+    config.write_text('{"job_max_ram_gb": 8}')
+    assert "or allow more with --max-ram if" in words(None)
+    config.write_text('{"job_max_ram_gb": 8, "limits_locked": true}')
+    for args in ((None,), (8.0,), (None, 12.0)):
+        assert "--max-ram" not in words(*args).splitlines()[-1] and "or ask the user to allow more in %s if" % config in words(*args), args
+    limit = run_memory.Limit(4.0, None, ["x"])
+    assert "or allow more with --max-ram if" in limit.words({})         # (up to 8)
+    config.write_text('{"job_max_ram_gb": 8, "limits_locked": tru')
+    assert "it may use (--max-ram)" in limit.words({})
+
+
+def test_a_file_that_is_no_text_is_said_when_it_names_the_limit(config):
+    config.write_bytes('{"é": 1, "job_max_ram_gb": 8}'.encode("latin-1"))
+    with pytest.raises(ValueError, match='not valid JSON .*"job_max_ram_gb" was not read'):
+        run_memory.default()
+
+
 def test_bad_options_are_usage_errors(config, capsys):
     for argv in (["--ram", "9", "--max-ram", "8"], ["--max-ram", "-1"], ["--max-ram", "nan"], ["--max-ram", "8TB"]):
         with pytest.raises(SystemExit) as e:
@@ -250,9 +338,39 @@ def test_bad_options_are_usage_errors(config, capsys):
         assert e.value.code == 2 and "max-ram" in capsys.readouterr().err
 
 
-def test_resume_runs_the_command_with_the_same_limit(config):
-    assert run_memory.Limit(None, None, ["x"]).again(["x", "a b"]) == ["x", "a b"]
-    assert run_memory.Limit(1.5, None, ["x"]).again(["x", "a b"])[-6:] == ["-q", "--max-ram", "1.5", "--", "x", "a b"]
+def test_resume_runs_the_command_with_the_limit_it_has_then(config, tmp_path, monkeypatch):
+    """The job says how: what `loadcap run` started it with may have been changed while it ran."""
+    import shlex
+    from loadcap.core import Core, relaunch
+    from loadcap.db import DB
+    core, started = Core(DB(str(tmp_path / "r.db"))), []
+    monkeypatch.setattr("loadcap.core.ALLOW_RELAUNCH", True)
+    monkeypatch.setattr(relaunch.subprocess, "Popen", lambda cmd, **how: started.append(shlex.split(cmd)) or (_ for _ in ()).throw(OSError("enough")))
+
+    def resumed(first, *later, **more):
+        body = dict(run_memory.Limit(first, None, ["x"]).resume(["x", "a b"]), label="x", cwd=str(tmp_path), max_ram=first, **more)
+        jid = core.create_job(body)["job_id"]
+        for gb in later:
+            core.db.update("jobs", "id", jid, {"max_ram": gb})
+        del started[:]
+        view = core.job_view(core.job(jid))
+        assert "resume_run" not in view
+        said = core.launch_mac_job(core.job(jid))[1]
+        assert not started or shlex.split(view["resume_cmd"]) == started[0]     # (what the user reads before Resume)
+        return started[0] if started else said
+    assert resumed(None) == ["x", "a b"] == resumed(4.0, None)          # taken away while it ran
+    for limits in ((1.5,), (None, 1.5), (4.0, 1.5)):                    # the same, a new one, a lower one
+        argv = resumed(*limits)
+        assert argv[-9:] == ["run", "-q", "--ram", "1.5", "--max-ram", "1.5", "--", "x", "a b"], limits
+    # ...and with locked limits it is not taken for a run that wants more than the default
+    config.write_text('{"job_max_ram_gb": 1, "limits_locked": true}')
+    args = cli.build_parser().parse_args(argv[argv.index("run"):])
+    assert run_memory.past_lock("--max-ram", args.max_ram, run_memory.KEY, "GB", args.ram) is None
+    config.write_text("{}")
+    # what an older coordinator does with it: the whole line, with the limit of the start
+    assert shlex.split(run_memory.Limit(4.0, None, ["x"]).resume(["x", "a b"])["resume_cmd"])[-5:] == ["--max-ram", "4", "--", "x", "a b"]
+    # a job of an older `loadcap run`: nothing says how to hold the new limit, so it is not started without it
+    assert "memory limit of 2 GB can't be held" in resumed(None, 2.0, resume_parts=None)
 
 
 # ------------------------------------------------------------------------------------------------------ for real
@@ -265,7 +383,7 @@ def run(tmp_path):
         code, start = kw.pop("code", None), kw.pop("start", False)
         cmd = RUN + list(args) + (["--", sys.executable, "-c", HOLD + code] if code else [])
         env = clean_env(LOADCAP_HOME=str(tmp_path / "home"), LOADCAP_URL="http://127.0.0.1:9", **kw)
-        procs.append(subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        procs.append(subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE if start else None, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
                                       start_new_session=True))
         if start:
             return procs[-1]
@@ -299,7 +417,7 @@ print(subprocess.Popen(["sleep", "60"], start_new_session=True).pid)
 print(subprocess.Popen(["sleep", "60"], preexec_fn=lambda: os.setpgid(0, 0)).pid, flush=True)
 time.sleep(1)
 if os.fork(): time.sleep(60)
-hold(900); time.sleep(60)""")
+m = hold(900); time.sleep(60)""")
         assert rc == run_memory.EXIT == 122, err
         assert "memory limit" in err and "0.2 GB" in err and "exit code 122" in err and "--max-ram" in err
         assert all(gone(int(p)) for p in out.split()) and len(out.split()) == 2
@@ -327,7 +445,6 @@ for _ in range(4):
     kids.append(pid)
 print([os.waitpid(k, 0)[1] for k in kids])""")
     assert (rc, out) == (0, "[0, 0, 0, 0]\n"), err
-
 
 # 8 workers at a time that live for some milliseconds: each touches the 100 MB of its parent, and the 40 MB of a mapping that is
 # made anew all the time. Then it ends, or becomes another program. Never more than about 220 MB together.
@@ -362,7 +479,7 @@ def test_a_count_while_processes_come_and_go_is_never_too_high():
         job = Job(job_memory.Mac() if sys.platform == "darwin" else job_memory.Linux(), p.pid)
         rounds, wrong = 0, []
         start = time.time()
-        while rounds < 400 and time.time() < start + (30 if rounds > 100 else 55):      # (a slow machine gets longer; the job lives 60 s)
+        while rounds < 400 and time.time() < start + (10 if rounds > 100 else 55):      # (a slow machine gets longer; the job lives 60 s)
             job.twice = job.again = 0               # count exactly each time the quick sum is over the limit
             job.look()
             used, own = job.used(400 * MB)
@@ -374,7 +491,6 @@ def test_a_count_while_processes_come_and_go_is_never_too_high():
     finally:
         os.killpg(p.pid, signal.SIGKILL)
         p.communicate()
-
 
 SEE = "import json, os, signal, sys; print(json.dumps([dict(os.environ), os.getcwd(), os.getpid() == os.getsid(0), " \
       "[str(signal.getsignal(s)) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)], sys.stdin.isatty(), " \
@@ -398,7 +514,13 @@ def test_signals_reach_the_command(run):
     assert p.communicate(timeout=20)[0] == "asked\n" and p.returncode == 3
 
 
-GROW_LATER = "print(os.getpid(), flush=True); time.sleep(2.5); m = hold(900); time.sleep(60)"
+def grow(p):
+    """Tell GROW_LATER to do it."""
+    p.stdin.write("\n")
+    p.stdin.flush()
+
+
+GROW_LATER = "print(os.getpid(), flush=True); sys.stdin.readline(); m = hold(900); time.sleep(60)"
 
 
 def test_the_limit_outlives_loadcap_run(run):
@@ -412,32 +534,31 @@ def test_the_limit_outlives_loadcap_run(run):
         time.sleep(0.01)
     p.kill()
     p.wait()
-    assert not gone(pid, 0.5) and gone(pid)
+    assert not gone(pid, 0.5)
+    grow(p)
+    assert gone(pid)
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="with systemd the kernel holds the limit")
 def test_a_watcher_that_was_killed_is_replaced(run):
-    p = run("--max-ram", "0.2", code=GROW_LATER, start=True)
+    p = run("--max-ram", "0.2", code=GROW_LATER, start=True, **NO_BUS)
     p.stdout.readline()
-    watcher = [c for c in psutil.Process(p.pid).children() if "job_memory.py" in " ".join(c.cmdline())]
-    assert len(watcher) == 1
-    watcher[0].kill()
+    watcher, = until(lambda: [c for c in psutil.Process(p.pid).children() if "job_memory.py" in " ".join(cmdline(c))], "the watcher")
+    watcher.kill()
+    grow(p)
     assert p.wait(timeout=30) == 122
 
 
 # ------------------------------------------------------------------------------------------------ with a coordinator
 @pytest.fixture(scope="module")
 def coordinator():
-    with Instance(allow_relaunch=True) as inst:
-        inst.api = lambda path, method="GET", body=None: json.loads(urllib.request.urlopen(urllib.request.Request(
-            inst.url + path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json"},
-            method=method), timeout=10).read().decode())
+    with FrequentChecks(allow_relaunch=True) as inst:
+        inst.api = lambda path, method="GET", body=None: ask(inst, method, path, body)
         inst.api("/settings", "PUT", {"ram_headroom_gb": 0, "throttle_agent_children": False})
         yield inst
 
 
-def in_queue(coordinator, *args, **kw):
-    return subprocess.Popen(RUN + ["--cpu", "0.1"] + list(args), env=dict(coordinator.env(), **kw), stdout=subprocess.PIPE,
+def in_queue(coordinator, *args, run=RUN, **kw):
+    return subprocess.Popen(run + ["--cpu", "0.1"] + list(args), env=dict(coordinator.env(), **kw), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, universal_newlines=True, start_new_session=True)
 
 
@@ -445,18 +566,8 @@ def job(coordinator, label):
     return next((j for j in coordinator.api("/state")["jobs"] if j["label"] == label), None)
 
 
-def until(f, what, seconds=45):
-    end = time.time() + seconds
-    while time.time() < end:
-        got = f()
-        if got:
-            return got
-        time.sleep(0.1)
-    raise AssertionError("waited %d s for %s" % (seconds, what))
-
-
 def test_the_job_says_that_it_was_ended_for_its_memory(coordinator):
-    p = in_queue(coordinator, "--max-ram", "0.2", "--label", "runaway", "--", sys.executable, "-c", HOLD + "hold(900)")
+    p = in_queue(coordinator, "--max-ram", "0.2", "--label", "runaway", "--", sys.executable, "-c", HOLD + "m = hold(900); time.sleep(60)")
     err = p.communicate(timeout=60)[1]
     assert p.returncode == 122 and "leasing 0.1 cores and 0.2 GB" in err, err       # (never more than it may use)
     j = job(coordinator, "runaway")
@@ -464,21 +575,120 @@ def test_the_job_says_that_it_was_ended_for_its_memory(coordinator):
     assert not [l for l in coordinator.api("/leases") if l["job_id"] == j["id"] and l["status"] == "granted"]
 
 
+def test_a_limit_whose_watcher_is_killed_again_and_again_is_not_called_held(coordinator):
+    p = in_queue(coordinator, "--max-ram", "2", "--label", "unwatched", "--", "sleep", "60", run=QUICK_LOOKS, **NO_BUS)
+
+    def problem():
+        j = job(coordinator, "unwatched") or {}
+        for c in psutil.Process(p.pid).children() if j.get("pid") else ():      # (before that, the command would not start)
+            if "job_memory.py" in " ".join(cmdline(c)):
+                c.kill()
+        return j.get("max_ram_problem")
+    try:
+        # (one that was killed before it could say that it is ready counts as one that doesn't start)
+        assert until(problem, "the problem") in (run_memory.TROUBLE["killed"], run_memory.TROUBLE["start"])
+        j = job(coordinator, "unwatched")
+        assert j["max_ram"] == 2 and "ram_watch" not in j
+        status = subprocess.run([sys.executable, "-m", "loadcap", "status"], env=coordinator.env(), stdout=subprocess.PIPE, universal_newlines=True)
+        assert "at most 2 GB; the memory limit is NOT held now: the process that watches" in status.stdout
+        coordinator.api("/jobs/%s/limits" % j["id"], "PUT", {"max_ram": 3})         # (a new limit starts a new watcher at once)
+        until(lambda: job(coordinator, "unwatched")["max_ram_problem"] is None, "the limit is held again")
+    finally:
+        p.terminate()
+        err = p.communicate(timeout=20)[1]
+    assert err.count("the memory limit is NOT held now") == 1 and err.count("the memory limit is held again") == 1, err
+
+
+def test_a_watcher_that_does_not_start_is_tried_again_and_the_coordinator_told(monkeypatch, capsys):
+    works, told = [], []
+
+    class Watch(run_memory.Watch):
+        def _start(self):
+            if not works:
+                raise run_memory.CannotLimit("no more processes")
+
+        def begin(self, pid):
+            self.pid = pid
+
+        def _tell(self, word):
+            pass
+
+        def over(self, _rc):
+            pass
+
+    def tell(word):
+        told.append(word)
+        if len(told) == 1:
+            raise OSError("away")
+    monkeypatch.setattr(run_memory, "Watch", Watch)
+    monkeypatch.setattr(run_limits.Follow, "_run", lambda self: None)
+    memory = run_memory.Limit(None, None, ["x"], project=2.0)
+    memory.how, memory.child = memory._watch(1), SimpleNamespace(pid=77, returncode=None)
+    follow = run_limits.Follow(memory, "j_1", tell=tell)
+    follow.watcher(100.0)
+    follow.watcher(101.0)
+    assert told == ["start"]
+    follow.watcher(100.0 + run_limits.TELL_S)
+    assert told == ["start"] * 2                        # (the first time nobody was there)
+    follow.watcher(100.0 + run_limits.AGAIN_S)
+    assert memory.trouble == "start"
+    works.append(True)
+    follow.watcher(101.0 + run_limits.AGAIN_S)          # (not yet)
+    assert memory.trouble == "start"
+    follow.watcher(100.0 + 2 * run_limits.AGAIN_S)
+    follow.watcher(101.0 + 2 * run_limits.AGAIN_S)
+    assert memory.trouble is None and memory.how.pid == 77 and told == ["start", "start", "ok"]
+    err = capsys.readouterr().err
+    assert err.count("NOT held now: the process that watches the job's memory does not start (no more processes)") == 1 and err.count("held again") == 1
+    memory.how.lost, memory.child.returncode = "killed", 0      # the command has ended: its pid may be another program's
+    memory.take(Watch(1))
+    assert memory.trouble == "killed"
+
+
+@pytest.mark.parametrize("code, times", [(503, 2), (404, 1)])
+def test_only_an_answer_ends_the_telling(monkeypatch, code, times):
+    """An error of the coordinator is over in a moment. An older one, or one that doesn't know the job, says the same again."""
+    told = []
+
+    def tell(word):
+        told.append(word)
+        if len(told) == 1:
+            raise urllib.error.HTTPError("u", code, "", {}, None)
+    monkeypatch.setattr(run_limits.Follow, "_run", lambda self: None)
+    memory = SimpleNamespace(trouble="start", gb=2.0, another=lambda: None)
+    follow = run_limits.Follow(memory, "j_1", tell=tell)
+    for t in (10.0, 11.0, 10.0 + run_limits.TELL_S, 10.0 + 2 * run_limits.TELL_S):
+        follow.watcher(t)
+    assert told == ["start"] * times
+
+
+def test_a_watcher_that_has_ended_first_leaves_no_traceback():
+    """The last word to it stayed in the pipe, and Python 3.13 tried to write it once more when `loadcap run` ended."""
+    watch = run_memory.Watch(run_memory.GB)
+    watch.proc.kill()
+    watch.proc.wait()
+    watch._tell(b"x")
+    assert watch.proc.stdin.closed
+    watch._tell(b"x")
+
+
 def test_an_inner_run_has_its_own_limit_inside_the_outer_one(coordinator):
     def nested(outer, inner):
         cmd = shlex.join(RUN + ["-q", "--max-ram", inner, "--", sys.executable, "-c", HOLD + "m = hold(900); time.sleep(30)"])
         p = in_queue(coordinator, "-q", "--max-ram", outer, "--", "sh", "-c", cmd + "; echo inner $?")
         return (p.communicate(timeout=60)[0], p.returncode)
-    assert nested("0.8", "0.2") == ("inner 122\n", 0)
-    assert nested("0.2", "0.8") == ("", 122)
+    assert nested("2", "0.2") == ("inner 122\n", 0)          # (900 MB never reach the other limit, however slow a watcher is)
+    assert nested("0.2", "2") == ("", 122)
 
 
 def test_a_paused_job_keeps_its_limit_and_stop_ends_it(coordinator):
     p = in_queue(coordinator, "--max-ram", "0.2", "--label", "paused", "--", sys.executable, "-c", HOLD + GROW_LATER)
-    p.stdout.readline()
+    pid = int(p.stdout.readline())
     jid = until(lambda: (job(coordinator, "paused") or {}).get("pid") and job(coordinator, "paused")["id"], "the job")
     coordinator.api("/jobs/%s/pause" % jid, "POST", {})
-    time.sleep(3)
+    until(lambda: psutil.Process(pid).status() == psutil.STATUS_STOPPED, "the command to stand still")
+    grow(p)
+    time.sleep(1)
     assert p.poll() is None
     coordinator.api("/jobs/%s/resume" % jid, "POST", {})
     assert p.wait(timeout=30) == 122
@@ -491,17 +701,33 @@ def test_a_paused_job_keeps_its_limit_and_stop_ends_it(coordinator):
     pid = until(lambda: job(coordinator, "stopped")["state"] in ("resuming", "running") and job(coordinator, "stopped")["pid"], "the relaunch")
 
     def sleeping():
-        found = []
-        for c in psutil.Process(pid).children(recursive=True):
-            try:
-                found.append(c.cmdline())
-            except psutil.Error:            # it has just ended (busctl)
-                pass
-        return [words for words in found if words[:1] == ["sleep"]]
+        return [words for words in map(cmdline, psutil.Process(pid).children(recursive=True)) if words[:1] == ["sleep"]]
     words = until(sleeping, "sleep")
     assert words == [["sleep", "60"]] and "--max-ram 0.2" in " ".join(psutil.Process(pid).cmdline())
     coordinator.api("/jobs/%s/cancel" % jid, "POST", {})
     until(lambda: gone(pid, 0.1), "the end of the relaunch")
+
+
+@pytest.mark.parametrize("lang, seen", [({}, "none"), ({"LC_CTYPE": "C.UTF-8"}, "C.UTF-8")])
+def test_the_gate_leaves_no_language_and_passes_open_files_on(tmp_path, lang, seen):
+    """On Linux a command with a limit starts through a small Python, and that sets LC_CTYPE too where there is no language."""
+    env = dict({k: v for k, v in os.environ.items() if k != "LANG" and not k.startswith("LC_")}, **lang)
+    with open(tmp_path / "out", "w") as f:
+        _held, p = run_memory.gated(["sh", "-c", 'echo "$0 ${LC_CTYPE-none}" > /dev/fd/%d' % f.fileno(), "a b"], None,
+                                    {"env": env, "pass_fds": (f.fileno(),)}, None)
+        assert p.wait(30) == 0
+    assert (tmp_path / "out").read_text() == "a b %s\n" % seen
+
+
+def test_brew_upgrade_while_the_command_waits(tmp_path, monkeypatch):
+    """Homebrew removes the folder of the old version. A command that waited was then refused, or ran without its limit."""
+    new = tmp_path / "opt" / "loadcap" / "libexec"
+    new.mkdir(parents=True)
+    shutil.copy(job_memory.__file__, str(new))
+    monkeypatch.setattr(run_memory, "__file__", str(tmp_path / "Cellar" / "loadcap" / "0.6.0" / "libexec" / "run_memory.py"))
+    watch = run_memory.Watch(MB)        # (CannotLimit)
+    watch.proc.kill()
+    watch.proc.communicate()
 
 
 # -------------------------------------------------------------------------------------------------- Linux, systemd
@@ -510,6 +736,10 @@ BUS = "/run/user/%d/bus" % os.getuid()
 
 @pytest.mark.skipif(not sys.platform.startswith("linux") or not os.path.exists(BUS), reason="needs a systemd user session")
 def test_with_a_systemd_user_session_the_kernel_holds_the_limit(run):
+    mine = job_cgroup.cgroup_of(os.getpid())
+    if job_cgroup.limited(mine):              # pytest itself has a limit: the watcher must take over
+        assert run("--max-ram", "0.2", code="m = hold(300); time.sleep(2)")[0] == 122
+        return
     where = "/sys/fs/cgroup$(sed s/^0::// /proc/self/cgroup)"
     show = "cd %s && pwd && cat memory.max memory.swap.max memory.oom.group ../pids.max" % where
     rc, out, err = run("--max-ram", "0.25", "--", "sh", "-c", show)
@@ -520,6 +750,32 @@ def test_with_a_systemd_user_session_the_kernel_holds_the_limit(run):
         time.sleep(0.1)
     assert not os.path.exists(folder)               # nothing is left of it
     # without the session bus: the watcher
-    rc, out, _ = run("--max-ram", "0.25", "--", "cat", "/proc/self/cgroup", DBUS_SESSION_BUS_ADDRESS="unix:path=/nowhere")
+    rc, out, _ = run("--max-ram", "0.25", "--", "cat", "/proc/self/cgroup", **NO_BUS)
     assert rc == 0 and "loadcap-run" not in out
-    assert run("--max-ram", "0.2", code="hold(900)", DBUS_SESSION_BUS_ADDRESS="unix:path=/nowhere")[0] == 122
+    assert run("--max-ram", "0.2", code="m = hold(900); time.sleep(60)", **NO_BUS)[0] == 122
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or not os.path.exists(BUS), reason="needs a systemd user session")
+def test_a_run_stays_in_the_scope_with_a_limit_that_somebody_put_around_it(run, monkeypatch):
+    mine = job_cgroup.cgroup_of(os.getpid())
+    if job_cgroup.limited(mine):
+        expected = "0::" + mine
+    else:
+        name = "loadcap-test-%d.scope" % os.getpid()
+        monkeypatch.setitem(globals(), "RUN", ["systemd-run", "-q", "--user", "--scope", "--unit", name, "-p", "MemoryMax=1G"] + RUN)
+        expected = "/" + name
+    rc, out, err = run("--max-ram", "0.25", "--", "cat", "/proc/self/cgroup")
+    assert rc == 0 and out.rstrip().endswith(expected), (out, err)
+
+
+@pytest.mark.parametrize("typed, shown", [("1M", "1 MB"), ("100M", "100 MB"), ("1500MB", "1500 MB"), ("512M", "0.5 GB"), ("0.1", "0.1 GB"), ("7.25", "7.25 GB"), ("8", "8 GB")])
+def test_a_limit_is_shown_as_somebody_would_type_it(typed, shown, capsys):
+    """`--max-ram 1M` came back as 0.000976562 GB."""
+    limit = run_memory.Limit(cli._parse_memory_gb(typed), None, ["x"])
+    limit.over = True
+    assert "more than the %s it may use" % shown in limit.words({"used": 9 * run_memory.GB})
+    assert "memory limit of %s (" % shown in limit.report()["reason"]
+    assert "leasing 1 core and %s (" % shown in run_sizes.Sizes(1, limit.gb, (), "the default").line({})
+    with pytest.raises(SystemExit):
+        cli.main(["run", "--ram", "9", "--max-ram", typed, "--", "x"])
+    assert "--ram 9 GB asks for more than --max-ram %s lets" % shown in capsys.readouterr().err

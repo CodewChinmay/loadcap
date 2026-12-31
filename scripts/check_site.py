@@ -12,6 +12,7 @@ sitemap.xml, if the structured data says something else than the page, or if fee
 import argparse
 import concurrent.futures
 import functools
+import html
 import http.server
 import json
 import re
@@ -160,6 +161,11 @@ def check():
             bad("og:image is not as large as its tags say")
         if (page.meta.get("og:title"), page.meta.get("og:description")) != (page.title, desc):
             bad("og:title or og:description differs from the page")
+        for block in re.findall(r'<div class="code"><pre[^>]*><code>(.*?)</code>', page.text, re.S):
+            lines = html.unescape(re.sub(r"<[^>]+>", "", block)).split("\n")
+            for line in lines if not lines[0].startswith("#!") else ():
+                if re.search(r"(^|\s)#", line):
+                    bad("a # comment beside a command (zsh takes it for arguments), it belongs in the text: " + line.strip())
         if name != "404.html":
             urls.add(ORIGIN + url)
             if page.canonical != ORIGIN + url:

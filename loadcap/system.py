@@ -7,9 +7,12 @@ that message instead of doing nothing. It is empty on macOS and Linux.
 The coordinator (core/) works with process groups and signals. It imports `os` and `signal` from here: the standard
 modules, and on Windows the same with the few names added that are missing there.
 """
+import atexit
 import os
+import shutil
 import signal
 import subprocess
+import sys
 import threading
 
 WINDOWS = os.name == "nt"
@@ -23,22 +26,58 @@ else:
     UNSUPPORTED = {}
     SIGHUP = signal.SIGHUP
     END_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)        # what tells `loadcap run` to end
+    CMD_EXE = None                  # (Windows: the full path of cmd.exe)
+    QUIT = signal.SIGQUIT           # Ctrl-\: it ends most commands, and Java and Go programs show their threads
+    RESIZED = signal.SIGWINCH       # the terminal's window has another size now
     NO_ACCESS = None                # what it means when a command's processes may not be looked at
     STOPS_AT_ONCE = False           # is a stopped group gone at once, or asked first (SIGTERM) and killed later?
     SWAP_GROWS_WHEN_SHORT = True    # does more swap in use mean that memory is short? (core/guard.py)
     SHELL_HINT = "sh -c '...'"      # how several commands become one
+    ENV_HINT = "put {0}= in front of `loadcap run`"
     TEST_JOBS = (("sleep", "2"), ("echo", "the second job runs"))       # of `loadcap doctor`
     group_members = footprint = pressure = None     # (core/procs.py and sysmon.py have their own)
+    idle_seconds = None             # (core/when.py)
     group_stopped = watchdog = limit_cpu = None     # (so has core/throttle.py)
     login_start = login_there = None                # (install.py, doctor.py: launchd, systemd)
+
+    def tool(cmd):
+        """cmd, for a program that loadcap itself starts by its name, such as git. (Windows would look in the current folder first.)"""
+        return cmd
+
+    def in_no_folder(name):
+        """Is there surely no such program? Only for a bare name, which start() looks up in the PATH."""
+        return "/" not in name and not any(os.path.lexists(os.path.join(folder, name)) for folder in os.get_exec_path())
 
     def own_group(_candidate=None):
         """The process group of this process."""
         return os.getpgrp()
 
-    def start(cmd, env=None, own_group=True):
-        """Start a command, by default as the leader of a new session and process group. -> its Popen"""
-        return subprocess.Popen(cmd, env=env, start_new_session=True) if own_group else subprocess.Popen(cmd)
+    def keyboard(own_group=True):
+        """The stdin of a new command, for Popen. In the background (`loadcap run ... &`) the system would stop it when it reads
+        from the terminal, but not in a session of its own: there it would take what is typed into the shell."""
+        try:
+            return subprocess.DEVNULL if own_group and os.tcgetpgrp(0) != os.getpgrp() else None
+        except OSError:         # (no terminal, or not ours)
+            return None
+
+    def inherited():
+        """The files above 2 that whoever started this process left open for it: `diff <(a) <(b)`, `3>log`, the places of `make -j`.
+        They are the command's. (What Python opens itself is closed when a program starts.)"""
+        out = []
+        try:
+            for fd in sorted(int(n) for n in os.listdir("/dev/fd")):
+                try:
+                    out += [fd] * (fd > 2 and os.get_inheritable(fd))
+                except OSError:         # (the one that listed them)
+                    pass
+        except (OSError, ValueError):   # (a container without /proc)
+            pass
+        return tuple(out)
+
+    def start(cmd, env=None, own_group=True, fds=()):
+        """Start a command, by default as the leader of a new session and process group. fds: open files it gets too.
+        -> its Popen"""
+        return subprocess.Popen(cmd, env=env, start_new_session=own_group, pass_fds=fds, stdin=keyboard(own_group))
 
     def in_own_group(_proc):
         """Did start() manage to give it a group that the coordinator can reach?"""
@@ -50,7 +89,7 @@ else:
             proc.send_signal(signum)
             return
         os.killpg(proc.pid, signum)
-        if signum == signal.SIGTERM:
+        if signum in (signal.SIGINT, signal.SIGTERM):       # (a paused command gets them only when it goes on)
             os.killpg(proc.pid, signal.SIGCONT)
 
     def wait(proc):
@@ -91,6 +130,16 @@ else:
         r = resource.getrusage(resource.RUSAGE_CHILDREN)
         return r.ru_utime + r.ru_stime
 
+    def end_by_ctrl_c():
+        """End as Ctrl-C ends a program, not with exit code 130: after that bash and sh go on with the next line of a script."""
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        atexit._run_exitfuncs()         # (a signal leaves them out)
+        try:
+            sys.stdout.flush()
+        except (OSError, ValueError):
+            pass
+        os.kill(os.getpid(), signal.SIGINT)
+
     def exit_code(rc):
         """A child's return code as a shell reports it: killed by signal N -> 128 + N (SIGTERM -> 143)."""
         return 128 - rc if rc < 0 else rc
@@ -103,9 +152,26 @@ else:
         """A program's file name without what only this system adds to it."""
         return name
 
+    class _Orphan:
+        def __init__(self, pid):
+            self.pid = pid
+
+        def poll(self):
+            """None while it runs. (It isn't our child, so its exit code is unknown.)"""
+            return None if pid_exists(self.pid) else 0
+
     def spawn_detached(argv, **kw):
-        """Start a background process that outlives this one and its terminal."""
-        return subprocess.Popen(argv, start_new_session=True, close_fds=True, **kw)
+        """Start a background process that outlives this one and its terminal. A helper starts it and exits, so that it isn't
+        a child of this process: some apps end everything below a terminal they close, whatever session it is in."""
+        code = "import os, subprocess, sys; p = subprocess.Popen(sys.argv[2:], start_new_session=True); " \
+               "os.write(int(sys.argv[1]), b'%d' % p.pid); os._exit(0)"
+        r, w = os.pipe()
+        with open(r, "rb") as answer:
+            try:
+                subprocess.run([sys.executable, "-I", "-S", "-c", code, str(w)] + argv, pass_fds=(w,), check=True, **kw)
+            finally:
+                os.close(w)
+            return _Orphan(int(answer.read()))
 
     def still_held(_pgid):
         """Did a stop or continue get only half way? (A signal reaches the whole group.)"""
@@ -135,17 +201,50 @@ else:
     def set_both_help(port):
         return "  export LOADCAP_PORT=%d LOADCAP_HOME=~/.loadcap-%d" % (port, port)
 
-    def newline_of(_path):
-        """The newline argument for writing a text file of the user again."""
-        return None
+    def typed_in():
+        """Is our stdin a terminal?"""
+        return bool(sys.stdin and sys.stdin.isatty())
 
     def prepare_output():
-        pass
+        """With LC_ALL=de_DE.ISO8859-1, say: a character that it does not know (in a label or a path) is shown as \\u...., never an error."""
+        if getattr(sys.stdout, "errors", None) == "strict" and hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(errors="backslashreplace")
 
 
-def refuse(feature):
-    """The message when this system cannot do `feature`, else None."""
-    return UNSUPPORTED.get(feature)
+def private_folder(path):
+    """Make a folder for this user alone. Not with 0o700 on Windows: there Python 3.12.4 and newer then lets in only the owner and
+    administrators, and what a program makes that runs as administrator belongs to the administrators. After that the same user could
+    not open it from an ordinary terminal. (A folder in the user's own is private there anyway.)"""
+    os.makedirs(path, 0o777 if WINDOWS else 0o700, exist_ok=True)
+
+
+def newline_of(path):
+    """Text files of the user keep the line ends they have; a new one gets those of Unix, as agents write them."""
+    try:
+        with open(path, "rb") as f:
+            return "\r\n" if b"\r\n" in f.read() else "\n"
+    except OSError:
+        return "\n"
+
+
+def write_whole(path, text, mode=0o666, like=None, **how):
+    """The file has its old content or the new one, never half of it: not on a full disk, and not when two write it at once (each
+    has a file of its own beside it, which goes when this fails). like: the file whose permissions it gets. how: for open()."""
+    tmp = os.path.join(os.path.dirname(path), ".%s.loadcap-%d" % (os.path.basename(path), os.getpid()))
+    if os.path.lexists(tmp):            # (a link too: written through, it would empty the file behind it)
+        os.unlink(tmp)
+    try:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w", encoding="utf-8", **how) as f:
+            f.write(text)
+        if like:
+            shutil.copymode(like, tmp)
+        os.replace(tmp, path)
+    except BaseException as e:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        if isinstance(e, OSError) and e.filename in (None, tmp) and not e.filename2:    # (nobody knows the name of tmp)
+            e.filename = path
+        raise
 
 
 def split_line(line):
@@ -170,3 +269,8 @@ def _windows_words(line):
         elif c and word is not None:
             out, word = out + [word], None
     return out if word is None else out + [word]
+
+
+def refuse(feature):
+    """The message when this system cannot do `feature`, else None."""
+    return UNSUPPORTED.get(feature)

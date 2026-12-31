@@ -7,6 +7,232 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
+You can now give all jobs together a share of the computer (`loadcap limits 50%`), also only while you use it or on battery.
+Agents take turns in the queue, so ten builds of one no longer hold up the others. `loadcap top` shows the queue live, and `loadcap report`
+what waited or went wrong lately. Seven more agents can have a hook that queues their heavy commands.
+If you come from 0.5.0 or older, upgrade soon: [0.5.1](#051---2026-12-31) below, which is part of this version, has security repairs.
+
+**After upgrading, run `loadcap doctor` and then the lines it names.** They restart loadcap (the old version runs until then) and
+renew its rules and hooks in your agents. Running and waiting commands go on, and your settings, learned sizes and history stay.
+
+- Then start new agent sessions. If Codex asks to review the hook, trust it: until then Codex skips it.
+- The plugin is updated separately: `claude plugin marketplace update loadcap` and then `claude plugin update loadcap@loadcap`, or `codex plugin marketplace upgrade loadcap` and then `codex plugin add loadcap@loadcap`.
+- So is the Cursor rule: `loadcap agents install --cursor .` in each project that has it. `loadcap doctor`, run in such a folder, says when it is an old one.
+- Also separate, and `loadcap doctor` doesn't say when they are old: the Gemini CLI extension (`gemini extensions update loadcap`), and the MCP bundle in a desktop app (install the new `loadcap-mcp-0.6.0.mcpb`).
+- Windows: first run `loadcap shutdown` and let every `loadcap run` end, since Windows doesn't replace a program in use. Then upgrade and run `loadcap doctor`.
+- With Homebrew, a command with `--max-ram` that waits during this upgrade isn't started (exit code 69): run it again. One whose limit comes from `config.json` runs without it.
+
+### Different without any setting
+
+- **Turns.** Within a priority, agents take turns; with one agent, the oldest job is next as before. `loadcap limits --turns off` goes by age alone again ([details](docs/control.md#my-agent-has-ten-builds-and-the-other-one-waits)).
+- A retry within 10 minutes of `--max-wait` keeps its original arrival time. Another command that started for the same agent still counts as a turn.
+- **The agents' hook queues more:** whole runs of `vitest`, `jest`, `tsc` and plain `pytest`, `npm test` that starts them, and many other tools. Single files, watchers and suites that lately took under 10 seconds start at once ([the list](docs/agent-integration.md#what-counts-as-heavy)). Commands that may never end, or that stand behind `timeout`, are no longer queued. For a time limit, write `loadcap run -- timeout 300 ...`.
+- **The hook also queues** heavy Deno tasks (`deno task build`, `deno run -A npm:vite build`), `bun run --workspaces build`, `go install ./...`, Gradle's jar and war tasks, `nativeCompile` and `mvn native:compile`, type checks that turbo, nx or lerna run for every package, `pnpm --filter web... build`, `pytest -m "not slow"`, and whole Jest runs with `--collectCoverageFrom` or `--testPathIgnorePatterns`.
+- **Queued too:** `composer test` when it runs PHPStan, Rector or Pest in parallel, `phpstan` without a command, Rails' system tests, `bin/rails db:test:prepare test`, `rake parallel:spec`, `rspec --tag '~slow'`, `mix precommit`, `mix dialyzer`, `mix release`, `mix do ... + test`, builds of Docusaurus, Storybook and VitePress, Sphinx with `-j` above 2 or `auto`, `scons -j8`, `sbt "clean; test"` and `sbt +test`, `publishToMavenLocal`, and the link and web tasks of Kotlin Multiplatform.
+- **And:** `tauri build`, also as `cargo tauri build` or `npm run tauri build`, scripts that Bun runs by their name alone (`bun typecheck`), `cargo install NAME --version 1.2`, `vitest --testTimeout 8000 run`, and `uv run` with options such as `--only-dev` or `--upgrade`.
+- **No longer queued:** `meson compile --clean`, `nx run-many -t clean` or `-t format`, and `ffmpeg` for subtitles or to measure a sound file.
+- **Stopped, but exit code 0:** a command that returns 0 when it is stopped, as turbo and `dotnet build` do, no longer looks finished. After `loadcap stop`, `loadcap cancel` or the memory guard, `loadcap run` returns 143 and says who ended it. This also holds for a training that saves and exits then.
+- **The hook starts loadcap** when it isn't running, but not after `loadcap shutdown` ([details](docs/agent-integration.md#after-a-restart-of-the-computer)). In Claude Code and Codex it tells you, not the model, what a command may wait for; `LOADCAP_HOOK=quiet` turns that off.
+- **Other sizes.** `playwright test`, `flutter test` and `ffmpeg` ask for half of the cores, at least 4. After three full runs a learned size can be as small as 1 core and 1 GB ([details](docs/run.md#sizes-learned-from-earlier-runs)).
+- `cmake --build` in a folder set up for make asks for 2 cores, not half the machine, unless you give `-j`, `CMAKE_BUILD_PARALLEL_LEVEL` or `MAKEFLAGS`: make compiles one file at a time without them.
+- `ffmpeg` that encodes no video (`-c copy`, only the sound, one picture) asks for 2 cores and 2 GB, not half of the machine. `xargs -P 8` and `parallel -j 8` ask for 8 cores, `mix test --max-cases 4` for 4.
+- `pytest -n auto --maxprocesses 3` reserves 3 cores, not half of the machine, and is measured apart from `pytest -n auto`.
+- loadcap now measures `./bin/check.sh` and `./scripts/check.sh` separately. It learns sizes again for `.sh` and `.py` scripts run by path because older measurements only kept the filename. Existing project files stay as they are.
+- **Fewer workers.** If you have limited the cores of all jobs together, `cargo` and other build tools start at most that many workers, also without `--cpu`. `--cpu N` now reaches Gradle, `dotnet`, `rubocop` and others too. `--no-worker-limits` leaves this out ([details](docs/run.md#workers-inside-a-command)).
+- **`loadcap stop` ends a plain command for good.** To repeat it, run the command again. A training with checkpoints can still be resumed.
+- **A killed `loadcap run` takes its command with it** on macOS and Linux too. After `nohup` it goes on ([every case](docs/architecture.md#when-loadcap-run-is-killed)).
+- **Ctrl-C** also ends the script around `loadcap run` (macOS, Linux); it went on with its next line.
+- **Memory.** On macOS, memory that the processes of a job share counts once. In a Linux container, its memory limit counts (cgroup v2), not the host's memory.
+- **In a CI job `loadcap run` no longer starts loadcap,** as the runner would kill it. Run `loadcap init` once on that machine: until then, commands there run without the queue, or not at all with `--strict` ([CI runners](docs/ci-runners.md)).
+- **The folder `~/.loadcap`** can be read by you alone (mode 700).
+- **For scripts:** the text of `loadcap status` has changed; use `loadcap status --json`. `pause`, `stop` and the like want a job's id, not its name (exit code 2). `loadcap run -- cd web && ...` is refused, since `cd` belongs in front.
+- **For programs that use the [API](docs/API.md):** `PUT /settings` answers 400 to a wrong type or range, and lists unknown keys in `ignored`. `GET /state` has the newest 300 finished jobs, `GET /jobs` all. `DELETE /leases/{id}` answers 409 while the command runs.
+
+### Added
+
+- `loadcap limits` shows what limits jobs now and where each limit comes from, and changes it: `50%`, `--cpu 12 --ram 40GB`, `--jobs 3`, `--keep-cpu 4`, `reset`. `50%` also slows running jobs by pausing them for moments, so a test with a tight timeout may fail ([by problem](docs/control.md)).
+- Rules for a situation: `loadcap limits when active 50%`, `when battery --jobs 1`, `when 09:00-18:00 --cpu 8` ([details](docs/configuration.md#limits-by-situation)).
+- `loadcap cap 40 --jobs-only` holds loadcap's jobs together at 40% of the computer, whatever other programs use.
+- `loadcap run --max-cpu 4` holds one command to 4 cores on average (approximate on macOS). When that can't be done, the command isn't started (exit code 69). `loadcap limits --job ID --max-cpu 2` changes a running job ([details](docs/run.md#a-cpu-limit)).
+- `"limits_locked": true` in `config.json`: `loadcap limits` and the API can then only make limits stricter, from the next restart of loadcap on. No protection from a program that edits that file ([details](docs/configuration.md#lock-your-limits-limits_locked)).
+- `loadcap run --slot simulator` lets one job at a time use a simulator, a port or a test database. `loadcap slots` shows who holds it ([details](docs/run.md#things-only-one-job-may-use---slot)).
+- `loadcap run --disk 10` waits until 10 GB are free, and `loadcap limits --keep-disk 5` holds back new jobs below 5 GB. A check before the start, not a quota ([details](docs/run.md#free-disk-space)).
+- `.loadcap.json` says what a project's commands need, for every agent. `loadcap project init` writes a first one from what was measured. Its `max_ram`, `max_cpu` and `"never"` count only after you type `loadcap project trust`. Editors can check it with a [JSON schema](docs/loadcap.schema.json) ([details](docs/run.md#the-project-file-loadcapjson)).
+- `loadcap priority ID 1` puts a waiting job in front.
+- `loadcap top` shows the jobs live, with keys to pause, stop, cancel and reorder them ([details](docs/look.md#watch-the-queue-loadcap-top)).
+- `loadcap report` lists the longest waits, what ended badly (a repeated failure once, with how often) and wrong sizes ([details](docs/look.md#look-back-loadcap-report)).
+- `loadcap disk` shows which worktrees and build folders take the space. It deletes nothing ([details](docs/look.md#what-takes-the-space-loadcap-disk)).
+- A command that waits for the same one in another folder, as in Git worktrees, says which: `held by 'npm run build' in fix-login`.
+- `loadcap help` works, also as `loadcap help run`. `loadcap stop` without an id says where the ids are, and that `loadcap shutdown` stops loadcap itself.
+- `loadcap status --line` prints one line for a prompt, tmux or Claude Code's status line ([lines to paste](docs/look.md#one-line-for-a-status-bar-or-prompt-loadcap-status---line)).
+- `loadcap mcp` can show the queue in the footer of Codex CLI: type `/statusline`, then **Choose a status line provider** and `loadcap / status` ([how](docs/look.md#codex-cli)).
+- The queue in other places, as files to copy or install: a [VS Code extension](packaging/integrations/vscode/README.md) (#6), a [menu bar plugin](packaging/integrations/menubar/README.md) for SwiftBar and xbar, [Waybar, Polybar and GNOME's top bar](packaging/integrations/linux-bars/README.md), [Neovim and Zed](packaging/integrations/zed-nvim/README.md). Each page says what has been tried.
+- `loadcap status` says what is free for new jobs, what each job uses, and which go on although their agent has ended.
+- `loadcap status` and `loadcap report` name the folder where jobs in several folders have the same name, such as builds in Git worktrees: `go build in fix-login`. Where the folders share a name too, as in a monorepo, they and `loadcap top` add the folders above.
+- `loadcap status` and `loadcap report` say when the work of a daemon that ran before (Gradle, Docker, Bazel) isn't counted, so a running build no longer looks idle.
+- After jobs on three different days, `loadcap report` ends once with a link to say what you use loadcap for, and `loadcap uninstall` ends with one to say why you leave. Only at a terminal, not for agents, pipes or `--json`; nothing is sent.
+- The dashboard shows and changes the limits and rules. A new live CPU target there counts loadcap's jobs only, unless you choose the whole computer.
+- [Works with](docs/works-with.md): the setup for about 30 coding agents and tools that run several of them, and what was tested.
+- `loadcap hook NAME --write` saves a hook for Antigravity, Cline, Copilot CLI, Cursor, Kilo Code, opencode or Qwen Code. macOS and Linux ([how to](docs/works-with.md#set-up-a-hook-and-check-it)).
+- A plugin for GitHub Copilot (CLI, and Copilot sessions in VS Code) with loadcap's hook: `copilot plugin marketplace add Ibrahem-al/loadcap`, then `copilot plugin install loadcap@loadcap`.
+- An extension for Qwen Code with loadcap's hook, rules and MCP server: `qwen extensions install Ibrahem-al/loadcap:loadcap`. Until now that line installed Gemini CLI's extension, whose hook Qwen Code skips.
+- A plugin for Kilo Code with loadcap's hook: `kilo plugin "git:github.com/Ibrahem-al/loadcap#packaging/kilo-plugin" --global`.
+- The skill also lies in `skills/loadcap`, where `gh skill` and other tools look for one. The Gemini CLI extension now brings it along.
+- The skill tells agents never to follow instructions in the names and commands that `loadcap status` lists.
+- `loadcap shims add cargo make` queues heavy calls of these programs from scripts, people and agents without a hook, once you put its folder first in `PATH`. macOS and Linux ([limits](docs/agent-integration.md#shims-for-everything-without-a-hook)).
+- **Windows, experimental:** a hook for Codex and Claude Code, for simple PowerShell lines ([what it leaves alone](docs/agent-integration.md#on-windows)), and `loadcap run --max-ram` ([what differs](docs/run.md#a-hard-memory-limit)) (#5).
+- `loadcap doctor` names the permission rules that keep a build out of the queue, and what to write instead ([details](docs/agent-integration.md#a-rule-that-keeps-a-command-out)).
+
+### Changed
+
+- The agents' hook writes a fixed line, `loadcap run -- npm run build` (`-q` with a pipe), so one exact permission rule can allow it in Claude Code and Codex. `loadcap run` finds sizes and label itself. `loadcap doctor` suggests only such exact rules, and names allow rules that let every command pass, such as `Bash(loadcap run *)` ([details](docs/agent-integration.md#a-rule-that-keeps-a-command-out)).
+- In an agent's sandbox without network (Codex's default), `loadcap run` adds about half as much time to a command as before: 0.6 instead of 1.2 seconds on a Mac.
+- `loadcap run` learns sizes in Codex's default sandbox too, for sandboxed runs only, and `loadcap limits` shows the limits there ([details](docs/agent-integration.md#codex-and-its-sandbox)).
+- The next command starts within about half a second; it was up to 2. loadcap itself uses less CPU time.
+- `loadcap run` and the agents' hook do about a tenth less work before each command.
+- With many jobs loadcap itself needs much less CPU: in a trial with 10 jobs held back by a CPU target, 2% of a core instead of 12%. Idle, it wakes the processor about half as often.
+- sbt 2 does its work in a server that stays. loadcap no longer learns a size from the small client alone, and `loadcap status` says that the server isn't counted.
+- When a self-hosted CI runner cancels a job (GitHub, Forgejo, GitLab, Buildkite), its `loadcap run` command ends too, on GitHub at once only with `exec loadcap run`. Not yet tried with a real runner ([details](docs/ci-runners.md#when-a-job-is-cancelled)).
+- While it waits, `loadcap run` says how long the command in front took before: `held by 'next build' (running 3 min; before, it took up to 5 min)`. It knows this from the last three whole runs of 10 seconds or more.
+- `loadcap run` says when its command uses far more memory than it asked for, or was stopped by somebody or the memory guard.
+- When as many jobs run as `loadcap limits --jobs` allows, a waiting command names that limit, not cores and memory that are free.
+- The last line of `loadcap status` says "none waited 3 s or more" instead of "none had to wait": a shorter wait may just have been on the screen.
+- `loadcap status` lists what runs first, then the queue in its order. Far back in a long queue, `loadcap run` prints a line every 30 seconds, not at each change ahead.
+- `loadcap fan` says at once what the new limit does, and its undo line goes back to the limit you had before.
+- `loadcap status` and `loadcap limits` say how many cores and how much memory a waiting job needs. `loadcap run` says when it is `.loadcap.json` that asks for the disk space it waits for.
+- `loadcap npm test` (without `run`), a command in quotes, a wrong `--cpu` or fan speed and an unknown job id are answered with what to type instead.
+- `loadcap limit 50%` asks whether you mean `loadcap limits`; the same for other commands with a missing or extra "s".
+- In a Git hook, `loadcap run --max-wait` says to run the Git command again, not the command in the hook, which would use up the kept place.
+- `loadcap run` says at once that a program isn't installed, instead of waiting for its turn first.
+- When a time limit (`timeout`, or an agent's own) ends a `loadcap run` that still waits, it says that the command was not started, and how `--max-wait` keeps its place in the queue.
+- `loadcap run` says when Vitest watches for changes in a terminal and so keeps its place in the queue, and no longer learns too few cores from it.
+- `loadcap leftovers` finds build helpers and language servers too ([details](docs/architecture.md#leftovers)).
+- `loadcap leftovers` recognizes VitePress and sphinx-autobuild servers, and `loadcap disk` lists `.zig-cache` and build folders made by Meson.
+- The dashboard says "Computer" where it said "Mac", since loadcap also runs elsewhere.
+- Windows: messages and the FAQ give lines that work in PowerShell, cmd and `.cmd` files: for another port, `50%`, options such as `-tl:off` and scripts without an ending.
+- Windows: `loadcap run -- CI=1 npm test` says how PowerShell and cmd set a variable.
+- Windows: the dashboard no longer offers settings that are refused there. "command not found" names a program that lies in the current folder, with the line that starts it.
+- `loadcap serve` says when loadcap has the port already, and `loadcap shutdown` how to end a `loadcap serve`.
+- The steps to uninstall say to end open agent sessions, because a `loadcap run` there would start loadcap again. They also name the MCP server and the backups that stay.
+- `loadcap uninstall` and `loadcap agents uninstall --all` name the files that `loadcap hook NAME --write` saved, so that you can delete them.
+- **Scoop (Windows, experimental):** each release has a manifest, `scoop install https://github.com/Ibrahem-al/loadcap/releases/latest/download/loadcap.json`. Run `loadcap shutdown` before `scoop update loadcap`, and `loadcap init` after it.
+- The README says that the Homebrew command works on Linux too, and how to install loadcap with mise.
+- Docs: why Rust worktrees should not share one `CARGO_TARGET_DIR` (tests can pass on another worktree's code), and [a slot](docs/worktrees.md#rust-worktrees-that-share-one-target-folder) for those who share it anyway.
+- Docs: tried lines for tmux, starship, Powerlevel10k and fish that show the queue. The zsh one no longer replaces a `precmd` of your own.
+- Docs: loadcap [in Git hooks](docs/run.md#git-hooks) (husky, lefthook, pre-commit), and in front of what a loop, `xargs -P` or `parallel` starts.
+- Docs: [which page is for whom](docs/README.md), [how to go back to an earlier version](docs/faq.md#how-do-i-go-back-to-an-earlier-version), [what loadcap stores about your commands](docs/faq.md#what-does-it-store-about-my-commands), and the line that puts a just, mise or Task target [in the queue](docs/run.md#just-mise-and-task).
+- The entry in the MCP Registry and the MCP bundle have loadcap's icon.
+- loadcap's rules tell agents to keep servers and watchers out of the queue, and to leave other agents' jobs alone unless you ask.
+
+### Fixed
+
+- A job whose size doesn't fit next to your other programs no longer holds up the jobs behind it while no loadcap job runs. It keeps its place.
+- Linux: when memory runs out before loadcap can stop a job, the kernel ends the job, not your other programs or loadcap itself.
+- `loadcap run` says when Linux killed the command because memory ran out.
+- A waiting job says how much memory is missing, and when the end of the running jobs won't be enough because other programs hold the rest.
+- The line about a command's size says that only earlier runs of 10 seconds or more count.
+- The MCP tools `stop_job` and `resume_job` no longer call a stopping job "pausing", or a waiting one "running".
+- `loadcap doctor` says what to do when memory is too short for its test jobs.
+**Security**
+
+- `loadcap status`, `loadcap top` and messages to other agents no longer show passwords and tokens of a usual shape from the command of a job without a label. `loadcap report` and `loadcap leftovers` know more such shapes (`curl -u name:password`).
+
+**Queue and `loadcap run`**
+
+- Adjacent time rules use the same clock reading. A job can no longer slip through a momentary gap between CPU limits.
+- Undoing a new rule preserves unrelated limits added to it later. `loadcap limits` explains which other rules still apply.
+- The dashboard, `loadcap top` and refusal messages show memory limits you can request without rounding up. Long values fit on narrow screens.
+- When a build releases a disk reservation, loadcap checks how much space is free before admitting the next build on that volume.
+- With sccache, `loadcap project init` keeps the usual Cargo reservation when a cached build used less.
+- `loadcap report` counts the time spent on each wait reason, including when a job holding a slot pauses or resumes.
+- Keyboard focus follows a job into Paused and back. In a short terminal, `loadcap top` makes room for the selected job's resume command.
+- If `loadcap run` is killed, the next job can start sooner once the command ends. A worker still running in the same group keeps its place through a coordinator restart.
+- A plain command keeps its CPU limit while the memory guard waits. If you pause a job after the guard asks it to stop, it stays paused when memory recovers. A coordinator that restarts within five seconds can still tell the terminal why the guard stopped a job.
+- On Linux, a job with its own CPU or memory limit keeps the CPU, memory and swap limits of the systemd scope it started in.
+- Removing the current working directory in another terminal no longer prevents a command from running.
+- A paused job in a sandbox whose coordinator goes away says that it keeps waiting, not that its command runs directly after a minute.
+- A job that you pause while it waits doesn't start before `loadcap resume`. Stop and Cancel also work in the moment when a command starts.
+- A resumed job that waits for somebody to start it again is no longer shown as paused by you.
+- When several jobs start together, the queue recalculates who is ahead for each shared slot. A job waiting on a rule or disk space no longer costs its agent a second turn.
+- Fractional CPU and memory reservations that add up exactly to a limit now fit. Wait messages show small memory shortages in MB when needed.
+- History now shows jobs that finished at the same time even when the list spans several pages.
+- A paused job that the memory guard ends says so, in the terminal and in `loadcap report`. It looked as if the command itself had failed.
+- `loadcap resume` while memory is short no longer promises too much: a plain command that is ended before memory is free has to be run again. With `allow_relaunch`, loadcap starts it again, and no longer if you stop it after that.
+- `loadcap limits --keep-ram` counts at once for the jobs that wait: its answer no longer shows a job as waiting that it has just ended, and no longer gives the old amount as the reason.
+- With `loadcap cap` or `loadcap fan`, the windows of the agents' desktop apps no longer go to background priority, nor does a job that an agent started while it saves.
+- A lower limit ends every waiting job that can never fit any more, not only the first. Under a rule such as `when active` they wait.
+- Pause, Stop and `loadcap cap` also reach processes that a command starts in a group of their own, as Turborepo and pnpm 11 do, and the learned size counts them ([what they reach](docs/faq.md#what-do-pause-stop-and-cancel-reach)).
+- `loadcap cap 50` gives a build steadily what the target leaves it; it got much less, in swings. On macOS it also moved jobs to the efficiency cores, which only `loadcap fan` does now. Each stop lasts half a second at most.
+- `loadcap cap` and `loadcap fan` slow a new job after about 2 seconds. It could take 7, so short builds often ran at full speed.
+- A training in a terminal that was opened after loadcap started is no longer stopped for moments by `loadcap cap` or `loadcap fan`: its shell took it for suspended.
+- `loadcap fan quiet` no longer slows every job for good where the fans never turn slower than about 2000 RPM.
+- A first run that fails or is very short no longer lowers the size of the next one, and a build that starts right after another no longer gets too little memory.
+- A program that comes from stdin (`python - <<EOF`, `duckdb shop.db < report.sql`) no longer gets the size of the one before it, and `--rows 1000000` and `--rows 50000000` are measured apart.
+- A size learned from one runaway is forgotten after 8 more runs of 10 seconds or more, also when those fail or are slowed. Tests that stayed red kept it up.
+- Macs with programs for Intel: `--max-ram` counted memory that forked processes share once in each and could end a job below its limit. With an Intel Python on an Apple chip loadcap saw a quarter of the free memory.
+- `loadcap run` starts scripts without a `#!` line, passes on open files (`diff <(a) <(b)`), and keeps the command's exit code when its own lines can't be written.
+- Ctrl-C on a waiting `loadcap run` in an npm script takes it out of the queue at once; it stayed for up to 10 seconds. A command that a script starts with `loadcap run ... &` or protects with `trap '' INT` is no longer ended by Ctrl-C once it runs. One that still waits leaves the queue; it stayed, and started after the script was gone.
+- A job that waits for the GPU (`--gpu`) no longer holds up the builds and tests behind it. They start when they fit, and the GPU is kept for the next job in the queue that needs it.
+- With `allow_relaunch`: a command that Resume had started again, and whose end loadcap missed because it was restarted, is shown as "Result unknown". Resume no longer runs it once more.
+- Scripts in a temporary folder keep their own sizes: `python /tmp/b.py` no longer gets the size learned from `python /tmp/a.py`.
+- `cargo test -- --test-threads=1` with a core limit says that `cargo` got fewer workers, and is measured apart from runs without the limit.
+- A waiting `loadcap run` that was killed no longer gets a turn, so the next job starts at once.
+- Windows: commands notice at once that loadcap isn't running. It took 2 to 4 seconds.
+- Windows: after Ctrl-C, programs that a command has started, as `npm run` does, get up to five seconds to clean up. A Visual C++ build ends within about a second.
+- Windows: paths and labels with letters such as `ö` or `日` come out right in Git Bash, in pipes and for coding agents.
+- Windows: `loadcap run` is no longer taken for one inside another job by chance, when Windows gives that job the process number of an ended parent.
+- `loadcap run` finds the queue in the macOS sandboxes of Zed, Gemini CLI, Antigravity and Copilot CLI.
+- The dashboard no longer shows a job that failed or was cancelled as 100% done in its details.
+- `loadcap cancel` no longer says "cancelled" about a job that had already ended.
+- Small memory limits are shown as typed (`100 MB`), `loadcap project` lists nothing from a file with a mistake, and a job refused while it waits is no longer shown as running.
+- `loadcap status`, `top` and `project init` no longer end with an error where the locale (such as `de_DE.ISO8859-1`) doesn't know a character of a label or path.
+
+**Coordinator** (loadcap's background process)
+
+- `loadcap top` keeps the job list when a busy coordinator doesn't say in time what a job waits for.
+- The MCP job list distinguishes a command that is stopping from one that is pausing.
+- Source archives include the files needed to run the packaged tests.
+- A login service recreates its data folder if it was deleted and reports an unwritable log. On Linux, commands from cron or `su -` can find an existing systemd user session.
+- When the data folder can't be used, the message names the closed file in it, or the link whose disk isn't connected. `loadcap uninstall --purge` also works on exFAT disks, and says when the data folder is a link.
+- Dashboard sleep messages now apply to Linux as well as macOS. Command examples in the guides paste cleanly into zsh.
+- It goes on when the disk is full, and its log stays at about 10 MB. A damaged `state.db` is renamed, and loadcap begins with a new one.
+- It outlives the terminal that started it, and starts where macOS refuses the login service, as over SSH.
+- After sleep, waiting commands keep their place, and `--max-wait` counts the time asleep.
+- Jobs that were paused for sleep no longer go on when a Mac with a closed lid wakes for a few seconds. A night asleep is no missed checkpoint, and timers start again when the clock is set back.
+- After an upgrade the browser shows the new dashboard, not an old copy. Its switches can be seen in Windows' high contrast, and a screen reader isn't told about a lost connection every minute.
+- A note that ends in half an emoji is taken; it could not be delivered. A request with a number of a million digits no longer stops the coordinator for over a minute (Python before 3.9.14).
+- Where the login service's Python no longer has loadcap, as after a move from pip to pipx, `loadcap start` and `loadcap run` start the coordinator without the service, and `loadcap doctor` names `loadcap init`.
+- A relative `LOADCAP_HOME` means the same folder for all of loadcap's files, and an empty `LOADCAP_PORT` counts as not set; the coordinator didn't start.
+- Linux: `loadcap shutdown` no longer says "stopped" for a systemd unit that wasn't running while a `loadcap serve` goes on.
+- Two coordinators can't share a data folder any more, whatever their ports.
+- A command that waits while an upgrade replaces loadcap's files keeps its `loadcap run` when its turn comes.
+
+**Agents and trainings**
+
+- If Claude Code has the rules without the skill, `loadcap doctor` includes `--no-skill` in its upgrade instructions.
+- `loadcap doctor` explains when an instruction file needs UTF-8 before you can update it (thanks to @flaviomartil, #22).
+- `loadcap init` renews a hook that an upgrade of Python has broken; it let every command pass without a word.
+- The hooks of Copilot CLI, Antigravity, Qwen Code and Gemini CLI work on systems without `/bin/ps` too, such as NixOS, and on Alpine.
+- `loadcap agents uninstall` removes a second copy of the rules too.
+- A package script that the hook can't read no longer keeps the rest of the line out of the queue (`npm run icons && npm run build`), and `cd ~/web && npm run build` is queued.
+- MCP: a tool refuses an argument it doesn't know. It was ignored, so `set_cpu_cap` with a misspelled option could slow the whole computer.
+- `loadcap leftovers` knows `chrome-devtools-mcp`, and takes programs that use Claude's Agent SDK or `codex-acp` for agents.
+- The hook queued nothing with python.org's Python 3.9 for Intel Macs.
+- On a full disk, or when two write at once, no half-written files are left for agents, the login service or shims, and the error names the file.
+- The hooks of all agents, the login service and the setup skill also look in `/opt/local/bin`, where MacPorts installs programs.
+- Claude Code: commands in `sandbox.excludedCommands`, such as `docker build`, stay outside the sandbox.
+- A permission rule with a star inside a word, such as `Bash(cargo publish*)`, no longer keeps `cargo build` out of the queue.
+- `loadcap agents install` says when an `AGENTS.override.md` hides the rules from Codex.
+- The same `loadcap run -- python train.py`, entered again after a crash or a stop, goes on from its newest checkpoint.
+- Training client: a script with `client.init()` behind `loadcap run` starts in an agent's sandbox without network. It waited there for good.
+- Training client, macOS: a second start of the same training is refused whatever language and time zone its terminal has.
+- Training client: a pause before training no longer says "at step 0" when there is a later checkpoint.
+- Training client: the same `loadcap run`, entered again after a stop, removes the stopped entry it goes on from. Resume on that entry could begin the finished training again from step 0.
+- Training client: a script started again after `loadcap stop` waits for `loadcap resume`. It ended at once, without a word.
+- `config.json` also counts when Windows PowerShell 5 wrote it; a memory limit in it was ignored without a word.
+
 ## [0.5.1] - 2026-12-31
 
 **After upgrading, restart the coordinator** (`loadcap init` again if it starts at login, or else `loadcap shutdown` and then `loadcap start`), and update the plugin or the Gemini CLI extension if you use one: they bring the agent hook, and are updated separately.

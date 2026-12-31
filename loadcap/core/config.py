@@ -1,4 +1,4 @@
-"""Paths, ports, instance isolation, default settings and the timing constants every part uses."""
+"""Paths, ports, instance isolation and the timing constants every part uses."""
 import json
 import logging
 import os
@@ -9,6 +9,7 @@ import shutil
 from .. import __version__ as VERSION, system  # noqa: F401  (VERSION: re-exported)
 
 
+GB = 1024.0 ** 3
 HOME = os.path.expanduser("~")
 # BASE is the installed package (the built dashboard, the Swift helper sources). DATA is where this
 # instance writes (logs/, run/, bin/, the default state.db): ~/.loadcap, or LOADCAP_HOME.
@@ -17,7 +18,7 @@ DEFAULT_DATA = os.path.join(HOME, ".loadcap")
 DATA = os.path.abspath(os.path.expanduser(os.environ.get("LOADCAP_HOME") or DEFAULT_DATA))
 LOG_DIR = os.path.join(DATA, "logs")
 RUN_DIR = os.path.join(DATA, "run")
-PORT = int(os.environ.get("LOADCAP_PORT", "7777"))
+PORT = int(os.environ.get("LOADCAP_PORT") or "7777")         # (set but empty: as in service.port)
 DB_PATH = os.path.abspath(os.path.expanduser(os.environ.get("LOADCAP_DB") or os.path.join(DATA, "state.db")))
 # Anything but the default instance (port 7777, ~/.loadcap/state.db) is a test instance: it must
 # not read the relay token, call the real kaggle CLI or run the sleep watcher (which talks
@@ -37,19 +38,34 @@ ALLOW_PEER = not ISOLATED or os.environ.get("LOADCAP_ALLOW_PEER") == "1"
 PEER_PIDS_CMD = os.environ.get("LOADCAP_PEER_PIDS_CMD", "")
 
 
+USER_CONFIG_PATH = os.path.join(DATA, "config.json")
 
 
 def _read_user_config():
-    """LOADCAP_HOME/config.json: settings only the user changes, outside the HTTP API. Read once, at startup."""
+    """LOADCAP_HOME/config.json: settings only the user changes, outside the HTTP API. Read once, at startup.
+    -> (them, what is wrong with a file that could be meant to lock the limits, or "")"""
     try:
-        with open(os.path.join(DATA, "config.json")) as f:
-            cfg = json.load(f)
-        return cfg if isinstance(cfg, dict) else {}
-    except (OSError, ValueError):
-        return {}
+        with open(USER_CONFIG_PATH, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return {}, ""
+    except OSError as e:
+        return {}, "the file cannot be read: %s" % (e.strerror or e)
+    try:
+        cfg = json.loads(raw)       # (bytes: also UTF-16, which PowerShell's > writes)
+    except (ValueError, RecursionError):
+        cfg = None
+    if isinstance(cfg, dict):
+        return cfg, ""
+    return {}, "the file is not a valid JSON object" if b"limits_locked" in raw.replace(b"\0", b"") else ""
 
 
-USER_CONFIG = _read_user_config()
+USER_CONFIG, LIMITS_LOCK_PROBLEM = _read_user_config()
+# "limits_locked": true there: PUT /settings makes the limits stricter, never looser (limits_lock.py). Unlike the others
+# it fails to the locked side: a value that is neither true nor a plain "no", or a broken file with that name in it, locks too.
+LIMITS_LOCKED = bool(LIMITS_LOCK_PROBLEM) or USER_CONFIG.get("limits_locked") not in (None, False)
+if LIMITS_LOCKED and not LIMITS_LOCK_PROBLEM and USER_CONFIG["limits_locked"] is not True:
+    LIMITS_LOCK_PROBLEM = "its value there is neither true nor false"
 # Relaunching a job's resume_cmd from the coordinator (Resume of a job whose process has exited) runs a
 # shell command that came in over the local HTTP API. Off unless the user turns it on outside that API:
 # LOADCAP_ALLOW_RELAUNCH=1 in the service's environment, or "allow_relaunch": true in LOADCAP_HOME/config.json
@@ -86,36 +102,6 @@ def check_instance():
         raise SystemExit("refusing to start: a non-default instance (LOADCAP_PORT=%d) would open the live "
                          "database %s; set LOADCAP_HOME (and LOADCAP_DB) to a temp dir" % (PORT, live))
 
-DEFAULT_SETTINGS = {
-    "backends": {"mac": True, "colab": True, "kaggle": True},
-    "ram_headroom_gb": 8,            # placeholder: the default scales with the machine (default_ram_headroom_gb)
-    "guard_mode": "growth",          # growth | strict
-    "swap_growth_mb": 64,
-    "pause_cloud_on_sleep": False,
-    "keep_warm_minutes": 20,
-    "stall_steps": 500,
-    "public_site_url": "",           # (publishing is manual: there is no timed publish, see REMOVED_SETTINGS)
-    "wake_grace_s": 180,
-    "mac_gpu_slots": 1,              # Mac GPU jobs at once (0 = none)
-    # the fan limit: quiet | balanced | full (no limit) | custom (fan_max_rpm). See Core.heat_tick.
-    "fan_limit": "full",
-    "fan_max_rpm": 3000,
-    # caps on what Mac leases may add up to; 0 = no cap
-    "max_cpu_cores": 0,
-    "max_ram_gb": 0,
-    "max_mac_jobs": 0,               # granted Mac leases at once (1 = one Mac job at a time)
-    # live CPU-% cap (0 = off, or 10..95) and Tier 3 agent-child throttling
-    "cpu_cap_pct": 0,
-    "throttle_agent_children": True,
-    "throttle_agent_duty": False,
-    # `loadcap run` without --cpu/--ram: measure commands and size their next lease by it (core/learned.py)
-    "learn_sizes": True,
-    # Health, plan, facts, recaps and metrics written before the visibility boundary (Core: visibility_boundary)
-    # are withheld from the public snapshot: an older version stored them without the "private" of the
-    # envelope they came in. True: the user has looked at them and wants them published.
-    "publish_pre_2026_11_30": False,
-}
-
 
 def default_ram_headroom_gb(total_gb):
     """The RAM headroom when the user has not set one: 15% of the machine's RAM, at least 1.5 GB and at
@@ -131,12 +117,6 @@ def default_ram_headroom_gb(total_gb):
 
 
 FAN_PRESETS = {"quiet": 2000, "balanced": 3500, "full": None}
-# whole numbers, with their bounds
-INT_SETTINGS = {"fan_max_rpm": (1500, 7000), "max_cpu_cores": (0, None), "max_mac_jobs": (0, None), "mac_gpu_slots": (0, None),
-                "cpu_cap_pct": (0, 95)}
-# settings that are nobody's business but the user's: a change is logged in a private event
-LOCAL_SETTINGS = {"fan_limit", "fan_max_rpm", "max_cpu_cores", "max_ram_gb", "max_mac_jobs", "mac_gpu_slots",
-                  "cpu_cap_pct", "throttle_agent_children", "throttle_agent_duty", "learn_sizes", "publish_pre_2026_11_30"}
 # Settings that no longer exist: a stored value is removed at startup, and PUT /settings refuses them.
 REMOVED_SETTINGS = {"publish_auto_minutes": "timed auto-publish was removed: publishing is manual, a snapshot is "
                                             "sent only when Publish is pressed (POST /publish)"}
@@ -173,11 +153,12 @@ DETACHED = "detached: its process now runs"                     # jobs.reason: s
 # label goes into the job's event only (private when either job is). Older rows named it: see _public_reason.
 DETACHED_REASON = DETACHED + " another job"
 OLD_RUNNING = "the old process is still running"                # a relaunch waits for the job's previous process
+INNER_RUNNING = "a loadcap run that it left in the background is still running"      # ...and for what works in its lease (nested.py)
 DECLARE = "declare its resources: POST /leases for this job first"   # a relaunch under a cap with no known sizes
 # a job that said it exited while its process is still there (a notebook kernel): flagged after this long
 # (at once when the report says so itself, "process_alive": true)
 LINGER_FLAG_S = 30
-MAX_CWD = 1000
+MAX_CWD = 4096                       # a longer path can be opened nowhere (PATH_MAX)
 QUARANTINE_KEEP_DAYS = 30            # relay items and rows that could not be applied (table quarantine)
 COOP_QUIET_S = 600                   # a guard stop request for a job without a pid whose session went quiet is given up on after this
 STALE_EXPIRE_S = 86400               # a session without heartbeats for this long is as good as ended for its jobs without a pid
@@ -186,11 +167,15 @@ RESUME_LOSS_S = 15 * 60              # a relaunch that lost more work than this 
 # housekeeping (Core.housekeeping): what is deleted, and how often. Events and metrics are kept for good.
 OUTBOX_KEEP_DAYS = 14                # delivered heartbeat items (commands, notes, changes)
 SANDBOX_END_S = 15                   # `loadcap run` says how its command ended within this time
+KILLED_SAID_S = 1.0                  # ...and run_guard.py within this time that both were killed
 # how a finished job ended. "refused": its lease was; "not_started": the command could not be started; "unknown": the
 # command of a `loadcap run` ended and nobody could say how. It may have succeeded, so nothing starts it again
 END_REASONS = ("done", "failed", "cancelled", "stopped", "refused", "not_started", "unknown")
 ENDED_AWAY = "ended while loadcap was away: check the output"
+ENDED_WAITING = "its loadcap run ended while loadcap was away. It was still waiting, so the command has probably never run"
 ENDED_UNSEEN = "ended, but its loadcap run could not say how: check the output"
+# jobs.reason of a sandboxed one that is not over yet (sandbox_queue.py)
+LEFT_RUNNING = "its command has ended, but something it left in the background still runs and keeps its place"
 LEASE_KEEP_DAYS = 30                 # released and refused leases
 FLAG_KEEP_DAYS = 90                  # resolved anomaly flags
 SIZE_KEEP_DAYS = 60                  # learned sizes of a command that has not run since
@@ -210,10 +195,13 @@ HEAT_RESUME_S = 120                  # below the release threshold for this long
 HEAT_STALE_S = 30                    # no reading from the fan monitor for this long: there are no readings
 HEAT_NODATA_S = 1800                 # no usable reading for this long: the limit is suspended (everything released and resumed)
 HEAT_DUTY = {2: 0.75, 3: 0.50, 4: 0.35, 5: 0.20}   # levels 2-5: the share of every slice a slowed job runs
-HEAT_SLICE_S = 2.0
-CPU_DUTY_FLOOR = 0.20                # hard duty floor (max ~1.6 s stop on a 2 s slice: no DataLoader/RPC timeouts)
-CPU_RECOVER_STEP = 0.10              # recover slowly: +10% duty per CPU_RECOVER_S while under target
-CPU_RECOVER_S = 5.0
+HEAT_SLICE_S = 0.6                   # (no stop is longer than half a second, as with --max-cpu: job_limits.MOST_STOP_S)
+CPU_DUTY_FLOOR = 0.20                # hard duty floor
+CPU_RECOVER_STEP = 0.10              # recover in steps: at most +10% duty with each reading (a second)
+LOW_HOLD_S = 30.0                    # what is at background priority for the CPU cap stays there this long after the jobs run at
+                                     # full speed again: back at once, it would go over the target every few seconds
+# cpu_cap["jobs"]: the live target that counts loadcap's jobs alone, when there is none
+NO_JOBS_CAP = {"limit_pct": 0, "active": False, "duty": 1.0, "used_pct": 0.0, "action": ""}
 TIER3_DUTY_FLOOR = 0.50              # opt-in agent-child slicing never drops below 50%
 TIER3_HOT_CPU_PCT = 200.0            # opt-in agent-child slicing requires >200% CPU (2+ cores)...
 TIER3_HOT_HOLD_S = 30.0              # ...sustained for at least 30 s

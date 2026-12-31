@@ -4,786 +4,185 @@
 
 The agent runs this before every shell command, so it uses the standard library only and imports little.
 
-What it does: when a command is on the list of heavy ones (HEAVY below, documented in
-docs/agent-integration.md) it puts `loadcap run --cpu N --ram G --label L -- ` in front of that command
-(--approx-cpu and --approx-ram where they are known: these numbers are estimates, and a learned size is better).
+What it does: when a command is on the list of heavy ones (heavy_programs.py: HEAVY, documented in
+docs/agent-integration.md) it puts `loadcap run -- ` in front of that command, or `loadcap run -q -- ` where its output goes
+into a pipe or file. Never more, so that a permission rule can name the new line exactly: `loadcap run` finds sizes and label
+itself, with the same list (project_file.heavy).
 The rest of the text is never re-quoted or moved: `cd web && next build 2>&1 | tail` becomes
-`cd web && loadcap run ... -- next build 2>&1 | tail`.
+`cd web && loadcap run -q -- next build 2>&1 | tail`.
 
 What it leaves alone: every command it does not recognise, anything it cannot parse with certainty
 (heredocs, subshells, loops, background jobs, ...), commands the user has permission rules for, and
 everything when loadcap is not installed or its coordinator does not answer. It fails open: any error
 means no output and exit status 0, and the agent runs the command as it was.
 
-As a plugin it says once per session, to the person and not to the model, that loadcap is not installed: see hint().
+A project's .loadcap.json can list more commands to queue, and some to leave alone: see listed().
+
+What it says, it says to the person and not to the model (systemMessage), and seldom: as a plugin that loadcap is not
+installed (once per session, see hint()), that it wasn't running (the same, see not_running()), and that one of the user's
+rules keeps a command out of the queue (once per project, see kept_out()). Each time, but only while the queue is busy: what
+the command waits for (see waits_for()). LOADCAP_HOOK=quiet: nothing.
 """
-import json
-import os
-import re
 import sys
 
-WORD_END = " \t\n;&|<>()"
-# At the start of a command these mean shell syntax, or change what later words mean: hands off.
-SYNTAX = {"if", "then", "elif", "else", "fi", "for", "foreach", "while", "until", "repeat", "do", "done", "end", "case",
-          "esac", "select", "function", "coproc", "{", "}", "[[", "!", "alias", "unalias", "exec", "trap", "enable"}
+
+def _bytecode_of_apple():
+    """Apple's Python has its standard library without bytecode, and keeps that in the user's cache folder, except when it
+    is started with -E: then it compiled json, re and all they need again for every command, half of this hook's time."""
+    if sys.platform != "darwin" or "/Python3.framework/" not in sys.base_prefix + "/" or sys.pycache_prefix or not sys.dont_write_bytecode:
+        return
+    import posix                            # (built in; os would have to be compiled first)
+    home = posix.environ.get(b"HOME", b"").decode("utf-8", "surrogateescape")
+    if home.startswith("/"):
+        sys.pycache_prefix = home + "/Library/Caches/com.apple.python"      # (where Apple's Python has it itself)
+        sys.dont_write_bytecode = False
+
+
+_bytecode_of_apple()
+
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # (other programs load this file from elsewhere)
+from heavy_commands import _composer_script, _package_scripts, _timed, _waits_for_somebody, heavy, unwrap  # noqa: E402
+from heavy_programs import ALL, HEAVY, MAY_BE_SHORT, _endless, _half, never  # noqa: E402
+from permission_rules import RULES, _project_dirs, _repository, allows_only, behind_loadcap, misses, rules_for, session_in  # noqa: E402
+from shell_line import ASSIGN, UNREADABLE, Unsure, parse  # noqa: E402
+# (only for those that use this file as a module)
+from heavy_programs import _program  # noqa: E402,F401
+from permission_rules import Rule, _claude_rules, _rule_dirs, _same_prefix, _session, changed, fits, has_rule, pattern_rule, windows_names  # noqa: E402,F401
+from shell_line import without_variables  # noqa: E402,F401
+sys.path.pop(0)
+
+WINDOWS = os.name == "nt"
 # After one of these the PATH may differ from the one this hook sees.
 CHANGES_PATH = {"source", ".", "export", "eval", "conda", "mamba", "micromamba", "nvm", "workon", "module"}
 # Variables that would change loadcap itself (a Python program), not only the command behind it.
 OURS_TOO = ("PYTHON", "LOADCAP_", "LD_", "DYLD_")
 QUEUED = re.compile(r"(^|[\s/])loadcap(\.exe)?\s+run(\s|$)")        # `loadcap run`, also behind `time` or in `bash -c "..."`
-ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
-# $(nproc), $(sysctl -n hw.ncpu): plain words only, so the first ")" is the end
-SIMPLE_SUBST = re.compile(r"\$\([A-Za-z0-9_ ./=:-]*\)")
-SIMPLE_VAR = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\}|[0-9?#@*$-])")
-
-
-class Unsure(Exception):
-    """Something this small parser does not handle: leave the whole command alone."""
-
-
-class RunsOn(Unsure):
-    """A package script that starts a server or a watcher: it would keep its lease for as long as that runs."""
+IN_HOME = re.compile(r"(~|\$HOME|\$\{HOME\})(/[A-Za-z0-9_.@+-]+)+/?$")
 
 
 class NotInstalled(Unsure):
     """There is something to queue, but no loadcap command."""
 
 
-# ------------------------------------------------------------------------------------- reading the command
-class Word(object):
-    def __init__(self, start, end, text, static):
-        self.start, self.end, self.text, self.static = start, end, text, static     # static: no expansion in it
-
-
-class Command(object):
-    """One simple command: its words, whether it has redirections, and the pipeline it belongs to."""
-
-    def __init__(self, pipeline):
-        self.words, self.redirected, self.pipeline, self.end = [], False, pipeline, 0
-
-
-def _expansion(s, i):
-    """The end of the $... at s[i], or None when the $ is a literal dollar sign."""
-    m = SIMPLE_VAR.match(s, i) or SIMPLE_SUBST.match(s, i)
-    if m:
-        return m.end()
-    if s[i + 1:i + 2] in ("(", "{", "[", "'"):
-        raise Unsure("expansion")
-    return None
-
-
-def _read_word(s, i):
-    start, out, static = i, [], True
-    while i < len(s) and s[i] not in WORD_END:
-        c = s[i]
-        if c == "'":
-            j = s.index("'", i + 1)         # (ValueError when it is not closed: also "leave it alone")
-            out.append(s[i + 1:j])
-            i = j + 1
-        elif c == '"':
-            i += 1
-            while s[i] != '"':              # (IndexError when it is not closed)
-                if s[i] == "`":
-                    raise Unsure("backquote")
-                if s[i] == "\\":
-                    if s[i + 1] == "\n":
-                        pass
-                    elif s[i + 1] in '"\\$`':
-                        out.append(s[i + 1])
-                    else:
-                        out.append(s[i:i + 2])
-                    i += 2
-                    continue
-                j = _expansion(s, i) if s[i] == "$" else None
-                if j:
-                    static = False
-                    out.append(s[i:j])
-                    i = j
-                else:
-                    out.append(s[i])
-                    i += 1
-            i += 1
-        elif c == "\\":
-            if s[i + 1] != "\n":
-                out.append(s[i + 1])
-            i += 2
-        elif c == "`":
-            raise Unsure("backquote")
-        elif c == "$":
-            if s[i + 1:i + 2] == '"':
-                raise Unsure("$ quoting")
-            j = _expansion(s, i)
-            static = static and not j
-            out.append(s[i:j or i + 1])
-            i = j or i + 1
-        else:
-            if c in "*?[{}~" or (c == "=" and i == start):
-                static = False
-            out.append(c)
-            i += 1
-    return Word(start, i, "".join(out), static)
-
-
-def parse(s):
-    """The simple commands of a shell command line, in order. Raises Unsure (or ValueError/IndexError)
-    for anything but simple commands joined by && || ; | and newlines, with ordinary redirections."""
-    pipeline, piped = 0, False
-    cmds = [Command(pipeline)]
-    i = 0
-    while i < len(s):
-        c, two = s[i], s[i:i + 2]
-        if c in " \t":
-            i += 1
-        elif two == "\\\n":
-            i += 2
-        elif c == "#":
-            while i < len(s) and s[i] != "\n":
-                i += 1
-        elif c == "\n" and piped and not cmds[-1].words and not cmds[-1].redirected:
-            i += 1                          # (after `|` the pipeline goes on in the next line)
-        elif two in ("&&", "||") or c in ";\n":
-            if two == ";;":
-                raise Unsure("case")
-            pipeline += 1
-            piped = False
-            cmds.append(Command(pipeline))
-            i += 2 if two in ("&&", "||") else 1
-        elif c == "|":
-            piped = True
-            cmds.append(Command(pipeline))
-            i += 2 if two == "|&" else 1
-        elif c in "<>" or two == "&>":
-            if two in ("<<", "<>", "<(", ">("):
-                raise Unsure("heredoc or process substitution")
-            i += 1
-            while i < len(s) and s[i] in ">&|":
-                i += 1
-            while s[i:i + 1] in (" ", "\t") or s[i:i + 2] == "\\\n":
-                i += 1 if s[i] != "\\" else 2          # (else a file on the next line would pass for the command)
-            target = _read_word(s, i)
-            if target.end == i:
-                raise Unsure("redirection")
-            cmds[-1].redirected = True
-            i = cmds[-1].end = target.end
-        elif c in "&()":
-            raise Unsure("background job or subshell")
-        else:
-            w = _read_word(s, i)
-            i = w.end
-            if s[i:i + 1] in ("<", ">") and re.match(r"(\d+|\{\w+\})$", s[w.start:w.end]):
-                if w.text not in ("0", "1", "2"):       # loadcap run passes on only these three
-                    raise Unsure("extra file descriptor")
-                continue
-            cmds[-1].words.append(w)
-            cmds[-1].end = w.end
-    cmds = [c for c in cmds if c.words or c.redirected]
-    for c in cmds:
-        if c.words and s[c.words[0].start:c.words[0].end] in SYNTAX:
-            raise Unsure("shell syntax")
-    return cmds
-
-
-# ----------------------------------------------------------------------------------- what counts as heavy
-ALL = "all"         # keeps every core busy: half of the machine's cores are asked for, at least 4
-GB_PER_WORKER = 0.5 # (both as in loadcap/usual_sizes.py)
-_sizes = None
-NEVER = {"--help", "-h", "--version", "-version", "help", "--watch", "-w", "--dry-run", "--list", "--list-tests",
-         "--collect-only", "--co", "--ui", "--debug"}
-
-
-def _sub(args, *names):
-    """Is the first word that is not an option one of names? (`cargo +nightly --locked build`)"""
-    first = next((a for a in args if a[:1] not in ("-", "+")), "")
-    return first if first in names else ""
-
-
-def _after(args, name):
-    return args[args.index(name) + 1:]
-
-
-def _count(args, short, long):
-    """N of `-j N`, `-jN`, `--jobs N`, `--jobs=N`. None: not given. ALL: no number, or one we can't read."""
-    for i, a in enumerate(args):
-        if a == "--":
-            break
-        if a in (short, long):
-            v = args[i + 1] if i + 1 < len(args) else ""
-        elif a.startswith(long + "="):
-            v = a[len(long) + 1:]
-        elif a.startswith(short) and not a.startswith("--"):
-            v = a[len(short):].lstrip("=")
-        else:
-            continue
-        return int(v) if v.isdigit() else ALL
-    return None
-
-
-def usual(command, workers=None):
-    """(cores, GB) from the table that `loadcap run` uses too. workers: the number the command itself gives, or ALL."""
-    global _sizes
-    if _sizes is None:
-        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sizes.json"), encoding="utf-8") as f:
-            _sizes = json.load(f)["sizes"]
-    cpu, ram = _sizes.get(command) or _sizes.get(command.split()[0]) or (4, 4)
-    if workers in (None, ALL):
-        return workers or cpu, ram
-    return workers, max(ram, min(workers, os.cpu_count() or 1) * GB_PER_WORKER)
-
-
-def _subcommand(*names):
-    def rule(prog, args):
-        name = _sub(args, *names)
-        return name and (prog + " " + name,) + usual(prog + " " + name)
-    return rule
-
-
-def _webpack(prog, args):
-    return not _sub(args, "serve", "s", "watch", "w", "configtest", "info", "init") and ("webpack",) + usual("webpack")
-
-
-def _monorepo(prog, args):
-    if prog == "nx" and re.search(r"\s(-t|--targets?)[ =](\S+,)?(%s)[, ]" % "|".join(SERVES), " %s " % " ".join(args)):
-        return None                         # `nx run-many -t serve`
-    names = ("build", "test", "run-many", "affected")
-    name = _sub(args, *names) or (_sub(args, "run") and _sub(_after(args, "run"), "build", "test"))
-    return name and (prog + " " + name,) + usual(prog + " " + name)
-
-
-def _cargo(prog, args):
-    n = _count(args, "-j", "--jobs")
-    if _sub(args, "nextest"):
-        return _sub(_after(args, "nextest"), "run") and ("cargo nextest",) + usual("cargo nextest", n)
-    name = _sub(args, "build", "b", "test", "t", "bench", "check", "c", "clippy", "doc", "install")
-    label = "cargo " + {"b": "build", "t": "test", "c": "check"}.get(name, name)
-    return name and (label,) + usual(label, n)
-
-
-def _go(prog, args):
-    name = _sub(args, "build", "test")
-    return name and any(a.endswith("...") for a in args) and ("go " + name,) + usual("go " + name)
-
-
-def _xcodebuild(prog, args):
-    light = ("-list", "-showsdks", "-showBuildSettings", "-showdestinations", "-usage", "-checkFirstLaunchStatus",
-             "-runFirstLaunch", "-license", "-downloadPlatform", "-showComponent", "clean")
-    actions = ("build", "test", "archive", "analyze", "build-for-testing", "test-without-building", "docbuild", "install")
-    name = next((a for a in args if a in actions), "")
-    if not name and any(a in light or a.startswith("-export") or a.startswith("-create") for a in args):
-        return None
-    return (("xcodebuild " + name).strip(),) + usual("xcodebuild")
-
-
-GRADLE_TASK = re.compile(r"(?:.*:)?(assemble|build|bundle|check|compile|connected|install|lint|package|test)(?!Environment)\w*$")
-
-
-def _gradle(prog, args):
-    task = next((a for a in args if a[:1] != "-" and GRADLE_TASK.match(a)), "")
-    return task and not {"-t", "--continuous", "-m"} & set(args) and ("gradle " + task.split(":")[-1],) + usual("gradle")
-
-
-def _maven(prog, args):
-    goal = next((a for a in args if a in ("compile", "test", "package", "verify", "install", "deploy")), "")
-    return goal and ("mvn " + goal,) + usual("mvn")
-
-
-def _make(prog, args):
-    n = _count(args, "-j", "--jobs")
-    if n is None or (n != ALL and n <= 2) or {"-n", "--just-print", "--recon", "-q", "--question"} & set(args):
-        return None
-    return (prog + " -j",) + usual(prog, n)
-
-
-def _ninja(prog, args):
-    return not {"-t", "-n"} & set(args) and ("ninja",) + usual("ninja", _count(args, "-j", "--jobs"))
-
-
-def _cmake(prog, args):
-    return args[:1] == ["--build"] and ("cmake --build",) + usual("cmake", _count(args, "-j", "--jobs"))
-
-
-def _ctest(prog, args):
-    n = _count(args, "-j", "--parallel")
-    if n is None or (n != ALL and n <= 2) or any(a == "-N" or a == "--show-only" or a.startswith("--show-only=") for a in args):
-        return None
-    return "ctest -j", n, 4 if n == ALL else max(2, n * 0.5)
-
-
-def _meson(prog, args):
-    if not _sub(args, "compile"):
-        return None
-    n = _count(_after(args, "compile"), "-j", "--jobs")
-    if n is not None and n != ALL and n <= 2:
-        return None
-    n = ALL if n is None else n
-    return "meson compile", n, 4 if n == ALL else max(2, n * 0.5)
-
-
-def _pytest(prog, args):
-    n = _count(args, "-n", "--numprocesses")
-    if n is None or (n != ALL and n <= 1):
-        return None
-    return ("pytest -n",) + usual("pytest", n)
-
-
-def _docker(prog, args):
-    name = _sub(args, "build", "buildx", "compose", "image", "builder")
-    if name in ("buildx", "compose", "image", "builder"):
-        kind = _sub(_after(args, name), "build", "bake")
-        name = kind and name + " " + kind
-    return name and (prog + " " + name,) + usual(prog + " " + name)
-
-
-def _ffmpeg(prog, args):
-    return "-i" in args and len(args) > 2 and (prog,) + usual(prog)
-
-
-def _blender(prog, args):
-    return ({"-b", "--background"} & set(args)) and ("blender render",) + usual("blender")
-
-
-HEAVY = {
-    "next": _subcommand("build"), "vite": _subcommand("build"),
-    "nuxt": _subcommand("build", "generate"), "nuxi": _subcommand("build", "generate"),
-    "astro": _subcommand("build"), "gatsby": _subcommand("build"),
-    "ng": _subcommand("build"), "webpack": _webpack, "turbo": _monorepo, "nx": _monorepo,
-    "playwright": _subcommand("test"), "cypress": _subcommand("run"),
-    "cargo": _cargo, "go": _go, "swift": _subcommand("build", "test"), "xcodebuild": _xcodebuild,
-    "gradle": _gradle, "gradlew": _gradle, "mvn": _maven, "mvnw": _maven,
-    "dotnet": _subcommand("build", "test", "publish"), "flutter": _subcommand("build", "test"),
-    "make": _make, "gmake": _make, "ninja": _ninja, "cmake": _cmake,
-    "bazel": _subcommand("build", "test"), "bazelisk": _subcommand("build", "test"),
-    "pytest": _pytest, "py.test": _pytest,
-    "docker": _docker, "podman": _docker, "docker-compose": _subcommand("build"),
-    "ffmpeg": _ffmpeg, "HandBrakeCLI": _ffmpeg, "blender": _blender,
-    "ctest": _ctest, "meson": _meson,
-}
-
-# Wrappers and runners looked through to find the program that does the work.
-# name -> (options without a value, options with one)
-RUNNERS = {
-    "nohup": ((), ()),
-    "nice": (("--",), ("-n", "--adjustment")),
-    "stdbuf": ((), ("-o", "-e", "-i")),
-    "caffeinate": (("-d", "-i", "-m", "-s", "-u", "--"), ("-t",)),
-    "env": (("-i", "--ignore-environment", "-", "--"), ("-u", "--unset")),
-    "npx": (("-y", "--yes", "--no", "--no-install", "-q", "--quiet", "--"), ()),
-    "bunx": (("--bun",), ()),
-    "pnpx": ((), ()),
-    "timeout": (("--foreground", "--preserve-status", "-v", "--verbose"), ("-k", "-s", "--kill-after", "--signal")),
-}
-RUNNERS["gtimeout"] = RUNNERS["timeout"]
-UV_RUN = (("--frozen", "--locked", "--no-sync", "--isolated", "--all-extras", "--all-groups", "--dev", "--no-dev", "--"),
-          ("--with", "--extra", "--group", "-p", "--python", "--package"))
-# Subcommands and programs that run until somebody ends them (see RunsOn)
-SERVES = ("start", "dev", "develop", "serve", "preview")
-SERVE_TOOLS = {"next", "vite", "nuxt", "nuxi", "astro", "gatsby", "ng", "webpack", "turbo", "nx"}
-SERVERS = {"nodemon", "serve", "http-server", "webpack-dev-server"}
-PM_EXEC = {"npm": ("exec", "x"), "pnpm": ("exec", "dlx"), "yarn": ("exec", "dlx"), "bun": ("x",)}
-NPM_RUN_ALL = {"run-p", "run-s", "npm-run-all"}
-
-
-def _skip_options(argv, spec):
-    """argv without its leading options, or [] when one of them is not in spec."""
-    flags, valued = spec
-    short_flags = {f[1] for f in flags if len(f) == 2 and f[0] == "-" and f != "--"}
-    i = 0
-    while i < len(argv) and argv[i][:1] == "-":
-        a = argv[i]
-        if a == "--" and "--" in flags:
-            return argv[i + 1:]
-        if a in flags:
-            i += 1
-        elif a in valued:
-            i += 2
-        elif any(a.startswith(v + "=") if v.startswith("--") else a.startswith(v) for v in valued):
-            i += 1
-        elif len(a) > 2 and a[1] != "-" and short_flags and all(c in short_flags for c in a[1:]):
-            i += 1
-        else:
-            return []
-    return argv[i:]
-
-
-def unwrap(argv, seen=None):
-    """argv from the program that does the work on: `timeout 60 npx next build` -> `next build`. seen: gets each form on the way."""
-    for _ in range(6):
-        if seen is not None:
-            seen.append(argv)
-        if not argv:
-            return argv
-        prog, rest = os.path.basename(argv[0]), argv[1:]
-        name = re.sub(r"(?<=.)@.*$", "", prog)
-        if prog == "nice" and rest and re.match(r"--?[0-9]+$", rest[0]):
-            argv = rest[1:]
-        elif prog in RUNNERS:
-            argv = _skip_options(rest, RUNNERS[prog])
-            if prog in ("timeout", "gtimeout"):
-                argv = argv[1:]             # the duration
-            elif prog == "env":
-                while argv and ASSIGN.match(argv[0]):
-                    argv = argv[1:]
-        elif name == "cross-env":
-            while rest and ASSIGN.match(rest[0]):
-                rest = rest[1:]
-            argv = rest
-        elif prog == "uv" and rest[:1] == ["run"]:
-            argv = _skip_options(rest[1:], UV_RUN)
-        elif prog in ("poetry", "pipenv", "pdm", "rye") and rest[:1] == ["run"]:
-            argv = rest[1:]
-        elif re.match(r"python[0-9.]*$", prog):
-            while rest and re.match(r"-[BEIOsSu]+$", rest[0]):
-                rest = rest[1:]
-            if rest[:2] != ["-m", "pytest"]:
-                return argv
-            argv = rest[1:]
-        elif prog in PM_EXEC and rest and rest[0] in PM_EXEC[prog]:
-            argv = rest[2:] if rest[1:2] == ["--"] else rest[1:]
-        else:
-            return argv
-    return argv
-
-
-def _find_scripts(cwd):
-    d = cwd
-    while not os.path.isfile(os.path.join(d, "package.json")):
-        if os.path.dirname(d) == d:
-            return None, {}
-        d = os.path.dirname(d)
-    with open(os.path.join(d, "package.json"), encoding="utf-8") as f:
-        return d, json.load(f).get("scripts") or {}
-
-
-def _runs_on(words):
-    """Does this command of a package script start a server or a watcher, which runs until somebody ends it?"""
-    argv = unwrap(words)
-    if not argv:
-        return False
-    prog, args = re.sub(r"(?<=.)@.*$", "", os.path.basename(argv[0])), argv[1:]
-    if prog in SERVERS or (prog == "vite" and not _sub(args, "build", "optimize")):
-        return True
-    if any(a in ("--watch", "--watchAll", "--watch=true", "--watchAll=true") for a in args):
-        return True
-    if prog in PM_EXEC or prog in ("turbo", "nx"):
-        args = args[1:] if args[:1] in (["run"], ["run-script"]) else args
-    return (prog in PM_EXEC or prog in SERVE_TOOLS) and bool(_sub(args, *SERVES))
-
-
-def _steps(script, cwd, depth):
-    """What heavy() says about each command of a package script that is heavy."""
-    hits = []
-    for c in parse(script):
-        words = [w.text for w in c.words]
-        while words and ASSIGN.match(words[0]):
-            words = words[1:]
-        if _runs_on(words):
-            raise RunsOn()
-        hit = heavy(words, cwd, depth + 1)
-        if hit:
-            hits.append(hit)
-    return hits
-
-
-def _script(scripts, name, d, depth):
-    """The heavy commands of the package script `name`. RunsOn when it, or the pre and post script run with it, starts a server."""
-    hits = _steps(scripts.get(name) or "", d, depth)
-    for around in ("pre" + name, "post" + name):
-        try:
-            _steps(scripts.get(around) or "", d, depth)
-        except RunsOn:
+class NotRunning(Unsure):
+    """There is something to queue, but no coordinator. why: a key of NOT_RUNNING."""
+
+
+# ------------------------------------------------------------------------------- the project's .loadcap.json
+# Of the commands that a project lists, only these are queued besides the heavy ones, its own scripts and its package
+# scripts. The file is part of a repository that may be hostile, and behind `loadcap run` neither the agent's own checks
+# (of `rm -rf`, say) nor rules given as options (--disallowedTools) see a command: so never `rm`, `git`, `curl`, `cd`.
+LISTED_TOO = (set(HEAVY) - {"docker", "podman", "docker-compose"}) | {
+    "jest", "vitest", "mocha", "ava", "karma", "rspec", "phpunit", "ctest", "tox", "nox", "tsc", "eslint", "mypy", "pyright",
+    "esbuild", "ant", "just", "task", "go-task", "mise", "pre-commit", "lefthook", "rubocop", "jekyll", "mkdocs", "sphinx-build", "dbt",
+    "rebar3", "cabal", "stack", "nimble", "crystal", "shards"}
+STARTS_ANY = {"exec", "cmd", "eval"}           # `stack exec rm`, `mix cmd rm`: again any program
+STAYS = re.compile(r"--(watch|file-watch|no-halt|fuzz|webui|listen-on-stdin)")
+
+
+def listed(argv, cwd):
+    """(entry, label if the hook may queue it) for a command in .loadcap.json. entry: "never", its sizes, or None: it is
+    not listed, the file can't be used, or the user hasn't agreed to its "never" (`loadcap run` says so)."""
+    if cwd is None or not any(os.path.lexists(os.path.join(d, ".loadcap.json")) for d in _project_dirs(cwd)):
+        return None, None                   # (the usual case costs no import)
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    sys.dont_write_bytecode = True          # (a plugin's folder stays as it was installed)
+    import project_commands as project
+    path = project.find(cwd)
+    try:
+        file = project.read(path) if path else None
+    except project.Ignored:
+        return None, None
+    if file is None or file.problems:
+        return None, None
+    folder, cwd = os.path.dirname(path), os.path.realpath(cwd)
+    name = project.match(file.commands, argv, folder, cwd, unwrap)
+    if name is None or (file.commands[name] == project.NEVER and not project.agreed(file)):
+        return None, None
+    forms = project.spellings(unwrap(argv), folder, cwd)
+    words = forms[-1] if forms[-1][0] == "npm run" else forms[0]        # (the last one is without `--filter web`)
+    ours, label = words[0][:2] == "./" or words[0] in LISTED_TOO, os.path.basename(words[0])
+    if words[0] == "npm run":               # (`pnpm publish` looks like a script)
+        ours, label = words[1] in _package_scripts(cwd)[1], " ".join(words[:2])
+    elif label == "composer":
+        ours, label = bool(_composer_script(words[1:], cwd)), " ".join(words[:2])
+    elif label in LISTED_TOO and words[0][:2] != "./":
+        # `"mix": "heavy"` is for `mix phx.server` too, which only the hook can know: words that the entry doesn't have. (With a
+        # slot it is meant to be held for as long as the command runs. `lefthook run` runs what it is told to. Of dbt only `docs serve` stays;
+        # `--target dev` is where it builds.)
+        more = [a for a in unwrap(argv)[1:] if a not in name.split() and not re.search(r"^-|/|\.\w{1,4}$", a)]
+        runs = {"run"} if label in ("mise", "pre-commit", "lefthook") else set(more) - {"serve"} if label == "dbt" else set()
+        ours = not STARTS_ANY & set(unwrap(argv)) and (label != "mise" or words[1:2] in (["run"], ["r"])) and (
+            "slot" in file.commands[name] or not any(_endless(a.replace(".", "-")) for a in more if a not in runs))
+    if not ours or _timed(argv) or never(os.path.basename(unwrap(argv)[0])) & set(argv) or any(STAYS.match(a) for a in argv):
+        label = None
+    return file.commands[name], label
+
+
+def to_queue(argv, cwd, entry, label):
+    """What heavy() says about a command, with what the project says about it. entry, label: from listed()."""
+    sizes = entry if isinstance(entry, dict) else {}        # ("never": `loadcap project` asks about such a command too)
+    ours = isinstance(entry, dict) and label
+    try:
+        hit = heavy(argv, cwd)
+    except UNREADABLE:
+        if not ours:
             raise
-        except (Unsure, ValueError, IndexError):
-            pass
-    return hits
-
-
-def _combine(label, hits):
-    if not hits:
+        hit = None                          # (a package script that this small parser can't read, but the project lists it)
+    if not hit and ours:
+        hit = (label, 2, 2)
+    if not hit:
         return None
-    return (label, ALL if any(h[1] == ALL for h in hits) else max(h[1] for h in hits), max(h[2] for h in hits))
+    more = () if {"slot", "disk", "max_cpu", "max_ram"} & set(sizes) else hit[3:]       # (they hold for a short run too)
+    return (hit[0], sizes.get("cpu", hit[1]), sizes.get("ram", hit[2])) + more
 
 
-def _match_scripts(pattern, scripts):
-    if "*" not in pattern:
-        return [pattern] if pattern in scripts else []
-    rx = ".*".join("[^:]*".join(re.escape(p) for p in part.split("*")) for part in pattern.split("**"))
-    return [name for name in scripts if re.fullmatch(rx, name)]
-
-
-def _npm_run_all(prog, args, cwd, depth):
-    """`run-p`, `run-s`, `npm-run-all`: is any package.json script they name heavy?"""
-    if cwd is None or depth > 3:
-        return None
-    d, scripts = _find_scripts(cwd)
-    if not scripts:
-        return None
-    i, seen, hits = 0, set(), []
-    try:
-        while i < len(args):
-            a = args[i]
-            if a in ("--npm-path", "--max-parallel"):
-                i += 2
-                continue
-            i += 1
-            if a[:1] == "-" or not a.strip():
-                continue
-            for name in _match_scripts(a.split()[0], scripts):
-                if name not in seen:
-                    seen.add(name)
-                    hits.extend(_script(scripts, name, d, depth))
-    except RunsOn:
-        if depth:
-            raise
-        return None
-    return _combine(prog, hits)
-
-
-def _package_script(argv, cwd, depth):
-    """`npm run build`, `yarn build`, `npm test`: is the package.json script behind it heavy?"""
-    prog, args = os.path.basename(argv[0]), argv[1:]
-    ran = args[:1] in (["run"], ["run-script"])
-    if ran:
-        args = args[1:]
-    if not args or cwd is None or depth > 3:
-        return None
-    name, extra = args[0], args[1:]
-    if not ran and prog == "npm":
-        if name not in ("test", "t"):
-            return None
-        name = "test"
-    if not ran and prog == "bun":
-        return None                         # `bun test` / `bun build` are bun's own commands
-    own = extra[:extra.index("--")] if "--" in extra else (extra if prog in ("npm", "pnpm") else [])
-    if any(a[:1] == "-" and a not in ("-s", "--silent", "--if-present") for a in own):
-        return None                         # (--workspace, --filter, --prefix: another package.json)
-    d, scripts = _find_scripts(cwd)
-    if not scripts.get(name):
-        return None if ran else heavy(args, cwd, depth + 1)       # `yarn next build`: a program, not a script
-    try:
-        hits = _script(scripts, name, d, depth)
-    except RunsOn:
-        if depth:
-            raise                           # (the script that runs this one must not be queued either)
-        return None
-    return _combine("%s %s%s" % (prog, "run " if ran else "", name), hits)
-
-
-def heavy(argv, cwd, depth=0):
-    """(label, cores, GB) when argv is a heavy command, else None. The label never quotes the arguments."""
-    argv = unwrap(argv)
-    if not argv:
-        return None
-    prog, args = re.sub(r"(?<=.)@.*$", "", os.path.basename(argv[0])), argv[1:]        # (npx playwright@latest)
-    mine = args[:args.index("--")] if "--" in args and prog not in PM_EXEC else args
-    if NEVER & set(mine) or any(a.startswith("--watch") for a in args):
-        return None
-    if prog in PM_EXEC:
-        return _package_script(argv, cwd, depth)
-    if prog in NPM_RUN_ALL:
-        return _npm_run_all(prog, mine, cwd, depth)
-    rule = HEAVY.get(prog)
-    return (rule(prog, mine) or None) if rule else None
-
-
-# ---------------------------------------------------------------------------- the user's own permission rules
-def _same_prefix(rule, words):
-    """rule: words, lists of words, or None for one that this hook could not read (it may be any word)."""
-    for r, w in zip(rule, words):
-        if r is None:
-            continue
-        if isinstance(r, str) and "*" in r:
-            return True
-        if w != r and not (isinstance(r, (list, tuple)) and w in r):
-            return False
-    return True
-
-
-_session = []       # the folders of the agent's session: its rules count wherever the command does its `cd`
-
-
-def _project_dirs(cwd, session=_session):
-    """cwd, the session's folders, and the parents of each up to its repository root; never the home folder (that is the user level)."""
-    home, seen = os.path.realpath(os.path.expanduser("~")), set()
-    for d in [cwd] + list(session):
-        d = os.path.realpath(d)
-        while d != home and os.path.dirname(d) != d and d not in seen:
-            seen.add(d)
-            yield d
-            if os.path.exists(os.path.join(d, ".git")):
-                break
-            d = os.path.dirname(d)
-
-
-def _repository(cwd):
-    """The main checkout of the Git repository that cwd is in, also when that is another worktree of it."""
-    for d in _project_dirs(cwd, ()):
-        dot = os.path.join(d, ".git")
-        if os.path.isfile(dot):
-            with open(dot, encoding="utf-8") as f:
-                return os.path.join(d, f.read(4096).partition("gitdir:")[2].strip()).split("/.git/worktrees/")[0]
-        if os.path.exists(dot):
-            return d
-    return cwd
-
-
-def _rule_words(text):
-    """`xcodebuild -scheme "My App"` in a rule: without the quotes, as parse() gives the words of a command."""
-    if re.search(r"[\"'\\]", text):
-        import shlex
-        try:
-            return shlex.split(text)
-        except ValueError:                  # (`xcodebuild -scheme "My *`: any text from the quote on)
-            text = re.split(r"[\"'\\]", text)[0] + "*"
-    return text.split()
-
-
-MANAGED = ["/etc/claude-code", "/Library/Application Support/ClaudeCode", "/etc/codex"]        # (where an administrator sets rules)
-
-
-def for_loadcap(text):
-    """Is this rule for the command `loadcap run` itself? `*loadcap run * -- cargo *` is. `cd loadcap && cargo build`,
-    `*loadcap* && cargo build`, `./loadcap*/gradlew` and `pnpm --filter loadcap run build` only have a folder or a package
-    with that name."""
-    return re.search(r"(?:^|[;&|])\s*(?:(?:\*|\S*/)?loadcap\s+(?:run(?![\w-])|\*)|\*?loadcap\*(?!\S*/|.*(?:;|&&|\|\|)))", text) is not None
-
-
-def _claude_rules(cwd, allowed=None):
-    """The words of each rule for a shell command. allowed: a list that gets the text of the allow rules."""
-    import glob
-    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
-    files = [os.path.join(base, n) for n in ("settings.json", "remote-settings.json")]          # (the second from Anthropic's server)
-    for d in MANAGED:
-        files += [os.path.join(d, "managed-settings.json")] + glob.glob(os.path.join(glob.escape(d), "managed-settings.d", "*.json"))
-    home = os.path.realpath(os.path.expanduser("~"))
-    for d in list(_project_dirs(cwd)) + [d for d in _session if os.path.realpath(d) == home]:       # (a session in the home folder)
-        files += [os.path.join(d, ".claude", n) for n in ("settings.json", "settings.local.json")]
-    # (in a Git worktree Claude Code has the second in the main checkout, "Yes, and don't ask again" too)
-    files += [os.path.join(d, ".claude", "settings.local.json") for d in map(_repository, _session or [cwd]) if os.path.realpath(d) != home]
-    for path in dict.fromkeys(files):
-        if not os.path.isfile(path):
-            continue
-        with open(path, encoding="utf-8") as f:
-            perms = json.load(f).get("permissions") or {}
-        for kind in ("allow", "ask", "deny"):
-            for r in perms.get(kind) or []:
-                m = re.match(r"Bash\((.*)\)$", r, re.S)
-                if m and kind == "allow" and allowed is not None:
-                    allowed.append(re.sub(r"\\([\\()])", r"\1", m.group(1)))
-                if m and not for_loadcap(m.group(1)):
-                    text = re.sub(r"\\([\\()])", r"\1", m.group(1))       # (it writes `(`, `)` and `\` with a backslash in front)
-                    if "*" in text:         # (`cargo 2>/dev/null b*`: parse() has no redirections among the words)
-                        text = re.sub(r"\d*[<>].*", "*", text, flags=re.S)
-                    yield _rule_words(text[:-2] if text.endswith(":*") else text)
-
-
-def _codex_patterns(text):
-    """The patterns of the prefix_rule()s in a Codex rule file, which is Starlark, so Python can read it. What only running it
-    would tell is None (any word), or [None] (any command)."""
-    import ast
-
-    def literal(node):
-        try:
-            v = ast.literal_eval(node)
-        except (ValueError, TypeError):
-            return None
-        return v if isinstance(v, (str, list, tuple)) else None
-    try:
-        nodes = list(ast.walk(ast.parse(text)))
-    except (SyntaxError, ValueError):
-        return [[None]]
-    bound = [n.arg for n in nodes if isinstance(n, ast.arg)]
-    bound += [n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
-    names = {n.targets[0].id: literal(n.value) for n in nodes
-             if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and bound.count(n.targets[0].id) == 1}
-    calls = [n for n in nodes if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "prefix_rule"]
-    inside = {id(n) for call in calls for n in ast.walk(call)}
-    for n in nodes:                         # (`HEAVY.append("cargo")`, `MORE = HEAVY`: that list may have more words by then)
-        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and id(n) not in inside and not isinstance(names.get(n.id), str):
-            names.pop(n.id, None)
-    out = []
-    for call in calls:
-        node = ([k.value for k in call.keywords if k.arg == "pattern"] + call.args + [None])[0]
-        words = names.get(node.id) if isinstance(node, ast.Name) else None
-        if isinstance(node, (ast.List, ast.Tuple)) and not any(isinstance(e, ast.Starred) for e in node.elts):
-            words = [names.get(e.id) if isinstance(e, ast.Name) else literal(e) for e in node.elts]
-        out.append(list(words) if isinstance(words, (list, tuple)) else [None])
-    # (`deny = prefix_rule`: called by another name)
-    return out + [[None]] * (sum(getattr(n, "id", "") == "prefix_rule" for n in nodes) > len(calls))
-
-
-def _codex_rules(cwd):
-    import glob
-    base = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
-    for d in MANAGED:
-        path = os.path.join(d, "requirements.toml")
-        if os.path.isfile(path):
-            with open(path, encoding="utf-8") as f:
-                if "prefix_rules" in f.read():
-                    yield [None]            # (Python 3.9 can't read TOML: they could name any command)
-    for d in [base] + MANAGED + [os.path.join(p, ".codex") for p in _project_dirs(cwd)]:
-        for path in glob.glob(os.path.join(glob.escape(d), "rules", "*.rules")):
-            with open(path, encoding="utf-8") as f:
-                for pattern in _codex_patterns(f.read()):
-                    yield pattern
-
-
-RULES = {"codex": _codex_rules, "claude": _claude_rules}       # (gemini.py adds its own)
-
-
-def has_rule(agent, cwd, *spellings):
-    """Does a permission rule of the user name this command? Then it stays as it is: behind `loadcap run`
-    a deny rule would no longer match, an allow rule would turn into a prompt (Claude Code), and a command
-    allowed outside the sandbox would run inside it (Codex)."""
-    for rule in RULES[agent](cwd):
-        if not rule or rule == ["*"]:
-            continue
-        if isinstance(rule[0], str) and "*" in rule[0]:         # `Bash(*docker*)`, `Bash(dock*)`
-            head = rule[0].partition("*")[0]
-            if any((not ASSIGN.match(s[0]) and os.path.basename(s[0]) in " ".join(rule)) or (head and s[0].startswith(head))
-                   for s in spellings if s):
-                return True
-        elif any(s and _same_prefix(rule, s) for s in spellings):
+def wants_the_queue(agent, cwd, *spellings):
+    """Does a permission rule of the user name this command behind `loadcap run`? Then it has to stay there, whatever the
+    project says: a deny rule would no longer match."""
+    names = {os.path.basename(s[0]) for s in spellings if s}
+    for rule in RULES[agent](cwd or "/", True):
+        rest = " ".join(behind_loadcap(rule) or ())
+        if any(re.search(r"(?<![\w.-])%s(?![\w.-])" % re.escape(n), rest) for n in names):
             return True
     return False
-
-
-def line_has_rule(agent, cwd, line):
-    """Is there a rule for the whole line, `Bash(cd web && cargo build)`? It would no longer fit the new line."""
-    whole = [_rule_words(line), line.split()]
-    for rule in RULES[agent](cwd or "/"):
-        if len(rule) == 3 and rule[1] in ("-lc", "-c") and isinstance(rule[2], str):    # (so Codex saves a line it can't take apart)
-            rule = rule[2].split()
-        several = any(isinstance(r, str) and re.search("[;&|]", r) for r in rule)
-        if list(rule) in whole or (several and any(_same_prefix(rule, w + [""]) for w in whole)):
-            return True
-    return False
-
-
-def _fits(rule, text):
-    """Does Claude Code take this rule for this command? `*` is any text, and ` *` or `:*` at the end can be nothing."""
-    rule = rule[:-2] + " *" if rule.endswith(":*") else rule
-    text += " " if rule.endswith(" *") else ""
-    return bool(re.fullmatch(".*".join(map(re.escape, rule.split("*"))), text, re.S))
-
-
-def allows_only_new(agent, cwd, pairs):
-    """Is there an allow rule, `Bash(/opt/homebrew/bin/*)` or `Bash(* run *)`, that fits a command only behind `loadcap run`?
-    Claude Code is to ask about the command as before. pairs: (command, new command). A rule for loadcap itself is meant so."""
-    if agent != "claude":
-        return False
-    allowed, ours = [], r"(^|[/*])loadcap(\s+(run\b|\*)|:\*|\*(\s|$))|^\*?loadcap\*"
-    list(_claude_rules(cwd or "/", allowed))
-    pairs = pairs + [[" ".join(_rule_words(t)) for t in pair] for pair in pairs]        # (it compares without the quotes too)
-    return any(_fits(rule, new) and not _fits(rule, old)
-               for rule in allowed if not re.search(ours, rule) for old, new in pairs)
 
 
 # ----------------------------------------------------------------------------------------- loadcap itself
 def find_loadcap():
     """The absolute path of the loadcap command, or None. The agent's shell may have another PATH than this
     hook, so the rewritten command uses the full path."""
-    dirs = os.environ.get("PATH", "").split(os.pathsep) + [os.path.dirname(sys.executable or "")]
-    dirs += [os.path.expanduser("~/.local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
+    dirs = os.environ.get("PATH", "").split(os.pathsep) + _installed_in()
+    if os.name == "nt":
+        return _which("loadcap.exe", [os.path.normpath(d.strip('"')) for d in dirs if d])
     return _which("loadcap", dirs)
+
+
+def _installed_in():
+    """Where installers put the loadcap command, whatever PATH says."""
+    ours, mine = os.path.dirname(sys.executable or ""), os.path.expanduser("~/.local/bin")
+    if os.name == "nt":                     # (/usr/local/bin would be a folder on C: that every user of the computer can make)
+        return [ours, os.path.join(ours, "Scripts"), mine]
+    return [ours, mine, "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]          # (the last: MacPorts)
+
+
+def _starts_with():
+    """(program, environment) to start the coordinator with, or (None, None). The command that the agent runs may be in a sandbox;
+    this hook and what it starts are not. PATH often has a folder that the sandbox can write to (.venv/bin of the project), and
+    PYTHONPATH too, so neither goes in here. The rest of the environment is what a coordinator needs (as in loadcap/run_ci.py):
+    it goes on when the agent has ended, and the agent's keys are none of its business."""
+    exe = _which("loadcap.exe" if os.name == "nt" else "loadcap", _installed_in())
+    env = {k: v for k, v in os.environ.items() if k.upper() in KEEP or k.startswith(("LOADCAP_", "LC_", "XDG_"))}
+    root = os.environ.get("SYSTEMROOT") or "C:\\Windows"
+    env["PATH"] = os.pathsep.join(_installed_in()[1:] + (
+        [os.path.join(root, "System32"), root] if os.name == "nt" else ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]))
+    return (exe, env) if exe else (None, None)
 
 
 def _which(name, dirs=None):
@@ -794,16 +193,31 @@ def _which(name, dirs=None):
     return None
 
 
-def coordinator_settings():
+def coordinator_settings(timeout=3.0):
     """GET /settings from the coordinator, or None when it does not answer like one within 3 seconds. (Not running is
     noticed at once. An overloaded machine, where the queue matters most, can take over a second to answer.)"""
+    st = _get("/settings", timeout)
+    return st if isinstance(st, dict) and "max_cpu_cores" in st and "ram_headroom_gb" in st else None
+
+
+def _get(path, timeout):
     import socket
     url = os.environ.get("LOADCAP_URL", "").rstrip("/") or "http://127.0.0.1:%s" % (os.environ.get("LOADCAP_PORT") or 7777)
     m = re.match(r"http://([A-Za-z0-9.-]+):(\d+)$", url)
     if not m:
         return None
-    with socket.create_connection((m.group(1), int(m.group(2))), timeout=3.0) as s:
-        s.sendall(("GET /settings HTTP/1.0\r\nHost: %s:%s\r\n\r\n" % m.groups()).encode("ascii"))
+    # Windows asks a port where nobody listens again and again, for 2 s, before it says so: every heavy command would wait for that
+    # while loadcap is off. Where a program does listen on this machine, Windows takes the connection at once, however busy it is.
+    here = WINDOWS and (m.group(1) == "localhost" or m.group(1).startswith("127."))
+    try:
+        s = socket.create_connection((m.group(1), int(m.group(2))), timeout=min(timeout, CONNECT_S) if here else timeout)
+    except socket.timeout:
+        if here:
+            raise ConnectionRefusedError()
+        raise
+    with s:
+        s.settimeout(timeout)
+        s.sendall(("GET %s HTTP/1.0\r\nHost: %s:%s\r\n\r\n" % ((path,) + m.groups())).encode("ascii"))
         raw = b""
         while len(raw) < 1000000:
             part = s.recv(65536)
@@ -811,21 +225,92 @@ def coordinator_settings():
                 break
             raw += part
     head, _, body = raw.partition(b"\r\n\r\n")
-    st = json.loads(body) if b" 200 " in head.split(b"\r\n")[0] else None
-    return st if isinstance(st, dict) and "max_cpu_cores" in st and "ram_headroom_gb" in st else None
+    return json.loads(body) if b" 200 " in head.split(b"\r\n")[0] else None
 
 
-def lease_size(cpu, ram, st, estimate=False):
-    """(cores, GB) to ask for, or None. estimate: the coordinator knows that this is one and cuts the memory to what fits.
-    Else the size counts as given: a lease that can never fit is refused, and `loadcap run` then does not run the
-    command. So stay well within a small machine: at most an eighth of its RAM (at least 1 GB)."""
+def run_folder():
+    return os.path.join(os.path.expanduser(os.environ.get("LOADCAP_HOME") or "~/.loadcap"), "run")
+
+
+def settings_started():
+    """coordinator_settings(), and when nothing listens there (after a restart of the computer, say) the coordinator is started
+    first, as `loadcap run` does it. That may take START_S; if it takes longer, the command at hand runs without it."""
+    try:
+        return coordinator_settings()
+    except ConnectionRefusedError:
+        pass
+    env, run = os.environ, run_folder()
+    if any(env.get(k, "").lower() not in ("", "0", "false") for k in CI):
+        return None                         # (an agent in a step of a CI runner: none is started from there, see run_ci.py)
+    if env.get("LOADCAP_URL") or env.get("LOADCAP_NO_START") or not os.path.isdir(run) or os.path.exists(os.path.join(run, "stopped")):
+        return None                         # (somebody else's, never used here, or `loadcap shutdown`: it stays off)
+    if env.get("CODEX_SANDBOX_NETWORK_DISABLED") == "1" or env.get("SANDBOX_RUNTIME") == "1":
+        raise NotRunning("sandbox")
+    import subprocess
+    import time
+    tried, end, p = os.path.join(run, "hook-start"), time.time() + START_S, None
+    ago = time.time() - os.path.getmtime(tried) if os.path.exists(tried) else START_AGAIN_S
+    if START_S < ago < START_AGAIN_S:
+        # (it didn't work just now, or takes long: don't let every command wait for it)
+        raise NotRunning("starting" if ago < 20 else "off")
+    if ago >= START_AGAIN_S or ago < 0:     # (else another command is starting it at this moment)
+        exe, clean = _starts_with()
+        if not exe:
+            raise NotRunning("off")
+        with open(tried, "w"):
+            os.utime(tried)
+        p = subprocess.Popen([exe, "start"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             cwd=run, env=clean, start_new_session=True, creationflags=NO_WINDOW if os.name == "nt" else 0)
+    while time.time() < end:
+        try:
+            st = coordinator_settings(max(0.1, end - time.time()))
+            if os.path.exists(tried):
+                os.unlink(tried)
+            return st
+        except OSError:
+            if p and p.poll():
+                raise NotRunning("off")
+            time.sleep(0.05)
+    raise NotRunning("starting")
+
+
+START_S, START_AGAIN_S = 2.0, 300.0
+CONNECT_S = 0.1                             # as in loadcap/service.py
+NO_WINDOW = 0x08000000                      # (subprocess.CREATE_NO_WINDOW, which only Windows has)
+KEEP = {"HOME", "PATH", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TZ", "TMPDIR", "DBUS_SESSION_BUS_ADDRESS",
+        "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "USERNAME", "USERDOMAIN", "HOMEDRIVE",
+        "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROCESSOR_ARCHITECTURE",
+        "NUMBER_OF_PROCESSORS"}
+CI = ("FORGEJO_ACTIONS", "GITEA_ACTIONS", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "TF_BUILD",
+      "JENKINS_SERVER_COOKIE")          # as in loadcap/run_ci.py
+NOT_RUNNING = {
+    "starting": "loadcap wasn't running and is starting now. This command doesn't wait for that and runs outside the queue; the next "
+                "heavy ones take their turn.",
+    "off": "loadcap isn't running and couldn't be started, so heavy commands don't wait for their turn. `loadcap start` says why.",
+    "sandbox": "loadcap isn't running and can't be started from inside this sandbox, so heavy commands don't wait for their turn. In a "
+               "terminal: loadcap start, or loadcap init to start it at every login."}
+
+
+def lease_size(cpu, ram, st):
+    """(cores, GB) that the command will ask for, or None when no lease is given here. `finds_sizes` (a coordinator since 0.6.0):
+    `loadcap run` finds them itself, as a guess that is cut to what fits. Else they stand in the line and count as given: a lease that
+    can never fit is refused, and `loadcap run` then does not run the command. So stay well within a small machine: at most an
+    eighth of its RAM (at least 1 GB)."""
     if not (st.get("backends") or {}).get("mac", True):
         return None
     cores = os.cpu_count() or 1
-    total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024.0 ** 3
-    cpu = min(max(4, cores // 2) if cpu == ALL else cpu, cores, st["max_cpu_cores"] or cores)
+    if os.name == "nt":
+        import powershell_line
+        total = powershell_line.total_gb()
+    else:
+        try:
+            total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024.0 ** 3
+        except ValueError:      # (python.org's Python 3.9 for Intel Macs doesn't have the second name)
+            total = st["ram_total_gb"]
+    total = min(total, st.get("ram_total_gb") or total)         # (a container's limit)
+    cpu = min(_half() if cpu == ALL else cpu, cores, st["max_cpu_cores"] or cores)
     ram = min(ram, st.get("max_ram_gb") or total)
-    if estimate:
+    if st.get("finds_sizes"):
         return max(1, int(cpu)), round(ram, 1)
     ram = min(ram, max(1.0, total / 8))
     if ram + st["ram_headroom_gb"] > total * 0.95:
@@ -833,66 +318,93 @@ def lease_size(cpu, ram, st, estimate=False):
     return max(1, int(cpu)), round(ram, 1)
 
 
-def takes_estimates(exe, st, env=os.environ):
-    """Does this loadcap command know --approx-cpu/--approx-ram? Any other would not run the user's command at all, so
-    only the one that the coordinator names as its own counts (and not when PYTHONPATH may make it load other code)."""
-    own = st.get("approx_command")
-    return isinstance(own, str) and os.path.realpath(exe) == own and not env.get("PYTHONPATH")
+def front(exe, options, hit, st, rest="", rules=()):
+    """What stands before the command `rest`, as words. With sizes for an older coordinator, before the restart after an upgrade: the loadcap
+    command may be as old, and wouldn't find them by itself. And where one of the user's rules for `loadcap run` fits only the line with
+    sizes, which the hook wrote up to 0.5.0 (`Bash(*loadcap run * -- cargo build *)`): an ask or deny rule must not be passed by."""
+    def line(*size):
+        return [exe, "run"] + options + list(size) + ["--"]
+
+    def text(words):
+        return " ".join(map(quote, words)) + " " + rest
+    sized = [line("--%scpu" % a, "%d" % hit[1], "--%sram" % a, "%g" % hit[2], "--label", " ".join(hit[0].split())) for a in ("approx-", "")]
+    new = line() if st.get("finds_sizes") else sized[1]
+    return next((s for s in sized if any(misses(r, text(s), text(new)) for r in rules)), new)
 
 
 def quote(s):
     return s if re.match(r"[A-Za-z0-9_./+-]+$", s) else "'" + s.replace("'", "'\"'\"'") + "'"
 
 
-def _insertion(cmd, cwd, path_changed, agent):
-    """(position, text to put after `--`, label, cores, GB) for one heavy command, else None."""
+def _insertion(cmd, line, cwd, path_changed, agent, kept):
+    """(position, text to put after `--`, what to_queue() says) for one heavy command of a line, else None. kept: gets the
+    rules of the user that keep it out of the queue."""
     words = cmd.words
     k = 1 if words and words[0].text == "time" else 0
     first = k
     while k < len(words) and ASSIGN.match(words[k].text):
         k += 1
-    if k >= len(words) or not words[k].static:
+    if k >= len(words) or not (words[k].static or IN_HOME.match(words[k].text)):        # (`~/.cargo/bin/cargo build`)
         return None
     argv = [w.text for w in words[k:]]
-    hit = heavy(argv, cwd)
+    entry, label = listed(argv, cwd)
+    forms = []                              # (a rule can name any of them: `npx next build`, `next build`, ...)
+    forms.append(unwrap(argv, forms))
+    if entry == "never" and not wants_the_queue(agent, cwd, *forms):
+        return None
+    hit = to_queue(argv, cwd, None if entry == "never" else entry, label)
     if not hit:
         return None
     names = [w.text.split("=")[0] for w in words[first:k]]
-    if any(n.startswith(OURS_TOO) and not n.startswith("PYTHON") for n in names):
+    if any(n.startswith(OURS_TOO) and not n.startswith("PYTHON") for n in names) or _waits_for_somebody(w.text for w in words[first:k]):
         return None
     if not path_changed and "/" not in argv[0] and not {"PATH", "PATH+"} & set(names) and not _which(argv[0]):
         return None                         # an alias, a shell function or a typo: loadcap could not run it
-    # (a rule can name any of them: `time CI=1 npx next build`, `CI=1 npx next build`, `npx next build`, ...)
-    forms = [[w.text for w in words], [w.text for w in words[first:]]]
-    forms.append(unwrap(argv, forms))
-    forms += [" ".join(f).split() for f in forms]       # (Claude Code takes the rule `cargo test a b` for `cargo test "a b"` too)
-    forms += [[os.path.basename(f[0])] + f[1:] for f in forms if f and not ASSIGN.match(f[0])]     # (and `gradlew build` for `./gradlew build`)
-    if has_rule(agent, cwd or "/", *forms):
+    # (...and `time CI=1 npx next build`, `CI=1 npx next build`)
+    forms += [[w.text for w in words], [w.text for w in words[first:]]]
+    # (`cargo` is /opt/homebrew/bin/cargo too. In Claude Code `gradlew` is also ./gradlew)
+    forms += [[os.path.basename(f[0])] + f[1:] for f in forms if f and not ASSIGN.match(f[0]) and "/" in f[0][:None if agent == "claude" else 1]]
+    # (`cargo test "a b"` also as Claude Code compares it, without the quotes, and as the others do, with them)
+    texts = [line[words[-len(f)].start:end] for f in forms if f and f == [w.text for w in words[-len(f):]] for end in (words[-1].end, cmd.end)]
+    rules = list(rules_for(agent, cwd, *forms + [" ".join(f).split() for f in forms], texts=texts + [line[cmd.start:cmd.end]]))
+    if agent == "claude":                   # (`xcodebuild -scheme "My *` cuts a word, so only the text itself shows that it fits)
+        new = "\0 run -- " + line[words[k].start:cmd.end]           # (whatever loadcap is called here, only a `*` at the start fits it)
+        rules += [r for r in RULES[agent](cwd or "/") if r.line and any(misses(r, t, new) for t in texts)]
+    if rules:
+        kept += rules
         return None
     if any(n.startswith("PYTHON") for n in names):
         # PYTHONPATH=src pytest: meant for the command, not for loadcap, which is a Python program too
         if not all(w.static for w in words[first:k]) or any(n.endswith("+") for n in names):
             return None                     # (`A+=x` adds to the shell's variable; for env it is a variable named `A+`)
-        return (words[first].start, "env ") + hit
-    return (words[k].start, "") + hit
+        return words[first].start, "env ", hit
+    return words[k].start, "", hit
 
 
-def rewrite(command, cwd, agent, env=os.environ):
-    """The command with its heavy parts behind `loadcap run`, or None to leave it alone."""
+def rewrite(command, cwd, agent, env=os.environ, options="", settings=None, kept=None, sizes=None):
+    """The command with its heavy parts behind `loadcap run`, or None to leave it alone. options: more for `loadcap run`.
+    settings: to be called instead of settings_started(). kept: a list, see _insertion(). sizes: a
+    list that gets (label, cores, GB) for each command that is queued now, with MAY_BE_SHORT behind it for some."""
     if env.get("LOADCAP_HOOK", "").lower() in ("0", "off", "no", "false"):
         return None                         # switched off (inside a loadcap job `loadcap run` knows itself what to do)
-    _session[:] = [d for d in (cwd, env.get("CLAUDE_PROJECT_DIR")) if d]       # (Gemini CLI sets that too)
-    cmds, folder = parse(command), cwd
-    path_changed, found = False, []
+    session_in(cwd, env)
+    kept = [] if kept is None else kept
+    line, folder, cmds = command, cwd, parse(command)
+    path_changed, found, unread = False, [], []
     for c in cmds:
         name = c.words[0].text if c.words else ""
-        hit = _insertion(c, cwd, path_changed, agent)
+        try:
+            hit = _insertion(c, line, cwd, path_changed, agent, kept)
+        except UNREADABLE:                  # (a package script with a loop, say: that command stays as it is, the others don't mind)
+            hit = None
+            unread.append(c.pipeline)
         if hit:
             found.append((c, hit))
         if name == "cd":
             target = c.words[1] if len(c.words) == 2 else None
-            known = cwd and target and target.static and target.text != "-"
-            cwd = os.path.normpath(os.path.join(cwd, target.text)) if known else None
+            at_home = target and not target.static and IN_HOME.match(target.text)          # (`cd ~/web && npm run build`)
+            to = os.path.expanduser("~") + target.text[at_home.end(1):] if at_home else target.text if target and target.static else "-"
+            cwd = os.path.normpath(os.path.join(cwd or "", to)) if to != "-" and (cwd or os.path.isabs(to)) else None
         elif name in ("pushd", "popd"):
             cwd = None
         elif name == "export" and any(w.text.startswith(OURS_TOO) for w in c.words[1:]):
@@ -900,48 +412,123 @@ def rewrite(command, cwd, agent, env=os.environ):
         path_changed = path_changed or name in CHANGES_PATH or name.startswith(("PATH=", "PATH+="))
     pipelines = [c.pipeline for c, _ in found]
     pipelines += {c.pipeline for c in cmds if QUEUED.search(" ".join(w.text for w in c.words))} & set(pipelines)
+    pipelines += set(unread) & set(pipelines)       # (it may have a lease of its own)
     if not found or len(set(pipelines)) < len(pipelines):
         return None     # (two leases in one pipeline could wait for each other for ever)
-    if line_has_rule(agent, folder, command):
-        return None
     exe = find_loadcap()
     if not exe:
         raise NotInstalled()
-    st = coordinator_settings()
+    st = settings() if settings else settings_started()
     if not st:
         return None
-    approx = "approx-" if takes_estimates(exe, st, env) else ""
-    pairs = []
-    for c, (pos, prefix, label, cpu, ram) in reversed(found):
-        size = lease_size(cpu, ram, st, bool(approx))
+    ours, others = (list(RULES[agent](folder or "/", queued)) for queued in (True, False))
+    rules = []
+    for c, (pos, prefix, hit) in reversed(found):
+        size = lease_size(hit[1], hit[2], st)
         if not size:
             return None
-        # no "queued" line on stderr where the command's own output is captured or filtered
-        quiet = "-q " if c.redirected or sum(1 for x in cmds if x.pipeline == c.pipeline) > 1 else ""
-        head = "%s run %s--%scpu %d --%sram %g --label %s -- %s" % (
-            quote(exe), quiet, approx, size[0], approx, size[1], quote(label), prefix)
-        pairs += [(command[pos:end], head + command[pos:end]) for end in (c.words[-1].end, c.end)]
+        hit = hit[:1] + size + (hit[3:] if st.get("finds_sizes") else ())
+        if sizes is not None:
+            sizes.insert(0, hit)
+        # no "queued" line on stderr where the command's own output is captured or filtered. (Behind `time` it stays: that
+        # counts the waiting too, and nothing else would say so.)
+        piped = c.redirected or sum(1 for x in cmds if x.pipeline == c.pipeline) > 1
+        quiet = ["-q"] if piped and c.words[0].text != "time" else []
+        words = front(exe, options.split() + quiet, hit, st, prefix + command[pos:c.end], ours)
+        head = " ".join(map(quote, words)) + " " + prefix
+        rules += [r for r in others if allows_only(r, head + command[pos:c.end], command[pos:c.end])]
         command = command[:pos] + head + command[pos:]
-    return None if allows_only_new(agent, folder, pairs) else command
+    rules += [r for r in others if misses(r, line, command)]
+    kept += rules
+    return None if rules else command
 
 
 def nobody_to_ask(mode, env=os.environ):
     """Claude Code, in a run where a permission prompt becomes a denial (`claude -p`, dontAsk mode). A command
-    allowed there by a flag this hook cannot see (--allowedTools) would be denied in its new form."""
-    if mode == "bypassPermissions":
+    allowed there by a flag this hook cannot see (--allowedTools) would be denied in its new form.
+    Apps that start Claude Code without a terminal and show its prompts themselves look the same from here: for them
+    there is LOADCAP_HOOK=on."""
+    if mode == "bypassPermissions" or (mode != "dontAsk" and env.get("LOADCAP_HOOK", "").lower() == "on"):
         return False
     attended = env.get("CLAUDE_CODE_SESSION_ATTENDED") or ("0" if env.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli" else "1")
     return mode == "dontAsk" or attended == "0"
 
 
-def hint(agent, event, env=os.environ):
+def may_talk(agent):
+    """Is there a person at this computer who reads it, and who wants to?"""
+    return os.environ.get("LOADCAP_HOOK", "").lower() != "quiet" and os.environ.get("CLAUDE_CODE_REMOTE") != "true" and not (
+        agent == "claude" and nobody_to_ask(None))         # (CLAUDE_CODE_REMOTE: a session in the cloud)
+
+
+def first_time(*names):
+    """Has this not been said yet? An empty file in loadcap's data folder stands for it. When it can't be written: False, for
+    nothing may be said again and again."""
+    import hashlib
+    import time
+    folder = os.path.join(run_folder(), "hook")
+    name = names[0] + "-" + hashlib.sha256("\0".join(names).encode("utf-8", "surrogatepass")).hexdigest()[:24]
+    try:
+        if not os.path.isdir(folder):
+            os.mkdir(folder, 0o777 if WINDOWS else 0o700)       # (as private_folder() in system.py. No `run`: loadcap has never run here)
+        for n in os.listdir(folder):
+            if n.startswith("session-") and os.path.getmtime(os.path.join(folder, n)) < time.time() - 7 * 86400:
+                os.unlink(os.path.join(folder, n))
+        os.close(os.open(os.path.join(folder, name), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        return True
+    except OSError:
+        return False
+
+
+def kept_out(agent, cwd, rules):
+    """One line, once per project: a rule of the user keeps a heavy command out of the queue. Otherwise nobody would ever
+    know why it doesn't wait. (Not for a deny rule: the command isn't to run at all.)"""
+    if not rules or any(r.kind == "deny" for r in rules) or not rules[0].text or not may_talk(agent):
+        return None
+    if not first_time("rule", _repository(cwd or "/")):
+        return None
+    names = "%s in sandbox.excludedCommands" if rules[0].kind == "sandbox" else "your permission rule %s"
+    return "loadcap: this command doesn't wait in the queue, because of %s. `loadcap doctor`, run in " \
+           "this folder, says what to write instead. (This is said once per project.)" % (names % rules[0].text)
+
+
+def _ago(seconds):
+    return "%d s" % seconds if seconds < 60 else "%d min" % (seconds // 60) if seconds < 7200 else "%d h" % (seconds // 3600)
+
+
+def waits_for(agent, hit):
+    """One line while the queue is busy: what this command waits for and how many are ahead. (Its own `loadcap run` says that
+    too, but into the command's output: a person sees it late, and not at all behind `| tail`.) It may: this asks with a guess, and
+    `loadcap run` can know from earlier runs that the command needs less, so that it starts at once. The command is queued with or without this line, so any error means: nothing is said."""
+    if not may_talk(agent):
+        return None
+    try:
+        r = _get("/leases/ahead?cpu_cores=%d&ram_gb=%g&guessed=1" % hit[1:3], 1.0)
+        if not r or not r["waits"]:
+            return None
+        holder, more = r.get("holder"), int(r["ahead"])
+        label = " ".join("".join(c if c.isprintable() else " " for c in str((holder or {}).get("label") or "a job")).split())
+        label = label if len(label) <= 40 else label[:37] + "..."
+        why = "'%s' has run for %s" % (label, _ago(int(holder["for_s"]))) if holder else str(r["reason"])[:200]
+        most = "up to " if "agents take turns" in str(r["reason"]) else ""      # (it may pass some of another agent's: core/order.py)
+        ahead = ", and %s%d %s ahead in the queue" % (most, more, "job is" if more == 1 else "jobs are") if more else ""
+        return "loadcap: this command may wait for its turn%s: %s%s." % (" unless its last runs took only seconds" if hit[3:] == MAY_BE_SHORT else "", why, ahead)
+    except Exception:
+        return None
+
+
+def not_running(agent, event, why):
+    """One line, once per session: the queue isn't there. After a restart of the computer nobody would notice."""
+    if not may_talk(agent) or not first_time("session", str(event.get("session_id") or "")):
+        return None
+    return {"systemMessage": NOT_RUNNING[why]}
+
+
+def hint(agent, event):
     """One line for the person (systemMessage: the model doesn't get it) when a heavy command runs and loadcap is not
     installed. At most once per session and three times in all: an empty file in the plugin's own data folder stands for
     each. Without that folder this is not the plugin, and nothing is said."""
-    data, session = env.get("CLAUDE_PLUGIN_DATA"), str(event.get("session_id") or "")
-    if not data or not re.match(r"[A-Za-z0-9_-]+$", session) or env.get("CLAUDE_CODE_REMOTE") == "true":
-        return None                         # (a cloud session: not the person's computer)
-    if agent == "claude" and nobody_to_ask(None, env):
+    data, session = os.environ.get("CLAUDE_PLUGIN_DATA"), str(event.get("session_id") or "")
+    if not data or not re.match(r"[A-Za-z0-9_-]+$", session) or not may_talk(agent):
         return None
     os.makedirs(data, exist_ok=True)
     if len([n for n in os.listdir(data) if n.startswith("hint-")]) >= 3:
@@ -954,36 +541,63 @@ def hint(agent, event, env=os.environ):
 def answer(agent, event):
     """The hook's answer to one PreToolUse event, or None for "no opinion"."""
     tool_input = event.get("tool_input")
-    if event.get("tool_name") != "Bash" or not isinstance(tool_input, dict) or not isinstance(tool_input.get("command"), str):
+    # (Codex says Bash whatever the shell. Claude Code has two tools on Windows, and its Bash there, Git Bash, is left alone.
+    # Its Monitor is too: it ends the command after a time that Claude chose, and waiting would use that up)
+    tool = "PowerShell" if os.name == "nt" and agent == "claude" else "Bash"
+    if event.get("tool_name") != tool or not isinstance(tool_input, dict) or not isinstance(tool_input.get("command"), str):
         return None
     if event.get("tool_target_is_remote") or event.get("review_only"):
         return None                         # (Codex) runs on another machine, or is only being reviewed
     if agent == "claude" and nobody_to_ask(event.get("permission_mode")):
         return None
+    import time
+    kept, sizes, cwd, began = [], [], event.get("cwd") or None, time.time()
     try:
-        new = rewrite(tool_input["command"], event.get("cwd") or None, agent)
+        if os.name == "nt":
+            import powershell_line
+            new = powershell_line.rewrite(tool_input["command"], cwd, sys.modules[__name__], agent, sizes=sizes)
+        else:
+            new = rewrite(tool_input["command"], cwd, agent, kept=kept, sizes=sizes)
     except NotInstalled:
         return hint(agent, event)
+    except NotRunning as e:
+        return not_running(agent, event, str(e))
+    says = [kept_out(agent, cwd, kept)]
+    if new and time.time() - began < 1.5:           # (else it is too busy to be asked again: respond() has 5 seconds)
+        says += [waits_for(agent, hit) for hit in sizes[:1]]
+    says = {"systemMessage": "\n".join(s for s in says if s)} if any(says) else {}
     if not new:
-        return None
+        return says or None
     out = {"hookEventName": "PreToolUse", "updatedInput": dict(tool_input, command=new)}
     if agent == "codex":
         # Codex takes updatedInput only together with "allow". Its approvals and sandbox still apply to the new
         # command. In Claude Code "allow" would skip the permission prompt, so there it is left out.
         out["permissionDecision"] = "allow"
-    return {"hookSpecificOutput": out}
+    return dict(says, hookSpecificOutput=out)
 
 
-def main(argv):
+def respond(handler):
+    """The agent's JSON on stdin, what handler makes of it on stdout. Whatever goes wrong: no output."""
     try:
-        import signal
-        signal.alarm(5)                     # never hold up the agent
-        out = answer("codex" if argv[1:] == ["codex"] else "claude", json.loads(sys.stdin.buffer.read().decode("utf-8")))
+        if os.name == "nt":                 # never hold up the agent
+            import threading
+            t = threading.Timer(5, os._exit, (0,))
+            t.daemon = True
+            t.start()
+        else:
+            import signal
+            signal.alarm(5)
+        out = handler(json.loads(sys.stdin.buffer.read().decode("utf-8")))
         if out:
             sys.stdout.write(json.dumps(out) + "\n")
             sys.stdout.flush()
     except Exception:
         pass
+
+
+def main(argv):
+    # (on Windows another argument follows, the marker of agent_hooks.py)
+    respond(lambda event: answer("codex" if argv[1:2] == ["codex"] else "claude", event))
 
 
 if __name__ == "__main__":

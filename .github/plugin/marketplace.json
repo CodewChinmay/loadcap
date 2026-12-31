@@ -1,0 +1,12 @@
+{
+  "name": "loadcap",
+  "owner": { "name": "the loadcap authors", "url": "https://github.com/Ibrahem-al/loadcap" },
+  "metadata": { "description": "loadcap for GitHub Copilot: heavy builds and tests of parallel sessions wait for their turn" },
+  "plugins": [
+    {
+      "name": "loadcap",
+      "source": "./packaging/copilot-plugin",
+      "description": "Queues heavy builds and tests of parallel Copilot sessions. Needs the loadcap command, 0.6.0 or newer."
+    }
+  ]
+}

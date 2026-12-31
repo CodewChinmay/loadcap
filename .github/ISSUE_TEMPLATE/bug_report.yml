@@ -6,8 +6,8 @@ body:
     attributes:
       value: |
         Thanks for reporting. Please remove anything private (paths, host names, tokens, job labels you
-        don't want public) from the output you paste. Security problems go through private
-        vulnerability reporting on the Security tab, not here.
+        don't want public) from the output you paste: a job without a label shows its command line.
+        Security problems go through private vulnerability reporting on the Security tab, not here.
   - type: textarea
     id: what-happened
     attributes:

@@ -22,6 +22,9 @@ class Sleeping(sleep.SleepMixin):
         self.mac_awake = True
         self._heat = {}
         self._stops = {}
+        self.guard, self._guard_stopped_at = {}, 0
+        self.situation = SimpleNamespace(forget=lambda: None)
+        self._guess_first = {}
         self.relay_dirty = set()
         self.events = []
         self.actors = []
@@ -100,6 +103,9 @@ class Hot(fans.FansMixin):
         pass
 
     def cpu_cap_tick(self, t):
+        pass
+
+    def limits_tick(self):
         pass
 
     def _throttle_sync(self, t):

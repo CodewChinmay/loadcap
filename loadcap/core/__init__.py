@@ -1,6 +1,7 @@
 """The coordinator's state machine, split by concern. `Core` is assembled from one mixin per module:
 
-    config     paths, ports, isolation, settings defaults, constants
+    config     paths, ports, isolation, constants
+    settings_table  every setting: default, allowed values, meaning
     scrub      scrubbing of everything that may leave the machine
     procs      process identity, groups, priority, footprint, peer throttler, external cap
     validate   input validation for API records
@@ -13,10 +14,20 @@
     sleep      sleep and wake
     scheduler  leases, admission, queue, reaping, housekeeping
     learned    sizes learned from a command's earlier runs
+    real_use   the cores running jobs really use
+    over_use   jobs that use far more memory than they asked for: the guard's first, and a word to their starter
     waiting    what a queued lease waits for
+    paused     what a paused job keeps, and what waits for it
+    held       a job that is paused while it waits in the queue
+    unwaited   running jobs that nobody waits for any more
+    when       rules by situation: lower caps while somebody is there, on battery, at certain hours
+    order      who is next: holds that hold up nobody, agents taking turns
+    limits_lock  "limits_locked" in config.json: limits can only be made stricter
     places     places kept for `loadcap run --max-wait`
+    slots      named slots: a simulator, a port, a test database
+    job_limits CPU and memory limits of one job
     alone      a job that fits only without the RAM headroom
-    over_use   whom the guard asks to stop first
+    disk       waiting for free disk space
     guard      swap/RAM guard and stop escalation (SIGTERM/SIGKILL gate)
     fans       fan limit and live CPU cap
     throttle   freezing, priority, SIGSTOP/SIGCONT slices (gate), watchdog
@@ -24,15 +35,15 @@
     snapshot   dashboard state and the public snapshot
     relay      the optional relay
 
-Everything that used to be a module-level name of the single-file core is still importable from
-`loadcap.core`. Rebinding one of them here (`loadcap.core.now = ...`, as tests do) rebinds it in every
-module of the package that uses it, exactly as it did when this was one file.
+The names of most of these modules can be imported from `loadcap.core`. Rebinding one of them here (`loadcap.core.now = ...`,
+as tests do) rebinds it in every module of the package that uses it.
 """
 import sys as _sys
 import types as _types
 
-from . import (alone, anomalies, base, config, fans, guard, jobs, learned, over_use, places, procs, progress, records, relaunch,  # noqa: F401
-               relay, scheduler, scrub, sessions, sleep, snapshot, throttle, validate, waiting)
+from . import (alone, anomalies, base, config, disk, fans, guard, held, job_limits, jobs, learned, limits_lock, order, over_use, paused, places, procs,  # noqa: F401
+               progress, real_use, records, relaunch, relay, scheduler, scrub, sessions, settings_table, sleep, slots, snapshot, throttle,
+               unwaited, validate, waiting, when)
 from .config import *  # noqa: F401,F403
 from .scrub import *  # noqa: F401,F403
 from .procs import *  # noqa: F401,F403
@@ -48,61 +59,49 @@ from .progress import *  # noqa: F401,F403
 from .sleep import *  # noqa: F401,F403
 from .scheduler import *  # noqa: F401,F403
 from .learned import *  # noqa: F401,F403
+from .real_use import *  # noqa: F401,F403
 from .waiting import *  # noqa: F401,F403
+from .order import *  # noqa: F401,F403
 from .alone import *  # noqa: F401,F403
+from .disk import *  # noqa: F401,F403
 from .guard import *  # noqa: F401,F403
 from .fans import *  # noqa: F401,F403
 from .throttle import *  # noqa: F401,F403
 from .relay import *  # noqa: F401,F403
-from .config import VERSION  # noqa: F401
-from .procs import _libproc  # noqa: F401
-from .validate import ApiError, _Local  # noqa: F401
-from .anomalies import _METRIC_FLAG_RE  # noqa: F401
-from .scrub import _names  # noqa: F401
-from .base import CoreBase
-from .sessions import SessionsMixin
-from .records import RecordsMixin
-from .jobs import JobsMixin
-from .relaunch import RelaunchMixin
-from .progress import ProgressMixin
-from .sleep import SleepMixin
-from .scheduler import SchedulerMixin
-from .learned import LearnedMixin
-from .waiting import WaitingMixin
-from .places import PlacesMixin
-from .alone import AloneMixin
-from .over_use import OverUseMixin
-from .guard import GuardMixin
-from .fans import FansMixin
-from .throttle import ThrottleMixin
-from .anomalies import AnomaliesMixin
-from .snapshot import SnapshotMixin
-from .relay import RelayMixin
 
 
-class Core(SessionsMixin,
-           RecordsMixin,
-           JobsMixin,
-           RelaunchMixin,
-           ProgressMixin,
-           SleepMixin,
-           SchedulerMixin,
-           LearnedMixin,
-           WaitingMixin,
-           PlacesMixin,
-           AloneMixin,
-           OverUseMixin,
-           GuardMixin,
-           FansMixin,
-           ThrottleMixin,
-           AnomaliesMixin,
-           SnapshotMixin,
-           RelayMixin,
-           CoreBase):
+class Core(sessions.SessionsMixin,
+           records.RecordsMixin,
+           jobs.JobsMixin,
+           relaunch.RelaunchMixin,
+           progress.ProgressMixin,
+           sleep.SleepMixin,
+           scheduler.SchedulerMixin,
+           learned.LearnedMixin,
+           real_use.RealUseMixin,
+           over_use.OverUseMixin,
+           waiting.WaitingMixin,
+           unwaited.UnwaitedMixin,
+           when.WhenMixin,
+           order.OrderMixin,
+           places.PlacesMixin,
+           slots.SlotsMixin,
+           held.HeldMixin,
+           paused.PausedMixin,
+           alone.AloneMixin,
+           disk.DiskMixin,
+           guard.GuardMixin,
+           fans.FansMixin,
+           throttle.ThrottleMixin,
+           job_limits.JobLimitsMixin,
+           anomalies.AnomaliesMixin,
+           snapshot.SnapshotMixin,
+           relay.RelayMixin,
+           base.CoreBase):
     """The coordinator: one instance per process, over one database (see loadcap/app.py)."""
 
 
-_SUBMODULES = (config, scrub, procs, validate, anomalies, snapshot, base, sessions, records, jobs, relaunch, progress, sleep, scheduler, learned, waiting, places, alone, over_use, guard, fans, throttle, relay)
+_SUBMODULES = (config, scrub, procs, validate, anomalies, snapshot, base, sessions, records, jobs, relaunch, progress, sleep, scheduler, learned, limits_lock, real_use, over_use, waiting, unwaited, when, order, places, slots, held, alone, disk, guard, fans, throttle, job_limits, relay)
 
 
 class _Package(_types.ModuleType):

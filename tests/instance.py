@@ -1,6 +1,6 @@
 """An isolated coordinator for tests: a temporary LOADCAP_HOME and database on a port that is never 7777.
 
-    python tests/instance.py [--port N]      # start one in the foreground (Ctrl-C stops it)
+    python tests/instance.py [--port N]      # start one in the foreground (Ctrl-C or SIGTERM stops it)
 
 From Python:
 
@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -25,12 +26,15 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from loadcap import system  # noqa: E402
+from loadcap import run_ci, system  # noqa: E402
 
 LIVE_PORT = 7777
 # variables a parent `loadcap run` sets for its child: inherited by a test, they would make the training
 # client attach to a job that does not exist on the test instance
-WRAPPER_VARS = ("LOADCAP_JOB_ID", "LOADCAP_SESSION_ID", "LOADCAP_URL")
+WRAPPER_VARS = ("LOADCAP_JOB_ID", "LOADCAP_RUN", "LOADCAP_SESSION_ID", "LOADCAP_URL")
+# `loadcap run` behaves differently in a CI step (loadcap/run_ci.py). The tests of that say so themselves; all others run in
+# GitHub Actions as they do at home.
+CI_VARS = tuple(k for k, _ in run_ci.NAMES)
 # With the usual limits, another program that takes memory on a busy machine trips the instance's guard, which then
 # stops the test's jobs: a test waiting for one to run on waits for nothing. A suite that needs a trip forces one
 # itself, by raising the headroom.
@@ -52,7 +56,7 @@ def free_port():
 
 
 def clean_env(**extra):
-    env = {k: v for k, v in os.environ.items() if k not in WRAPPER_VARS}
+    env = {k: v for k, v in os.environ.items() if k not in WRAPPER_VARS + CI_VARS}
     for k in ("LOADCAP_ALLOW_RELAY_TOKEN", "LOADCAP_ALLOW_KAGGLE", "LOADCAP_DEV", "LOADCAP_ISOLATED", "LOADCAP_ALLOW_RELAUNCH"):
         env.pop(k, None)
     env["PYTHONPATH"] = ROOT + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
@@ -83,7 +87,7 @@ class Instance(object):
         return clean_env(LOADCAP_PORT=str(self.port), LOADCAP_HOME=self.home,
                          LOADCAP_DB=os.path.join(self.home, "test.db"), LOADCAP_NO_SLEEPWATCH="1", **extra)
 
-    def start(self, timeout=20):
+    def start(self, timeout=60):        # (3 s on a quiet Windows computer, over 20 s on a busy one)
         for _ in range(4):
             try:
                 return self._start(timeout)
@@ -111,6 +115,11 @@ class Instance(object):
         self.log = open(os.path.join(self.home, "coordinator.log"), "ab")
         self.proc = subprocess.Popen([self.python] + self.server_args, cwd=ROOT, env=self.env(),
                                      stdout=self.log, stderr=subprocess.STDOUT)
+        # As `loadcap start` does: without it a `loadcap run` that gets no answer for some seconds takes the coordinator for
+        # another program, and runs its command outside the queue.
+        os.makedirs(os.path.join(self.home, "run"), exist_ok=True)
+        with open(os.path.join(self.home, "run", "coordinator.pid"), "w") as f:
+            f.write(str(self.proc.pid))
         t0 = time.time()
         while time.time() - t0 < timeout:
             if self.proc.poll() is not None:
@@ -132,7 +141,7 @@ class Instance(object):
         self.stop()
         with open(os.path.join(self.home, "coordinator.log")) as f:
             said = f.read()[-2000:]
-        taken = "address already in use" in said or "[Errno 10048]" in said     # (uvicorn: Linux and macOS, Windows)
+        taken = "port %d is taken, so" % self.port in said          # (loadcap/server.py)
         raise (PortTaken if taken else RuntimeError)("test instance did not start:\n" + said)
 
     def _calm(self):
@@ -168,9 +177,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", type=int, default=None)
     a = ap.parse_args()
-    inst = Instance(port=a.port).start()
-    print("test instance up: %s (home %s)" % (inst.url, inst.home), flush=True)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))     # (so that it doesn't leave the coordinator behind)
+    inst = Instance(port=a.port)
     try:
+        inst.start()
+        print("test instance up: %s (home %s)" % (inst.url, inst.home), flush=True)
         inst.proc.wait()
     except KeyboardInterrupt:
         pass

@@ -48,3 +48,11 @@ def test_a_command_that_has_saved_once_is_flagged_later(core, clock):
     jid = running(core, "train", waiter=process_id.myself())
     core.db.update("jobs", "id", jid, {"last_checkpoint_at": core_pkg.now()})
     assert flags(core, clock, 20) == ["'train' has not saved a checkpoint for 20 min (limit 15)"]
+
+
+def test_a_night_asleep_is_no_missed_checkpoint(core, clock):
+    running(core, "train")
+    clock["now"] += 8 * 3600
+    core.on_wake()
+    assert flags(core, clock, 1) == []
+    assert flags(core, clock, 15) == ["'train' has not saved a checkpoint for 16 min (limit 15)"]

@@ -1,0 +1,61 @@
+# Several CI runners on one machine
+
+Two or more self-hosted runners on one Mac or Linux server each take a job, and the builds together fill the memory. With
+`loadcap run` in front of the heavy step, it starts when it fits; checkout, lint and upload run side by side as before.
+
+**Simulated, not yet tried with a real runner.** Our tests do to real processes on macOS what the runners' source code does (December
+2026). [Tell us](https://github.com/Ibrahem-al/loadcap/issues) how it goes.
+
+**Try this first:** if every job is heavy, use one runner, or give one runner a label of its own and send the heavy jobs there
+(`runs-on: [self-hosted, heavy]`). They then wait before `timeout-minutes` begins to count. loadcap helps when jobs of different
+sizes, or from several repositories, should share the machine. On GitHub's hosted runners there is nothing to queue for.
+
+## Set-up
+
+Install loadcap [as usual](../README.md#install), then once, as the user that the runners run as:
+
+- **macOS:** `loadcap init`. That user has to be logged in, as for GitHub's own runner service.
+- **Linux:** `sudo loginctl enable-linger runner`, then
+  `sudo -iu runner XDG_RUNTIME_DIR=/run/user/$(id -u runner) loadcap init` (with your user's name for `runner`; this line has not been tried).
+
+`loadcap status` shows whether it runs. A job doesn't start it: the runner would kill it at the end of that job. Then put
+`loadcap run` in front of the heavy step:
+
+```yaml
+build:
+  runs-on: self-hosted
+  timeout-minutes: 60
+  steps:
+    - uses: actions/checkout@v4
+    - run: exec loadcap run --strict --max-wait 1800 --cpu 6 --ram 12 -- make -j6
+```
+
+If a step says `loadcap: not found`: a GitHub runner that runs as a service keeps the `PATH` it was configured with, in the file `.path`
+in its folder. Add loadcap's folder there (`dirname "$(command -v loadcap)"` in a terminal shows it) and restart the runner's service.
+
+- **`exec`** makes `loadcap run` the step's own process, the only one that GitHub's cancel signals reach. Use it on the last line only.
+- **`--strict`** fails the step (exit code 69) when loadcap isn't running. Without it the build runs without the queue.
+- **`--max-wait 1800`** gives up after 30 minutes in the queue: exit code 75, and the log says what it waited for. Waiting counts for
+  `timeout-minutes`, so choose less than that. If the timeout comes first, GitHub cancels the step, and it leaves the queue.
+
+## When a job is cancelled
+
+- **GitHub, with `exec`:** the build ends at once, and a waiting command leaves the queue.
+- **GitHub, without `exec`,** or when make, npm or a script starts `loadcap run`: the build can go on, and a waiting
+  command can still start, until the runner cleans up at the end of the job.
+- **Forgejo, GitLab and Buildkite** signal everything in the step, so the build ends with it, with or without `exec`.
+
+A build that ignores the request to stop is killed 5 seconds after `loadcap run` has gone. `loadcap run ... &` goes on until the end of the job.
+
+## What doesn't work
+
+- **Different users for the runners.** Their jobs should wait for each other, but loadcap can't stop, pause or slow down
+  a job of another user, and every user sees all jobs. Use one user for all runners. (Read in the code, not tried.)
+- **Jobs in containers or virtual machines.** They don't reach loadcap on the host. [`act`](https://github.com/nektos/act) uses containers too, unless you
+  start it with `-P ubuntu-latest=-self-hosted`: then its steps queue (tried on macOS).
+- **Runners that don't trust each other.** loadcap has no password.
+- **`--ram 12` as a limit.** It only reserves memory. [`--max-ram 12`](run.md#a-hard-memory-limit) holds the build to it.
+- **Ending what a build leaves running**, such as a Gradle daemon. That is up to the runner's own clean-up.
+
+GitLab (shell executor), Buildkite, Forgejo (`host`), Jenkins and Azure Pipelines agents need the same set-up. How Jenkins and Azure
+Pipelines cancel a build was not looked at, and Windows runners were not tried.

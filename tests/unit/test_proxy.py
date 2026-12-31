@@ -13,7 +13,7 @@ ASK = """
 import json, sys
 from loadcap import cli, client, service
 local, remote = sys.argv[1:]
-out = {"healthy": service.healthy(base=local), "cli": cli.api("GET", "/state")}
+out = {"healthy": service.healthy(), "cli": cli.api("GET", "/state")}
 with service.urlopen(remote + "/x", timeout=5) as r:
     out["remote"] = json.loads(r.read())
 for name in ("client", "client_urllib"):

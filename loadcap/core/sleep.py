@@ -1,14 +1,15 @@
 """Sleep and wake: checkpoint and pause Mac jobs before sleep, resume what sleep paused."""
 import time
 
+from .. import system
 from .config import LOCAL, MACHINE, THE_MACHINE
 from .procs import now
 from .snapshot import _PUB_J
 
+CLOCK_GAP_S = 20
+
 
 class SleepMixin(object):
-    """Sleep and wake: checkpoint and pause Mac jobs before sleep, resume what sleep paused."""
-
     # ------------------------------------------------------------------ sleep / wake
     def on_sleep(self):
         self.heat_release_all("%s is going to sleep" % THE_MACHINE)     # nothing sleeps stopped, and jobs save at full speed
@@ -58,21 +59,27 @@ class SleepMixin(object):
         if not self.mac_awake and time.monotonic() - self._asleep_mono > 60:
             self.on_wake("no wake notification, but %s has been awake for a minute" % THE_MACHINE)
 
+    def clock_tick(self, wall, mono):
+        """Every round of the 2 s loop: has the computer slept since the last one, or was its clock set?
+        macOS and Linux: the monotonic clock stops during sleep; the wall clock does not. Windows: neither stops, but
+        a round comes every 2 s, so one that is this late has slept."""
+        last_wall, last_mono = self._clocks or (wall, mono)
+        self._clocks = wall, mono
+        gap = (wall - last_wall) - (0 if system.WINDOWS else mono - last_mono)
+        if abs(gap) <= CLOCK_GAP_S:
+            return
+        if self.mac_awake:
+            self.on_wake("clock gap of %ds" % (wall - last_wall))
+        else:
+            # The sleep watcher paused the jobs, and it also says when they may go on. A Mac with its lid closed gets up for
+            # some seconds many times a night, and nobody is told: the jobs stay paused then. (If it stays up: check_awake)
+            self._timers_again()
+            self._asleep_mono = mono
+
     def on_wake(self, why="wake"):
-        self.last_wake_at = now()
-        self.db.kv_set("last_wake_at", self.last_wake_at)
+        self._timers_again()
         was_asleep = not self.mac_awake
         self.mac_awake = True
-        self.drains_ok = 0              # what the cloud jobs sent meanwhile has yet to be fetched
-        self.fans = None                # a reading from before the sleep says nothing now; the fan limit's clocks start again
-        self._heat.update(above=None, below=None, atlimit=None, nodata=None, suspended=False, stepped=now(), paused_at=now(),
-                          resumed=now())
-        # a job the guard is waiting for (or force-stopping) had no time to react while the Mac slept:
-        # its waits, which are wall-clock times, start again
-        for r in self._stops.values():
-            r["asked_at"] = now()
-            if r["at"] is not None:
-                r["at"] = now()
         woken = []
         for j in self.db.q("SELECT id FROM jobs WHERE state IN ('paused','pausing') AND reason='sleep'"):
             self.request_resume(j["id"], actor="%s woke up" % MACHINE)
@@ -88,3 +95,23 @@ class SleepMixin(object):
                            private=True)
         self.changed()
         return n
+
+    def _timers_again(self):
+        """What is measured by the wall clock starts anew: the computer slept meanwhile, or its clock was set."""
+        self.last_wake_at = now()
+        self.db.kv_set("last_wake_at", self.last_wake_at)
+        self.drains_ok = 0              # what the cloud jobs sent meanwhile has yet to be fetched
+        self.situation.forget()         # (before any job is let go: battery or mains, somebody there or not)
+        self.fans = None                # a reading from before the sleep says nothing now; the fan limit's clocks start again
+        self._heat.update(above=None, below=None, atlimit=None, nodata=None, suspended=False, stepped=now(), paused_at=now(),
+                          resumed=now())
+        if (self.guard.get("last_action_at") or 0) > now():
+            self.guard["last_action_at"] = now()
+        self._guard_stopped_at = min(self._guard_stopped_at, now())
+        # a job the guard is waiting for (or force-stopping) had no time to react while the Mac slept:
+        # its waits, which are wall-clock times, start again
+        for r in self._stops.values():
+            r["asked_at"] = now()
+            if r["at"] is not None:
+                r["at"] = now()
+        self._guess_first.clear()       # (nothing could end while the computer slept: the patience of a guessed size starts anew)

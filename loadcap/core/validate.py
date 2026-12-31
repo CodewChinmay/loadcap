@@ -8,9 +8,15 @@ from .scrub import redact
 
 
 def lease_sized(l):
-    """Does a lease row say what its job needs (cores, RAM, a GPU or VRAM)? The slot of 0 cores and 0 GB that a
-    relaunch without a resource record is given (Core._relaunch_admit) does not."""
-    return bool((l.get("cpu_cores") or 0) > 0 or (l.get("ram_gb") or 0) > 0 or l.get("gpu") or (l.get("vram_gb") or 0) > 0)
+    """Does a lease row say what its job needs (cores, RAM, a GPU, VRAM, disk space or a slot)? The place of 0 cores and 0 GB
+    that a relaunch without a resource record is given (Core._relaunch_admit) does not."""
+    return any((l.get(k) or 0) > 0 for k in ("cpu_cores", "ram_gb", "vram_gb", "disk_gb")) or bool(l.get("gpu") or l.get("slots"))
+
+
+def lease_resources(l):
+    """What a lease row asks for, as it is kept on its job (jobs.resources) for a relaunch. (Not which value of a slot it had.)"""
+    return dict({k: l[k] for k in ("cpu_cores", "ram_gb", "gpu", "vram_gb", "est_minutes", "disk_gb", "guessed", "session_id")},
+                private=bool(l.get("private")), slots={n: None for n in l["slots"]} if l.get("slots") else None)
 
 
 def new_id(prefix):
@@ -61,10 +67,10 @@ def clean_plan_item(s):
             "source": src(s.get("source")), "private": bool(s.get("private"))}
 
 
-def clean_health_item(r, checked_at=None):
+def clean_health_item(r):
     v = r.get("verdict") if r.get("verdict") in ("normal", "watch", "unusual", "not_comparable") else "watch"
     return {"metric": text(r.get("metric"), 300), "now": scalar(r.get("now")), "expected": scalar(r.get("expected")),
-            "verdict": v, "why": text(r.get("why"), 2000), "checked_at": fnum(r.get("checked_at"), checked_at),
+            "verdict": v, "why": text(r.get("why"), 2000), "checked_at": fnum(r.get("checked_at")),
             "source": src(r.get("source")), "private": bool(r.get("private"))}
 
 
@@ -125,8 +131,6 @@ def clean_spec(kind, spec):
             if "points" in r and not isinstance(r["points"], list):
                 r["points"] = []
     return out
-
-
 
 
 # What a published panel may contain, per kind: the fields in API.md and nothing else.

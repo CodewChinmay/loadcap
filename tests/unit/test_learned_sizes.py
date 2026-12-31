@@ -1,15 +1,18 @@
 """Learned sizes: the keys, what a run teaches, and that a guess never stops a command from running."""
 import json
 import os
+import shlex
 import signal
 import sqlite3
 import subprocess
+import sys
 
 import pytest
 
-from loadcap import cli, core as core_pkg, run_sizes
+from loadcap import cli, core as core_pkg, project_file, run_cmd, run_sizes, run_workers
 from loadcap.core import Core, learned
 from loadcap.db import DB
+from loadcap.leftover_kinds import MARKERS
 
 ASK = {"backend": "mac", "cpu_cores": 2, "ram_gb": 2}
 
@@ -46,20 +49,28 @@ def start(c, keys=("a" * 32,), name="npm"):
     return r
 
 
-def run(c, gb, reason="done", run_s=60.0, cores=3.0, samples=3, mark=None, **kw):
-    """One whole run of a command. -> what the coordinator said about it when it started."""
-    r = start(c, **kw)
-    jid = r["job_id"]
+def measure(c, jid, gb, samples=3):
     c.gb[jid] = gb
     for _ in range(samples):
         c._learning[jid]["due"] = 0.0
         c.learn_tick()
+
+
+def ended(c, jid, reason="done", run_s=60.0, cpu_s=180.0):
+    c.report_state(jid, {"state": "finished", "exited": True, "end_reason": reason, "run_s": run_s, "cpu_s": cpu_s})
+
+
+def run(c, gb, reason="done", run_s=60.0, cores=3.0, samples=3, mark=None, **kw):
+    """One whole run of a command. -> what the coordinator said about it when it started."""
+    r = start(c, **kw)
+    jid = r["job_id"]
+    measure(c, jid, gb, samples)
     if mark:            # (it was slowed, paused or asked to stop for a moment)
         getattr(c, mark)[jid] = {}
         c.learn_tick()
         getattr(c, mark).pop(jid)
     c.groups.pop(jid)
-    c.report_state(jid, {"state": "finished", "exited": True, "end_reason": reason, "run_s": run_s, "cpu_s": cores * run_s})
+    ended(c, jid, reason, run_s, cores * run_s)
     return r.get("learned")
 
 
@@ -67,7 +78,41 @@ def ask(c, **kw):
     return c.request_lease(dict(ASK, session_id=c.sid, **kw))
 
 
+def lease(c, r):
+    """What has become of the lease in this answer: (status, cores, GB)."""
+    row = c.db.one("SELECT * FROM leases WHERE id=?", (r["lease_id"],))
+    return row["status"], row["cpu_cores"], row["ram_gb"]
+
+
+def chosen(*a, **k):
+    """-> (cores, GB, which of them are guesses, the line about it)"""
+    s = run_sizes.choose(*a, **k)
+    return s.cpu, s.ram, s.guessed, s.line({})
+
+
 # -------------------------------------------------------------------------------------------------- the keys
+def test_pytest_family_uses_the_last_worker_option():
+    assert not same("pytest -n 10 -n 0 a", "pytest -n 0 -n 10 b", 1)
+    assert same("pytest -n 10 -n 0 a", "pytest --numprocesses=0 b", 1)
+    assert same("pytest -n 2 -qnlogical a", "pytest -n logical b", 1)
+    assert not same("pytest -n2 -n10 a", "pytest -n10 a")
+    assert not run_sizes.whole_suite("pytest a -n 10 -n 0".split())
+
+
+def test_a_marker_that_only_leaves_tests_out_is_the_whole_suite():
+    assert run_sizes.whole_suite(["pytest", "-m", "not slow and not gpu"])
+    assert not run_sizes.whole_suite(["pytest", "-m", "gpu and not slow"])
+    assert not run_sizes.whole_suite(["jest", "-t", "not found"])       # (the name of a test)
+    assert run_sizes.whole_suite(["rspec", "--tag", "~slow", "spec/"])
+    assert not run_sizes.whole_suite(["rspec", "--tag", "slow"])
+
+
+def test_a_limit_on_the_workers_of_pytest_has_a_size_of_its_own():
+    family = [run_sizes.normalise(c.split())[1] for c in ("pytest -n auto", "pytest -n auto --maxprocesses 3", "pytest a.py -n auto --maxprocesses=3")]
+    assert family[0] != family[1] == family[2]
+    assert same("mix test a --max-cases 2", "mix test b --max-cases=2", 1) and not same("mix test a --max-cases 2", "mix test b", 1)
+
+
 def test_what_counts_as_the_same_command():
     assert not same("npm run build", "npm run dev")
     assert not same("cargo build", "cargo build --release")
@@ -79,6 +124,12 @@ def test_what_counts_as_the_same_command():
     assert run_sizes.normalise(["sh", "-c", "a && b"])[0] == ["sh", "-c", "a && b"]
     assert same("docker build -t app:3f2a91c .", "docker build -t app:9b1c0de .")        # a commit id
     assert same("tool --out /tmp/abc123/x", "tool --out /tmp/zzz/y") and same("tool 2026-12-25", "tool 2026-12-26")
+    # a script is the program: only its folder may change
+    assert same("python /tmp/abc123/a.py", "python /private/tmp/zzz/a.py") and not same("python /tmp/a.py", "python /tmp/b.py")
+    for line in ("node /tmp/%s.mjs && x", "node /tmp/%s.mjs; x", "node '/tmp/%s.mjs' | x"):
+        assert run_sizes.normalise(["sh", "-c", line % "a"]) != run_sizes.normalise(["sh", "-c", line % "b"])
+    assert not same("python a.py --rows 1000000", "python a.py --rows 50000000")
+    assert same("python a.py --day 20261229", "python a.py --day 20261230")
     assert not same("node --max-old-space-size=4096 b.js", "node --max-old-space-size=8192 b.js")
     assert run_sizes.normalise([]) == ([], None) and run_sizes.normalise(["env"]) == (["env"], None)
 
@@ -95,7 +146,86 @@ def test_a_changed_filter_is_another_command_of_the_same_tests(a, b):
 
 def test_worker_counts_and_other_suites_are_kept_apart_and_builds_have_no_family():
     assert not same("pytest -n 2 a", "pytest -n 8 a", 1) and not same("npm run test:unit", "npm run test:e2e", 1)
+    assert not same("jest -i a", "jest a", 1) and not same("vitest run --no-file-parallelism", "vitest run", 1)
+    assert not same("dart test --concurrency=1", "dart test", 1) and same("jest --runInBand a", "jest b -i", 1)
     assert norm("npm run build")[1] is None and norm("cargo build --test")[1] is None
+
+
+def test_go_test_package_and_test_parallelism():
+    a = "go test -p 2 -parallel 4 ./a"
+    assert same(a, "go test -p=2 -parallel=4 ./b", 1)
+    assert not same(a, "go test -p 1 -parallel 4 ./b", 1)
+    assert not same(a, "go test -p 2 -parallel=8 ./b", 1)
+    assert same("go test -parallel 8 -parallel=4 ./a", "go test -parallel 4 ./b", 1)
+    assert not same("go test -parallel 8 -parallel=4 ./a", "go test -parallel 4 -parallel=8 ./b", 1)
+    assert run_sizes.whole_suite("go test -parallel 4 ./...".split())
+    assert not run_sizes.whole_suite("go test ./a -parallel=4".split())
+
+
+def test_go_test_parallel_only_takes_an_integer_before_args():
+    for option in ("-parallel4", "-parallel=50%", "-parallel auto", "-parallel=logical", "-parallel"):
+        assert same("go test ./a " + option, "go test ./b", 1)
+    assert same("pytest a -- -parallel=4", "pytest b", 1)
+    line = "go test -p 2 ./a -args -parallel=8 -p 9"
+    assert same(line, "go test -p 2 ./b", 1)
+    assert not same(line, "go test -p 2 ./a")
+
+
+@pytest.mark.parametrize("line, whole", [
+    ("pytest", True), ("pytest -q -n 4 tests/", True), ("pytest -k login", False), ("pytest tests/a.py", False), ("npx vitest run", True),
+    ("vitest run src/a", False), ("go test ./...", True), ("go test ./a", False), ("cargo test --release", True), ("cargo test parser", False),
+    ("npm test", True), ("npm test -- a", False), ("npx playwright test", True), ("playwright test a.spec.ts", False), ("cargo build", False)])
+def test_the_size_of_some_tests_does_not_lower_that_of_the_whole_suite(line, whole):
+    assert run_sizes.whole_suite(line.split()) is whole
+    some = {"cpu_cores": 2.0, "ram_gb": 6.0, "runs": 1, "similar": True}
+    usual = [({"cpu_cores": 4.0, "ram_gb": 4.0}, "usual")]
+    assert chosen(None, None, some, usual=usual, whole=whole)[:2] == (4.0 if whole else 2.0, 6.0)
+    assert chosen(None, None, dict(some, similar=False), usual=usual, whole=whole)[0] == 2.0           # (measured itself)
+
+
+@pytest.mark.parametrize("known, whole", [({"similar": True}, True), ({"minimum": True}, False)])
+def test_the_workers_in_the_command_count_after_a_run_that_was_only_a_part(known, whole):
+    """The usual cores of a tool may not take their place, only because that run needed as many as the command says."""
+    usual = [({"cpu_cores": 2.0}, "2 workers in the command"), ({"cpu_cores": 9.0, "ram_gb": 4.0}, "usual for jest")]
+    some = dict({"cpu_cores": 2.0, "ram_gb": 2.0, "runs": 1}, **known)
+    assert chosen(None, None, some, usual=usual, whole=whole)[:2] == (2.0, 4.0)
+    assert chosen(None, None, dict(some, cpu_cores=1.0), usual=usual, whole=whole)[:2] == (2.0, 4.0)
+    assert chosen(None, None, dict(some, cpu_cores=3.0), usual=usual, whole=whole)[:2] == (3.0, 4.0)
+
+
+@pytest.mark.parametrize("flag", ["--detect-open-handles", "--detectOpenHandles"])
+def test_jest_handle_detection_uses_the_serial_family(flag):
+    cmd = "node node_modules/jest/bin/jest.js a " + flag
+    assert same(cmd, "jest -i b", 1)
+    assert not same(cmd, "jest b", 1)
+    assert not run_sizes.whole_suite(cmd.split())
+
+
+def test_jest_handle_detection_alias_does_not_change_other_runners():
+    assert same("pytest a -- --detect-open-handles", "pytest b", 1)
+    assert same("vitest run a --detect-open-handles", "vitest run b", 1)
+
+
+@pytest.mark.parametrize("line, other", [
+    ("jest a -- -i", "jest b"), ("jest a -- --detect-open-handles", "jest b"),
+    ("npm exec -- jest -i -- --maxWorkers=3", "jest -i b"),
+    ("vitest run a -- --no-file-parallelism", "vitest run b"),
+    ("pytest -n 3 a -- -n8", "pytest -n 3 b"), ("playwright test a -- --workers=8", "playwright test b"),
+    ("cargo test -j2 a -- -j8", "cargo test -j2 b"), ("go test ./a -- -parallel=4 -p 8", "go test ./b"),
+])
+def test_runner_separator_keeps_the_filter_out_of_worker_options(line, other):
+    assert same(line, other, 1) and not same(line, other)
+
+
+def test_runner_separator_preserves_forwarded_workers():
+    assert not same("jest a -- -i", "jest b -i", 1)
+    assert not run_sizes.whole_suite("jest a -i".split())
+    assert not same("npm test -- --maxWorkers=2 a", "npm test -- --maxWorkers=4 b", 1)
+    assert not same("cargo test a -- --test-threads 2", "cargo test b -- --test-threads=4", 1)
+
+
+def test_playwright_install_is_no_test_run():
+    assert norm("npx playwright install")[1] is None and norm("npx playwright test a")[1] == ["playwright", "test"]
 
 
 def test_worktrees_of_one_repository_share_their_keys_and_folders_do_not(tmp_path):
@@ -115,6 +245,40 @@ def test_worktrees_of_one_repository_share_their_keys_and_folders_do_not(tmp_pat
     assert keys(tmp_path / "other") != keys(main)
 
 
+def test_a_worktree_shares_its_keys_where_text_files_are_not_utf8(tmp_path, monkeypatch):
+    """Git writes these paths in UTF-8; open() on a Western Windows reads cp1252."""
+    main, tree = tmp_path / "Jürgen" / "main", tmp_path / "Jürgen" / "tree"
+    ours = main / ".git" / "worktrees" / "tree"
+    ours.mkdir(parents=True)
+    tree.mkdir()
+    (ours / "commondir").write_text("../..\n")
+    (tree / ".git").write_bytes(("gitdir: %s\n" % ours).encode("utf-8"))
+    monkeypatch.setattr(run_sizes, "open", lambda f, mode="r", encoding="cp1252", **k: open(f, mode, encoding=encoding, **k), raising=False)
+    assert run_sizes.project(str(tree))[0] == run_sizes.project(str(main))[0]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="/dev/null")
+def test_a_git_that_is_neither_folder_nor_file_is_no_repository(tmp_path):
+    """...as where a sandbox puts /dev/null over it."""
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "web").mkdir()
+    before = run_sizes.project(str(tmp_path / "web"))
+    (tmp_path / "web" / ".git").symlink_to(os.devnull)
+    assert run_sizes.project(str(tmp_path / "web")) == before and before[1] == os.path.realpath(str(tmp_path))
+
+
+def test_direct_scripts_keep_their_directory_in_the_key_only(tmp_path):
+    def fields(*cmd):
+        return run_sizes.job_fields(cmd, str(tmp_path))
+
+    script = fields("./bin/check.sh")
+    assert script["size_name"] == "check.sh" and len(script["size_keys"]) == 1
+    assert script == fields("env", "bin/check.sh") == fields(str(tmp_path / "bin" / "check.sh"))
+    assert script != fields("./scripts/check.sh")
+    assert script != fields("check.sh")
+    assert script != fields("./bin/check.sh", "--all")
+
+
 def test_the_fields_hold_no_path_and_no_command(tmp_path):
     f = run_sizes.job_fields(["/opt/x/npm", "run", "build", "--token=hunter2"], str(tmp_path))
     assert f["size_name"] == "npm" and all(learned.KEY_RE.match(k) for k in f["size_keys"])
@@ -122,31 +286,40 @@ def test_the_fields_hold_no_path_and_no_command(tmp_path):
     assert run_sizes.job_fields([], str(tmp_path)) == {}
 
 
+@pytest.mark.parametrize("line, stdin", [
+    ("python3 -", True), ("uv run python -u - --day 3", True), ("python", True), ("bash -s x", True), ("duckdb shop.db", True), ("node -", True),
+    ("bash -euo pipefail", True), ("bash -es", True), ("bash -eu a.sh", False), ("duckdb shop.db -cmd 'set threads=2'", True),
+    ("python a.py", False), ("python -c 1", False), ("python -m build", False), ("bash a.sh", False), ("node --test", False),
+    ("duckdb shop.db -c 1", False), ("duckdb -f a.sql", False), ("duckdb shop.db 'select 1'", False),
+])
+def test_a_program_that_comes_from_stdin_is_not_taken_for_the_one_before(tmp_path, line, stdin):
+    f = run_sizes.job_fields(shlex.split(line), str(tmp_path))
+    assert ("size_keys" not in f) == stdin and f["size_name"] in ("python", "bash", "node", "duckdb", "build")
+
+
 # ------------------------------------------------------------------------------------------------ choosing
 def test_explicit_sizes_win_each_on_its_own():
     known = {"ram_gb": 7.5, "cpu_cores": 4.0, "runs": 6, "similar": False}
-    pick = lambda *a: (lambda s: (s.cpu, s.ram, s.guessed, s.line({})))(run_sizes.choose(*a))  # noqa: E731
-    assert pick(None, None, known) == (4.0, 7.5, ["cpu_cores", "ram_gb"],
+    assert chosen(None, None, known) == (4.0, 7.5, ["cpu_cores", "ram_gb"],
                                        "loadcap run: leasing 4 cores and 7.5 GB (learned from 6 earlier runs)")
-    assert pick(1.0, None, known)[:3] == (1.0, 7.5, ["ram_gb"]) and "memory: learned" in pick(1.0, None, known)[3]
-    assert pick(None, 1.0, known)[:3] == (4.0, 1.0, ["cpu_cores"]) and "cores: learned" in pick(None, 1.0, known)[3]
-    assert pick(2.0, 2.0, known) == (2.0, 2.0, [], None)
-    assert pick(None, None, None)[:3] == (2.0, 2.0, ["cpu_cores", "ram_gb"]) and "the default" in pick(None, None, None)[3]
+    assert chosen(1.0, None, known)[:3] == (1.0, 7.5, ["ram_gb"]) and "memory: learned" in chosen(1.0, None, known)[3]
+    assert chosen(None, 1.0, known)[:3] == (4.0, 1.0, ["cpu_cores"]) and "cores: learned" in chosen(None, 1.0, known)[3]
+    assert chosen(2.0, 2.0, known) == (2.0, 2.0, [], None)
+    assert chosen(None, None, None)[:3] == (2.0, 2.0, ["cpu_cores", "ram_gb"]) and "the default" in chosen(None, None, None)[3]
     cut = run_sizes.choose(None, None, dict(known, runs=1)).line({"cpu_cores": 4.0, "ram_gb": 5.0})
     assert "4 cores and 5 GB (learned from 1 earlier run; cut to" in cut
 
 
 def test_an_estimate_ranks_below_a_learned_size_and_above_the_default():
     known, guess = {"ram_gb": 7.5, "cpu_cores": 4.0, "runs": 6}, {"cpu_cores": 9.0, "ram_gb": 3.0}
-    pick = lambda *a, **k: (lambda s: (s.cpu, s.ram, s.guessed, s.line({})))(run_sizes.choose(*a, **k))  # noqa: E731
     both = ["cpu_cores", "ram_gb"]
-    assert pick(None, None, known, guess, "cargo")[:3] == (4.0, 7.5, both)
-    assert pick(None, None, None, guess) == (9.0, 3.0, both, "loadcap run: leasing 9 cores and 3 GB (estimated from the command)")
-    assert pick(1.0, None, None, guess)[:3] == (1.0, 3.0, ["ram_gb"])
-    assert pick(None, None, None, {"cpu_cores": None, "ram_gb": 3.0})[:3] == (2.0, 3.0, both)
+    assert chosen(None, None, known, guess, "cargo")[:3] == (4.0, 7.5, both)
+    assert chosen(None, None, None, guess) == (9.0, 3.0, both, "loadcap run: leasing 9 cores and 3 GB (estimated from the command)")
+    assert chosen(1.0, None, None, guess)[:3] == (1.0, 3.0, ["ram_gb"])
+    assert chosen(None, None, None, {"cpu_cores": None, "ram_gb": 3.0})[:3] == (2.0, 3.0, both)
     # the work of docker is done by a daemon, where it is not measured: the larger one, each on its own
-    assert pick(None, None, known, guess, "docker")[:3] == (9.0, 7.5, both)
-    assert pick(None, None, None, guess, "docker")[:3] == (9.0, 3.0, both)
+    assert chosen(None, None, known, guess, "docker")[:3] == (9.0, 7.5, both)
+    assert chosen(None, None, None, guess, "docker")[:3] == (9.0, 3.0, both)
 
 
 # ------------------------------------------------------------------------------------------------ learning
@@ -173,15 +346,63 @@ def test_one_unusual_run_is_forgotten_after_a_few_more(core):
     assert run(core, 4.0)["ram_gb"] == 5.0
 
 
+@pytest.mark.parametrize("kw", [{"reason": "failed"}, {"mark": "_throttled"}])
+def test_a_runaway_is_forgotten_too_while_no_run_counts_as_whole(core, kw):
+    """The memory guard stopped it at 40 GB, and the tests stay red (or the CPU cap stays on) after that."""
+    run(core, 4.0)
+    run(core, 40.0, reason="stopped")
+    for i in range(learned.KEEP_RUNS):
+        assert run(core, 4.0, cores=3.1 + i / 10, **kw)["ram_gb"] == 48.0       # (a little more CPU doesn't start the count again)
+    for _ in range(2 * learned.KEEP_RUNS):
+        assert run(core, 4.0, **kw)["ram_gb"] == 5.0
+
+
+@pytest.mark.parametrize("kw", [{"reason": "cancelled"}, {"reason": "failed", "run_s": 3.0}])
+def test_runs_that_were_cut_short_make_nothing_forgotten(core, kw):
+    run(core, 9.0, reason="failed")
+    for _ in range(2 * learned.KEEP_RUNS):
+        run(core, 1.0, **kw)
+    assert start(core)["learned"]["ram_gb"] == 11.0
+
+
+@pytest.mark.parametrize("last", [{"reason": "failed"}, {}])
+def test_the_largest_run_since_a_runaway_takes_its_place_not_the_newest(core, last):
+    """The tests need 9 GB and stay red. The last run that is counted broke early, or was a small one that ended well."""
+    run(core, 40.0, reason="stopped")
+    for _ in range(learned.KEEP_RUNS - 1):
+        run(core, 9.0, reason="failed")
+    assert run(core, 3.0, **last)["ram_gb"] == 48.0
+    assert start(core)["learned"]["ram_gb"] == 11.0
+
+
+def test_a_command_that_always_fails_keeps_its_size(core):
+    run(core, 9.0, reason="failed")
+    for _ in range(3 * learned.KEEP_RUNS):
+        assert run(core, 8.9, reason="failed")["ram_gb"] == 11.0
+
+
 @pytest.mark.parametrize("kw", [{"reason": "failed"}, {"reason": "cancelled"}, {"run_s": 3.0}, {"samples": 1}])
 def test_a_failed_cancelled_or_short_run_only_raises_the_size(core, kw):
     run(core, 1.0, cores=1.0, **kw)
-    assert not core.db.q("SELECT * FROM command_sizes"), "a small run that proves nothing was stored"
+    assert not core.learned_sizes()["sizes"], "a small run that proves nothing was stored"
     run(core, 6.0)
     run(core, 1.0, **kw)
     assert run(core, 6.0, **kw)["runs"] == 1
     run(core, 9.0, **kw)
     assert run(core, 6.0)["ram_gb"] == 11.0
+
+
+@pytest.mark.parametrize("kw", [{"reason": "failed"}, {"run_s": 3.0}, {"mark": "_frozen"}])
+def test_a_first_run_that_was_cut_short_does_not_lower_the_usual_size(core, kw):
+    """A compile error after 1.8 GB: the next `cargo build` still gets the usual 8 GB."""
+    usual = [({"cpu_cores": 9.0, "ram_gb": 8.0}, "usual for cargo build")]
+    pick = lambda known: chosen(None, None, known, None, "cargo", usual)[:2]  # noqa: E731
+    run(core, 1.8, cores=1.0, **kw)
+    assert pick(run(core, 12.0, cores=1.0, **kw)) == (9.0, 8.0)
+    assert pick(run(core, 1.8, cores=1.0)) == (9.0, 14.5)       # (it can raise it)
+    core.forget_sizes()
+    run(core, 1.8, cores=1.0)
+    assert pick(run(core, 1.8, cores=1.0)) == (2.0, 2.5)        # a full run counts as it is
 
 
 def test_a_slowed_or_stopped_run_teaches_a_minimum(core):
@@ -198,14 +419,72 @@ def test_a_learned_size_is_never_below_the_default_nor_more_than_half_the_cores(
     assert run(core, 0.1)["cpu_cores"] == 9.0
 
 
+def test_after_three_whole_runs_a_small_command_gets_a_small_lease(core):
+    for _ in range(3):
+        assert (run(core, 0.6, cores=0.7) or {"ram_gb": 2.0, "cpu_cores": 2.0})["ram_gb"] == 2.0
+    assert start(core)["learned"] == {"ram_gb": 1.0, "cpu_cores": 1.0, "runs": 3, "similar": False}
+    assert core.learned_sizes()["sizes"][0]["ram_gb"] == 1.0
+    run(core, 1.1, cores=1.4)           # the largest one counts, with the margin, and at once
+    assert run(core, 0.6, cores=0.7) == {"ram_gb": 1.5, "cpu_cores": 2.0, "runs": 4, "similar": False}
+
+
+@pytest.mark.parametrize("reason", ["failed", "cancelled", "stopped"])
+def test_a_run_that_was_cut_short_raises_a_small_size_too(core, reason):
+    for before in (2, 3):               # (also when the size is not small yet: the next whole run would make it so)
+        core.forget_sizes()
+        for _ in range(before):
+            run(core, 0.6, cores=0.7)
+        run(core, 1.5, cores=0.7, reason=reason)
+        run(core, 0.6, cores=0.7)
+        assert start(core)["learned"]["ram_gb"] == 2.0, before      # 1.5 x 1.2, up to a half
+
+
+def test_a_daemon_and_a_filter_that_never_ran_get_no_small_lease(core):
+    fam = "f" * 32
+    for _ in range(4):
+        run(core, 0.1, cores=0.1, keys=("d" * 32,), name="docker")
+        run(core, 0.1, cores=0.1, keys=("a" * 32, fam), name="pytest")
+    assert start(core, keys=("d" * 32,), name="docker")["learned"]["ram_gb"] == 2.0
+    assert start(core, keys=("b" * 32, fam), name="pytest")["learned"] == {"ram_gb": 2.0, "cpu_cores": 2.0, "runs": 4, "similar": True}
+    assert start(core, keys=("a" * 32, fam), name="pytest")["learned"]["cpu_cores"] == 1.0
+
+
+def test_the_list_shows_the_size_that_a_run_would_get(core):
+    """Three small filters say nothing about the whole suite, and `loadcap sizes` doesn't say so either."""
+    for _ in range(3):
+        run(core, 0.5, cores=0.6, keys=("a" * 32, "b" * 32))
+    shown = {r["similar"]: (r["cpu_cores"], r["ram_gb"]) for r in core.learned_sizes()["sizes"]}
+    assert shown == {False: (1.0, 1.0), True: (2.0, 2.0)}
+    got = core.learned_for(["c" * 32, "b" * 32])
+    assert (got["cpu_cores"], got["ram_gb"]) == shown[True]
+
+
+def test_two_small_builds_fit_next_to_each_other_on_three_cores(core):
+    core.update_settings({"max_cpu_cores": 3, "max_ram_gb": 4})
+    for keys in (("a" * 32,), ("b" * 32,)):
+        for _ in range(3):
+            run(core, 0.7, cores=1.1, keys=keys)
+    for keys in (("a" * 32,), ("b" * 32,)):
+        size = start(core, keys=keys)["learned"]
+        r = ask(core, cpu_cores=size["cpu_cores"], ram_gb=size["ram_gb"], guessed=["cpu_cores", "ram_gb"])
+        assert r["status"] == "granted"
+
+
+def test_the_total_is_said_with_the_session(core, monkeypatch):
+    said = lambda: (core.register_session({"name": "x"})["max_cpu_cores"], project_file.total_cores(lambda *a: core.build_state()))  # noqa: E731
+    assert said() == (0, None)
+    core.update_settings({"max_cpu_cores": 6, "limit_rules": {"active": {"max_cpu_cores": 3}}})
+    monkeypatch.setattr(core.situation, "state", lambda name: (False, "x"))
+    assert said() == (6, 6)
+    monkeypatch.setattr(core.situation, "state", lambda name: (True, "x"))
+    assert said() == (3, 3)
+
+
 def test_nothing_is_written_while_a_job_runs(core):
     jid = start(core)["job_id"]
-    core.gb[jid] = 5.0
     before = core.db.conn.total_changes
     for i in range(50):
-        core._learning[jid]["due"] = 0.0
-        core.gb[jid] = 5.0 + i
-        core.learn_tick()
+        measure(core, jid, 5.0 + i, 1)
     assert core.db.conn.total_changes == before and core._learning[jid]["ram"] == 54.0
 
 
@@ -217,12 +496,16 @@ def test_a_slow_reading_is_done_less_often(core, monkeypatch):
     assert core._learning[jid]["due"] == 100.0 + 2.0 / learned.SAMPLE_SHARE
 
 
+def last_digits(core, table):
+    return [r["key"][-1] for r in core.db.q("SELECT key FROM %s ORDER BY key" % table)]
+
+
 def test_old_entries_expire_and_the_table_is_limited(core, clock, monkeypatch):
-    monkeypatch.setattr(learned, "MAX_KEYS", 3)
+    monkeypatch.setitem(learned.MAX_KEYS, learned.OUTSIDE, 3)
     for i in range(5):
         clock["now"] += 1
         run(core, 5.0, keys=("%032x" % i,))
-    assert [r["key"][-1] for r in core.db.q("SELECT key FROM command_sizes ORDER BY key")] == ["2", "3", "4"]
+    assert last_digits(core, "command_sizes") == ["2", "3", "4"]
     clock["now"] += 61 * 86400
     assert start(core, keys=("%032x" % 4,)).get("learned") is None
     core.housekeeping(force=True)
@@ -293,21 +576,9 @@ def test_a_guess_starts_on_a_small_machine_where_other_programs_hold_the_memory(
     monkeypatch.setattr(core_pkg.alone, "ALONE_AFTER_S", 0)
     core.mac.update(cores=8, ram_total_gb=total, ram_available_gb=free)
     r = ask(core, job_id=start(core)["job_id"], **dict(GUESS, ram_gb=4))
-    assert (r["status"], r["ram_gb"]) == ("granted", gets)
+    assert lease(core, r)[::2] == ("granted", gets)
     second = ask(core, **dict(GUESS, ram_gb=4))         # (one at a time, as before)
     assert second["status"] == "queued"
-
-
-def test_a_guess_is_not_cut_to_memory_that_a_job_held_which_has_just_ended(core):
-    """The build got 1.4 of 6 GB, a test run started next to it, and then the guard had to stop the build."""
-    core.mac.update(cores=8, ram_total_gb=16.0, ram_available_gb=6.0)
-    first, build, tests = [ask(core, **dict(GUESS, cpu_cores=2, ram_gb=gb)) for gb in (4, 4, 2)]
-    assert [r["status"] for r in (first, build, tests)] == ["granted", "queued", "queued"]
-    core.mac["ram_available_gb"] = 3.8                  # the last sample; the memory is free again when the job has ended
-    core.ram_now = lambda: {"ram_available_gb": 6.0}
-    core.release_lease(first["lease_id"])
-    rows = {l["id"]: (l["status"], l["ram_gb"]) for l in core.db.q("SELECT * FROM leases")}
-    assert (rows[build["lease_id"]], rows[tests["lease_id"]]) == (("granted", 3.6), ("queued", 2.0))
 
 
 def test_the_first_run_of_an_unknown_command_starts_on_a_small_machine_too(core):
@@ -331,8 +602,19 @@ def test_a_cap_lowered_while_a_guess_waits_does_not_refuse_it(core):
     assert r["status"] == "queued"
     core.update_settings({"max_cpu_cores": 3, "max_ram_gb": 4})
     core.release_lease(first["lease_id"])
-    l = core.db.one("SELECT * FROM leases WHERE id=?", (r["lease_id"],))
-    assert (l["status"], l["cpu_cores"], l["ram_gb"]) == ("granted", 3, 4)
+    assert lease(core, r) == ("granted", 3, 4)
+
+
+def test_a_cap_raised_while_a_guess_waits_counts_too(core):
+    core.update_settings({"max_cpu_cores": 3, "max_ram_gb": 4})
+    first = ask(core, cpu_cores=3, ram_gb=1)
+    r = ask(core, **dict(GUESS, ram_gb=22))
+    assert (r["status"], r["cpu_cores"], r["ram_gb"]) == ("queued", 3, 4)
+    shown = [q for q in core.explain_waits(core.db.q("SELECT * FROM leases")) + core.queue() + core.build_state()["leases"] if q["status"] == "queued"]
+    assert [(q["cpu_cores"], q["ram_gb"]) for q in shown] == [(3, 4)] * 3
+    core.update_settings({"max_cpu_cores": 0, "max_ram_gb": 0})
+    core.release_lease(first["lease_id"])
+    assert lease(core, r) == ("granted", GUESS["cpu_cores"], 22)
 
 
 def busy(core, gb, lease_gb):
@@ -345,30 +627,53 @@ def test_a_guess_waits_for_other_jobs_but_not_for_other_programs(core, clock):
     core.mac["ram_available_gb"] = 20.0         # 64 GB: other programs hold 34, the job 10; headroom 8
     lid = busy(core, 10.0, 10)
     r = ask(core, **GUESS)
-    row = lambda: core.db.one("SELECT * FROM leases WHERE id=?", (r["lease_id"],))  # noqa: E731
     before = core.db.conn.total_changes
     for free in (20.0, 20.1, 19.9):
         core.mac["ram_available_gb"] = free
         core.schedule()
-    assert row()["status"] == "queued" and row()["ram_gb"] == 40, "what was asked for must survive a dip in free memory"
+    assert lease(core, r)[::2] == ("queued", 40), "what was asked for must survive a dip in free memory"
     assert core.db.conn.total_changes - before <= 3          # (the reason names the free memory; the size is not written)
     core.gb.clear()
     core.mac["ram_available_gb"] = 30.0
     core.release_lease(lid)
-    assert row()["status"] == "granted" and row()["ram_gb"] == 22.0
+    assert lease(core, r)[::2] == ("granted", 22.0)
+
+
+def test_a_guess_is_not_cut_by_the_memory_of_a_job_that_has_just_ended(core):
+    core.mac["ram_available_gb"] = 24.0         # 64 GB: other programs hold 30, the job 10; headroom 8
+    lid = busy(core, 10.0, 10)
+    r = ask(core, **dict(GUESS, ram_gb=22))
+    assert r["status"] == "queued"
+    core.ram_now = lambda: {"ram_available_gb": 34.0}
+    core.gb.clear()
+    core.release_lease(lid)                     # (the last sample is from when it was there: with that the guess was cut to 16)
+    assert lease(core, r)[::2] == ("granted", 22)
+    assert ask(core, ram_gb=6)["status"] == "queued"
 
 
 def test_a_guess_gives_way_after_half_an_hour_behind_a_long_job(core, clock):
     busy(core, 3.0, 3)
     r = ask(core, **dict(GUESS, ram_gb=43))
-    status = lambda: core.db.one("SELECT * FROM leases WHERE id=?", (r["lease_id"],))  # noqa: E731
     assert r["status"] == "queued"
     clock["now"] += learned.GUESS_PATIENCE_S - 1
     core.schedule()
-    assert status()["status"] == "queued"
+    assert lease(core, r)[0] == "queued"
     clock["now"] += 2
     core.schedule()
-    assert (status()["status"], status()["ram_gb"], status()["cpu_cores"]) == ("granted", 42.0, 2)
+    assert lease(core, r) == ("granted", 2, 42.0)
+
+
+def test_a_night_asleep_does_not_use_up_the_patience_of_a_guess(core, clock):
+    busy(core, 3.0, 3)
+    r = ask(core, **dict(GUESS, ram_gb=43))
+    core.on_sleep()
+    clock["now"] += 8 * 3600
+    core.on_wake()
+    core.schedule()
+    assert lease(core, r)[0] == "queued"
+    clock["now"] += learned.GUESS_PATIENCE_S + 1
+    core.schedule()
+    assert lease(core, r)[0] == "granted"
 
 
 # ----------------------------------------------------------------------------------- `loadcap run`, end to end
@@ -391,23 +696,25 @@ class Coordinator(object):
             return self.core.report_state(p[1], body)
         if method == "DELETE" and p[0] == "leases":
             return self.core.release_lease(p[1])
-        return {}
+        if p[-1] == "claim":        # (a short run has no lease that it could claim: it must not ask, or it would wait)
+            return self.core.claim(p[1])
+        return [] if (method, path) == ("GET", "/leases") else {}
 
 
 @pytest.fixture
 def loadcap_run(core, monkeypatch, capsys):
     api = Coordinator(core)
-    monkeypatch.setattr(cli, "ensure_up", lambda: True)
+    monkeypatch.setattr(run_cmd, "ensure_up", lambda: True)
     monkeypatch.setattr(cli, "api", api)
-    monkeypatch.setattr(cli, "_keep_awake_while", lambda pid: None)
+    monkeypatch.setattr(run_cmd, "_keep_awake_while", lambda pid: None)
     monkeypatch.setattr(signal, "signal", lambda *a: None)
 
     def go(*argv):
         api.log.clear()
         rc = cli.cmd_run(cli.build_parser().parse_args(["run"] + list(argv)))
-        lease = next(b for m, p, b in api.log if (m, p) == ("POST", "/leases"))
-        return rc, (lease["cpu_cores"], lease["ram_gb"]), capsys.readouterr().err
-    go.api = api
+        lease = next((b for m, p, b in api.log if (m, p) == ("POST", "/leases")), None)
+        return rc, lease and (lease["cpu_cores"], lease["ram_gb"]), capsys.readouterr().err
+    go.api, go.keys = api, lambda: next(b for m, p, b in api.log if p == "/jobs")["size_keys"]
     return go
 
 
@@ -415,7 +722,7 @@ def test_loadcap_run_uses_and_says_what_it_learned(core, loadcap_run):
     assert loadcap_run("--", "true")[:2] == (0, (2.0, 2.0))
     done = next(b for m, p, b in loadcap_run.api.log if p.endswith("/state"))
     assert done["run_s"] >= 0 and done["cpu_s"] >= 0
-    keys = next(b for m, p, b in loadcap_run.api.log if p == "/jobs")["size_keys"]
+    keys = loadcap_run.keys()
     run(core, 6.0, cores=3.2, keys=keys)
     rc, lease, err = loadcap_run("--", "true")
     assert lease == (4.0, 7.5)
@@ -426,38 +733,215 @@ def test_loadcap_run_uses_and_says_what_it_learned(core, loadcap_run):
     assert loadcap_run("-q", "--", "true")[1:] == ((4.0, 7.5), "")
 
 
+def test_a_run_held_to_the_total_is_remembered_apart(core, loadcap_run, monkeypatch, tmp_path):
+    """...and says what it does. A build that shares the cores takes them from the pool, which has the same limit."""
+    for k in ("CARGO_BUILD_JOBS", run_workers.OFF, run_workers.SET):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(run_workers, "_cores", lambda: 18)
+    stand_in(tmp_path / "cargo")
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+
+    def go(*options):
+        err = loadcap_run(*options, "--", "cargo", "build")[2]
+        return "CARGO_BUILD_JOBS" in err, loadcap_run.keys(), err
+    free = go()
+    core.update_settings({"max_cpu_cores": 3})
+    held = go()
+    assert not free[0] and held[0] and free[1] != held[1]
+    assert "loadcap run: CARGO_BUILD_JOBS=3, to stay within your limit of 3 cores (--no-worker-limits leaves it out)\n" in held[2]
+    assert go("--cpu", "3")[1] == held[1] and go("--no-worker-limits")[1] == free[1]
+
+
+def stand_in(path):
+    """A program that ends at once, with an error when it gets an option."""
+    if os.name == "nt":
+        path = path.with_suffix(".cmd")
+    path.write_text("@if not \"%1\"==\"\" if not \"%1\"==\"build\" exit 1\n" if os.name == "nt" else '#!/bin/sh\ncase "$1" in -*) exit 1; esac\n')
+    path.chmod(0o755)
+    return [str(path)]
+
+
+@pytest.mark.parametrize("command, label, size, named", [
+    ("npm run build", "npm run build", (4.0, 6.0), True),           # (its package.json says `next build`)
+    ("npm run lint", "npm run lint", (2.0, 2.0), False), ("sh -c true", "sh -c true", (2.0, 2.0), False),
+    ("env PYTHONPATH=src pytest --tb short", "pytest", (4.0, 4.0), True), ("./check.sh --all", "check.sh", (3.0, 1.0), True),
+    ("cargo test --test secret", "cargo test", (9.0, 4.0), True)])
+def test_loadcap_run_finds_the_label_and_the_size_that_the_agents_hook_goes_by(core, loadcap_run, monkeypatch, tmp_path, command, label, size, named):
+    """The hook writes `loadcap run -- npm run build` and nothing more."""
+    monkeypatch.setattr(os, "cpu_count", lambda: 18)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": {"build": "tsc && next build", "lint": "eslint ."}}))
+    (tmp_path / ".loadcap.json").write_text(json.dumps({"commands": {"./check.sh": {"cpu": 3, "ram": 1}}}))
+    (tmp_path / "check.sh").write_text("")
+    monkeypatch.setattr(run_cmd, "_popen", lambda *a, **kw: pytest.fail("started"), raising=False)
+    monkeypatch.setattr(run_cmd.system, "in_no_folder", lambda name: False)         # (cargo need not be installed here)
+    monkeypatch.setattr(run_cmd.Run, "start", lambda self, lease: (_ for _ in ()).throw(run_cmd.NotRun(0, end_reason="done")))
+    assert loadcap_run("--", *command.split())[1] == size
+    job = next(b for m, p, b in loadcap_run.api.log if p == "/jobs")
+    assert (job["label"], job["named"]) == (label, named)
+    # what the hook of 0.4.0 in a plugin still writes means the same, and a label of one's own counts
+    assert loadcap_run("--approx-cpu", "5", "--approx-ram", "3", "--label", "x", "--", *command.split())[1] == (size if "check" in command else (5.0, 3.0))
+    assert next(b for m, p, b in loadcap_run.api.log if p == "/jobs")["label"] == "x"
+
+
+def test_a_command_whose_last_runs_took_seconds_does_not_queue(core, loadcap_run, tmp_path):
+    """A type check of 5 seconds must not stand behind a build of ten minutes, whoever puts `loadcap run --` in front of it."""
+    tsc, cargo = (stand_in(tmp_path / n) for n in ("tsc", "cargo"))
+    assert loadcap_run("--", *tsc)[1] == (2.0, 3.0)                 # not known yet: it waits its turn
+    rc, lease, err = loadcap_run("--", *tsc)
+    assert (rc, lease, err) == (0, None, "")                        # no lease, and nothing to say
+    assert core.db.one("SELECT COUNT(*) AS n FROM jobs WHERE state='finished' AND end_reason='done'")["n"] == 2
+    # not when somebody says what it needs, and never a build: one with nothing to do is short, and the next one isn't
+    assert loadcap_run("--cpu", "2", "--", *tsc)[1] and loadcap_run("--ram", "2", "--", *tsc)[1] and loadcap_run("--gpu", "--", *tsc)[1]
+    assert loadcap_run("--", *cargo, "build")[1] and loadcap_run("--", *cargo, "build")[1]
+    loadcap_run("--", *tsc, "--pretty")
+    assert loadcap_run("--", *tsc, "--pretty")[1]                   # it failed after a moment: that shows nothing
+
+
+def in_a_terminal(monkeypatch, folder, yes=True):
+    for name in ("CI", *MARKERS):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(project_file.system, "typed_in", lambda: yes)
+
+
+@pytest.mark.parametrize("terminal, words, watches", [(True, [], True), (False, [], False), (True, ["run"], False)])
+def test_vitest_that_watches_says_so_and_teaches_no_cores(loadcap_run, monkeypatch, tmp_path, terminal, words, watches):
+    """An hour of waiting for changes made the same command ask for 2 cores where an agent runs it, on every core."""
+    in_a_terminal(monkeypatch, tmp_path, terminal)
+    err = loadcap_run("--", *stand_in(tmp_path / "vitest"), *words)[2]
+    assert ("until you quit it" in err) == watches
+    done = next(b for m, p, b in loadcap_run.api.log if p.endswith("/state"))
+    assert ("run_s" not in done and "cpu_s" not in done) == watches
+    assert not sys.modules["heavy_programs"].TERMINAL
+
+
+def test_what_does_not_watch_in_a_terminal_is_not_called_vitest(loadcap_run, monkeypatch, tmp_path):
+    in_a_terminal(monkeypatch, tmp_path)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".loadcap.json").write_text(json.dumps({"commands": {"./check.sh": {"cpu": 3, "ram": 1}}}))
+    (tmp_path / "check.sh").write_text("")
+    vitest = stand_in(tmp_path / "vitest")
+    assert not project_file.watches(["./check.sh"], str(tmp_path))      # the project lists it, and nothing else is known of it
+    assert project_file.watches(vitest, str(tmp_path))
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert not project_file.watches(vitest, str(tmp_path))
+    monkeypatch.delenv("CLAUDECODE")
+    with monkeypatch.context() as m:        # (Windows starts vitest.cmd)
+        m.setattr(project_file.system, "WINDOWS", True)
+        m.setattr(project_file.system, "program_name", lambda name: os.path.splitext(name)[0])
+        assert project_file.watches(["Vitest.CMD"], str(tmp_path)) and not project_file.watches(["vitest.cmd", "run"], str(tmp_path))
+    config = tmp_path / "vitest.config.ts"
+    config.write_text("export default { test: {\n  // watch: false,\n} }\n")
+    assert project_file.watches(vitest, str(tmp_path))
+    config.write_text("export default { test: { watch: false } }\n")
+    assert not project_file.watches(vitest, str(tmp_path))
+
+
+def test_a_command_that_ends_at_once_has_run_too():
+    """`true` takes 2 ms on Linux, which was rounded to 0 and then meant: not known."""
+    assert run_sizes.Usage().fields()["run_s"] > 0
+
+
+@pytest.mark.parametrize("entry", [{"slot": "db"}, {"disk": 0.01}, {"max_cpu": 2}, {"max_ram": 2}])
+def test_a_short_run_keeps_the_slot_the_disk_check_and_the_limits_of_the_project(core, loadcap_run, monkeypatch, tmp_path, entry):
+    monkeypatch.setenv("LOADCAP_HOME", str(tmp_path / "lc"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli.project_file.commands, "agreed", lambda file: True)
+    (tmp_path / ".git").mkdir()
+    hooks = ["--"] + stand_in(tmp_path / "tsc")
+    loadcap_run(*hooks)
+    assert loadcap_run(*hooks)[1] is None
+    (tmp_path / ".loadcap.json").write_text(json.dumps({"commands": {"tsc": entry}}))
+    rc, lease, err = loadcap_run(*hooks)
+    assert rc == 0 and lease, err
+
+
+@pytest.mark.parametrize("flag", [("--slot", "db"), ("--disk", "0.01"), ("--max-cpu", "2"), ("--max-ram", "2")])
+def test_a_short_run_waits_for_what_its_flags_ask_for(loadcap_run, tmp_path, flag):
+    command = ["--"] + stand_in(tmp_path / "tsc")
+    loadcap_run(*command)
+    assert loadcap_run(*command)[1] is None
+    rc, lease, err = loadcap_run(*flag + tuple(command))
+    assert rc == 0 and lease, err
+
+
+def test_one_long_run_puts_it_back_in_the_queue(core):
+    def took(*seconds, reason="done", mark=None):
+        for s in seconds:
+            r = core.create_job({"session_id": core.sid, "backend": "mac", "label": "x", "size_keys": ["a" * 32], "size_name": "jest",
+                                 "unless_short": True})
+            jid = r["job_id"]
+            if mark:
+                core.groups[jid] = {"pgid": 999999, "started": 0, "child": None, "adopted": True}
+                getattr(core, mark)[jid] = {}
+                core.learn_tick()
+                getattr(core, mark).pop(jid)
+                core.groups.pop(jid)
+            ended(core, jid, reason, s, s)
+        return core.short_run(["a" * 32])
+    assert not core.short_run(["a" * 32]) and took(4)
+    assert not took(10) and not took(4, 4) and took(4)
+    assert not took(60, reason="failed") and took(1, 1, 1)
+    assert took(60, mark="_throttled")                              # (slowed by loadcap itself: no normal run)
+    assert run(core, 6.0, keys=("a" * 32,)) is None and core.short_run(["a" * 32])      # what else is learned keeps it
+    assert not core.short_run(["b" * 32]) and not core.short_run("x") and not core.short_run(["b" * 32, "a" * 32])
+    core.update_settings({"learn_sizes": False})
+    assert not core.short_run(["a" * 32])
+
+
+def test_who_waits_hears_how_long_the_running_command_took_before(core, clock):
+    def held_by_the_build():
+        asks = core.request_lease(dict(ASK, session_id=core.sid, cpu_cores=9))
+        rows = core.explain_waits(core.db.q("SELECT * FROM leases WHERE status IN ('granted','queued')"))
+        core.release_lease(asks["lease_id"])
+        return next(l for l in rows if l["id"] == asks["lease_id"])["held_by"][0]["took_s"]
+
+    def build():
+        r = start(core)
+        assert core.request_lease(dict(ASK, session_id=core.sid, job_id=r["job_id"], cpu_cores=12))["status"] == "granted"
+        took = held_by_the_build()
+        core.groups.pop(r["job_id"])
+        return r["job_id"], took
+    jid, took = build()
+    assert took is None                                 # the first run: nobody knows
+    ended(core, jid, "done", 240.0, 500.0)
+    jid, took = build()
+    assert took == 240.0 and not core.short_run(["a" * 32])
+    for how, seconds in (("cancelled", 900.0), ("failed", 700.0), ("done", 5.0), ("done", 200.0), ("done", 180.0)):
+        ended(core, jid, how, seconds, seconds)         # (only a whole run that took more than seconds counts...
+        jid, took = build()
+        assert took == 240.0
+    ended(core, jid, "done", 190.0, 190.0)
+    assert build()[1] == 200.0                          # ...and the last three of these)
+    core.forget_sizes()
+    assert held_by_the_build() is None
+
+
 def test_loadcap_run_takes_the_hooks_numbers_as_estimates(core, loadcap_run):
     core.mac.update(cores=4)
     rc, lease, err = loadcap_run("--approx-cpu", "9", "--approx-ram", "3", "--", "true")
     assert rc == 0 and lease == (9.0, 3.0) and "leasing 4 cores and 3 GB (estimated from the command; cut to" in err
-    keys = next(b for m, p, b in loadcap_run.api.log if p == "/jobs")["size_keys"]
+    keys = loadcap_run.keys()
     run(core, 6.0, cores=3.2, keys=keys)
     assert loadcap_run("--approx-cpu", "9", "--approx-ram", "3", "--", "true")[1] == (4.0, 7.5)
 
 
-def test_refusal_names_the_largest_size_that_fits(core):
-    core.mac.update(cores=18, ram_total_gb=64.0, ram_available_gb=60.0)
-    core.update_settings({"ram_headroom_gb": 8})
+def test_too_many_cores_are_refused_with_the_number_there_is(core):
     r = core.check_lease({"cpu_cores": 32, "ram_gb": 1})
-    assert r["status"] == "refused"
-    assert r["reason"].startswith("asks for more cores (32)") and "(18)" in r["reason"], r
+    assert r["status"] == "refused" and r["reason"].startswith("asks for more cores (32)") and "(18)" in r["reason"], r
 
-    r = core.check_lease({"cpu_cores": 1, "ram_gb": 60})
-    assert r["status"] == "refused" and "ask for at most 56 GB" in r["reason"], r
-    assert core.check_lease({"cpu_cores": 1, "ram_gb": 56})["status"] != "refused"
 
-    core.update_settings({"max_ram_gb": 20})            # (your own cap is lower)
-    r = core.check_lease({"cpu_cores": 1, "ram_gb": 60})
-    assert r["status"] == "refused" and "ask for at most 20 GB" in r["reason"], r
-    assert core.check_lease({"cpu_cores": 1, "ram_gb": 20})["status"] != "refused"
-    core.update_settings({"max_ram_gb": 0})
-
-    # Fractional RAM rounds down so the suggested ceiling is never refused.
-    core.mac.update(ram_total_gb=15.99, ram_available_gb=15.0)
-    core.update_settings({"ram_headroom_gb": 2.4})
-    r = core.check_lease({"cpu_cores": 1, "ram_gb": 14})
-    assert r["status"] == "refused" and "ask for at most 13.5 GB" in r["reason"], r
-    assert core.check_lease({"cpu_cores": 1, "ram_gb": 13.5})["status"] != "refused"
+@pytest.mark.parametrize("total, headroom, cap, asked, fits", [
+    (64.0, 8, 0, 60, 56), (64.0, 8, 20, 60, 20),        # (your own cap is lower)
+    (15.99, 2.4, 0, 14, 13.5)])                         # (rounded down, so that what is named is never refused)
+def test_refusal_names_the_largest_size_that_fits(core, total, headroom, cap, asked, fits):
+    core.mac.update(ram_total_gb=total, ram_available_gb=total - 0.9)
+    core.update_settings({"ram_headroom_gb": headroom, "max_ram_gb": cap})
+    r = core.check_lease({"cpu_cores": 1, "ram_gb": asked})
+    assert r["status"] == "refused" and "ask for at most %g GB" % fits in r["reason"], r
+    assert core.check_lease({"cpu_cores": 1, "ram_gb": fits})["status"] != "refused"
 
 
 # ----------------------------------------------------------------------- the usual size of a well-known command
@@ -478,11 +962,31 @@ def test_the_usual_size_is_cut_to_a_small_machine(core, loadcap_run, tool, monke
     core.update_settings({"ram_headroom_gb": 1})
     rc, asked, err = loadcap_run("--", tool("cargo"), "build")
     assert rc == 0 and asked == (6.0, 8.0)
-    assert err.startswith("loadcap run: leasing 2 cores and 2.5 GB (usual for cargo build; cut to what fits this machine now)\n")
+    assert err.startswith("loadcap run: leasing 2 cores and 2.5 GB (usual for cargo build; cut to what your limits and this machine allow)\n")
     assert loadcap_run("--", tool("make"), "-j19")[0] == 0
     for size in (("--cpu", "3"), ("--ram", "3.5")):         # a size that was given stays as it is
         rc, _asked, err = loadcap_run(*size + ("--", tool("cargo"), "build"))
         assert rc == 1 and "lease refused" in err
+
+
+@pytest.mark.parametrize("used, cap, free, says", [
+    (18.4, 8, 50.0, "this command used up to 18.4 GB before and this one gets 8 GB now, because your limit for all jobs together is 8 GB"),
+    (18.4, 0, 16.0, "this command used up to 18.4 GB before and this one gets 8 GB now, because no more was free; with `--ram 19` it waits for that much"),
+    (18.4, 12, 16.0, "this command used up to 18.4 GB before and this one gets 8 GB now, because no more was free"),
+    (100.0, 0, 64.0, "this command used up to 100 GB before and this one gets 56 GB now, because this machine has no more for jobs"),
+    (18.4, 15, 50.0, None),         # (less than a quarter)
+    (2.4, 1.6, 50.0, None),         # (less than 1 GB)
+    (18.4, 0, 50.0, None)])
+def test_a_size_cut_far_below_what_the_command_used_is_said(core, loadcap_run, used, cap, free, says):
+    loadcap_run("--", "true")
+    keys = loadcap_run.keys()
+    run(core, used, keys=keys)
+    core.update_settings({"max_ram_gb": cap})
+    core.mac["ram_available_gb"] = free
+    rc, _asked, err = loadcap_run("--", "true")
+    assert rc == 0 and ([x for x in err.splitlines() if "before" in x] == ["loadcap run: " + says] if says else "before" not in err)
+    assert loadcap_run("-q", "--", "true")[2] == ""
+    assert "before" not in loadcap_run("--ram", "1", "--", "true")[2]
 
 
 def test_the_usual_size_is_cut_to_the_caps(core, loadcap_run, tool, monkeypatch):
@@ -495,11 +999,165 @@ def test_the_usual_size_is_cut_to_the_caps(core, loadcap_run, tool, monkeypatch)
     for size in (("--cpu", "6"), ("--ram", "8")):
         rc, _asked, err = loadcap_run(*size + ("--", tool("cargo"), "build"))
         assert rc == 1 and "your cap of" in err
+        assert "the command was NOT started" in err
+
+
+def test_a_command_that_nobody_knows_starts_under_a_limit_of_one_core(core, loadcap_run, tool):
+    core.update_settings({"max_cpu_cores": 1, "max_ram_gb": 1})
+    rc, _asked, err = loadcap_run("--", tool("something"))
+    assert rc == 0 and "leasing 1 core and 1 GB (the default; no earlier run of 10 s or more known; cut to" in err
 
 
 def test_nothing_is_said_to_be_leased_without_a_coordinator(monkeypatch, capfd, tool):
-    monkeypatch.setattr(cli, "ensure_up", lambda: False)
-    monkeypatch.setattr(cli.sandbox_queue, "connect", lambda: None)
+    monkeypatch.setattr(run_cmd, "ensure_up", lambda: False)
+    monkeypatch.setattr(run_cmd.sandbox_queue, "connect", lambda: None)
     assert cli.cmd_run(cli.build_parser().parse_args(["run", "--", tool("cargo"), "build"])) == 0
     err = capfd.readouterr().err
     assert "coordinator unavailable" in err and "leasing" not in err
+
+
+# --------------------------------------------------------------------------------- runs in an agent's sandbox
+def boxed_run(c, gb, keys=("a" * 32,)):
+    jid = start(c, keys=())["job_id"]
+    said = c.learn_start(jid, {"size_keys": list(keys), "size_name": "npm"}, boxed=True)
+    measure(c, jid, gb)
+    ended(c, jid)
+    return said
+
+
+def test_a_sandboxed_run_never_changes_the_size_of_one_outside(core):
+    assert boxed_run(core, 40.0) is None
+    assert core.learned_for(["a" * 32]) is None and run(core, 5.0) is None
+    assert boxed_run(core, 40.0)["ram_gb"] == core.learned_for(["a" * 32])["ram_gb"] == 6.0      # (the one outside counts)
+    assert run(core, 5.0)["runs"] == 1
+
+
+def test_sandboxed_runs_push_out_only_each_other(core, clock, monkeypatch):
+    monkeypatch.setitem(learned.MAX_KEYS, learned.BOXED, 3)
+    run(core, 5.0)
+    for i in range(6):
+        clock["now"] += 1
+        boxed_run(core, 5.0, keys=("%032x" % i,))
+    known = core.learned_sizes()["sizes"]
+    assert [s["sandbox"] for s in known] == [True] * 3 + [False]
+    clock["now"] += 61 * 86400
+    core.housekeeping(force=True)
+    assert not core.db.q("SELECT * FROM sandbox_sizes")
+    run(core, 5.0)
+    boxed_run(core, 5.0)
+    assert core.forget_sizes()["forgotten"] == 2 and not core.learned_sizes()["sizes"]
+
+
+def test_everything_learned_outside_comes_before_what_a_sandbox_taught(core):
+    a, b, tests = "a" * 32, "b" * 32, "f" * 32
+    run(core, 10.0, keys=(b, tests))            # `pytest test_b.py` outside
+    boxed_run(core, 1.75, keys=(a, tests))      # `pytest test_a.py` in a sandbox
+    outside = core.learned_for([a, tests])
+    assert (outside["ram_gb"], outside["similar"]) == (12.0, True)
+    assert core.learned_for([a, tests], boxed=True) == outside
+    core.db.x("DELETE FROM command_sizes")      # nothing from outside: its own come, the exact one first
+    assert core.learned_for([a, tests], boxed=True) == dict(outside, ram_gb=2.5, similar=False)
+    assert core.learned_for(["c" * 32, tests], boxed=True)["similar"] and core.learned_for([a, tests]) is None
+
+
+def test_sandboxed_jobs_push_no_measurement_of_others_out(core):
+    keys = {"size_keys": ["a" * 32]}
+    most, boxed = learned.MAX_PENDING[learned.OUTSIDE], learned.MAX_PENDING[learned.BOXED]
+    for i in range(most):
+        core.learn_start("out%d" % i, keys)
+    for i in range(boxed + 5):
+        core.learn_start("in%d" % i, keys, boxed=True)
+    assert [j for j in core._learning if j.startswith("out")] == ["out%d" % i for i in range(most)]
+    assert [j for j in core._learning if j.startswith("in")] == ["in%d" % i for i in range(5, boxed + 5)]
+    core.learn_start("out%d" % (most - 1), keys)        # (asked again, after a lost answer: nothing makes room for it)
+    core.learn_start("late", keys)
+    assert "out0" not in core._learning and "out1" in core._learning and len(core._learning) == most + boxed
+
+
+def test_an_older_loadcap_loses_nothing_to_sandboxed_runs(core, clock, monkeypatch):
+    """0.5.0 and older know one table, and keep its newest 1000 rows whoever taught them."""
+    monkeypatch.setitem(learned.MAX_KEYS, learned.OUTSIDE, 3)
+    for i in range(3):
+        run(core, 5.0, keys=("%032x" % i,))
+        clock["now"] += 1
+        boxed_run(core, 5.0, keys=("%032x" % (i + 8),))
+    core.db.x("DELETE FROM command_sizes WHERE key NOT IN (SELECT key FROM command_sizes ORDER BY updated_at DESC LIMIT ?)", (3,))
+    assert last_digits(core, "command_sizes") == ["0", "1", "2"]
+    assert last_digits(core, "sandbox_sizes") == ["8", "9", "a"]
+
+
+# ----------------------------------------------------------------------------------- what the hook asks before it queues
+def test_what_a_command_would_wait_for(core, clock):
+    core.mac.update(cores=8)
+    ahead = lambda cpu, ram, **kw: core.wait_ahead(dict({"cpu_cores": str(cpu), "ram_gb": str(ram)}, **kw))  # noqa: E731
+    assert ahead(4, 4) == {"waits": False}
+    j = core.create_job({"session_id": core.sid, "backend": "mac", "label": "next build"})["job_id"]
+    ask(core, job_id=j, cpu_cores=6, ram_gb=4)
+    clock["now"] += 90
+    assert ahead(2, 2) == {"waits": False}
+    r = ahead(4, 4)
+    assert r["waits"] and r["ahead"] == 0 and r["holder"]["label"] == "next build" and "CPU cores" in r["reason"]
+    ask(core, cpu_cores=4, ram_gb=4)
+    first, rows = dict(core._guess_first), core.db.q("SELECT * FROM leases")
+    r = ahead(1, 1, guessed=True)           # it would fit, but one is in front of it
+    assert (r["waits"], r["ahead"], r["holder"]["label"]) == (True, 1, "next build")
+    assert core._guess_first == first and core.db.q("SELECT * FROM leases") == rows      # a question changes nothing
+
+
+def test_what_a_command_would_wait_for_when_nothing_of_ours_runs(core):
+    core.mac.update(ram_available_gb=3.0)
+    r = core.wait_ahead({"cpu_cores": "2", "ram_gb": "4"})
+    assert r["waits"] and "other programs leave" in r["reason"] and r["holder"] is None
+
+
+def test_a_guess_that_will_be_cut_does_not_count_as_waiting(core):
+    core.mac.update(ram_available_gb=core.settings()["ram_headroom_gb"] + 3.0)
+    assert core.wait_ahead({"cpu_cores": "4", "ram_gb": "8", "guessed": True}) == {"waits": False}
+
+
+def test_sizes_name_the_last_job_that_taught_them(core, monkeypatch, capsys):
+    run(core, 3.0, keys=("a" * 32, "b" * 32))
+    core.db.x("UPDATE jobs SET label='cargo test --all', cwd='/home/me/secret/shop'")
+    core.db.insert("command_sizes", {"key": "c" * 32, "name": "go", "data": json.dumps({"full": [[3.0, 2.0]], "low": None}),      # (an old row)
+                                     "updated_at": 1.0}, replace=True)
+    monkeypatch.setattr(cli, "api", lambda method, path, *a, **kw: core.learned_sizes())
+
+    def said(*words):
+        with pytest.raises(SystemExit) as e:
+            cli.main(["sizes"] + list(words))
+        assert not e.value.code
+        return capsys.readouterr().out
+    lines = said().splitlines()
+    assert ["with any filter" in l for l in lines if "shop" in l and "cargo test --all" in l] == [False]
+    assert " -  " in next(l for l in lines if l.startswith("go "))
+    out = said("--json")
+    rows = json.loads(out)["sizes"]
+    assert [(r["folder"], r["label"]) for r in rows] == [("shop", "cargo test --all")] * 2 + [(None, None)] and "secret" not in out
+    # the table itself holds neither the command nor the folder, and what the history no longer has isn't shown
+    assert not any("cargo" in str(r) or "shop" in str(r) for r in core.db.q("SELECT * FROM command_sizes"))
+    core.db.x("DELETE FROM jobs")
+    assert "cargo" not in said()
+
+
+def test_limits_that_miss_a_daemon_are_said():
+    line = run_sizes.not_held(["./gradlew", "build"], ["--max-cpu", "--max-ram"])
+    assert line == "loadcap run: gradlew works in a daemon: when that was started before this job, it is out of reach of --max-cpu and --max-ram"
+    assert run_sizes.not_held(["docker", "build", "."], ["--max-ram"]).endswith("out of reach of --max-ram")
+    assert run_sizes.not_held(["docker", "build", "."], []) is run_sizes.not_held(["cargo", "build"], ["--max-ram"]) is None
+
+
+def test_one_test_command_is_listed_once(monkeypatch, capsys):
+    """It is remembered as it is, and for the same tests with another filter."""
+    npm = {"name": "npm", "cpu_cores": 6.0, "ram_gb": 2.0, "runs": 3, "sandbox": False}
+    rows = [dict(npm, updated_at=1000.2), dict(npm, updated_at=1000.1), dict(npm, updated_at=900.0), dict(npm, name="go", updated_at=800.0)]
+    monkeypatch.setattr(cli, "api", lambda *a: {"on": True, "sizes": rows})
+    cli.cmd_sizes(cli.build_parser().parse_args(["sizes"]))
+    assert [line.split()[0] for line in capsys.readouterr().out.splitlines()] == ["npm", "npm", "go"]
+
+
+def test_one_core_is_one_core(monkeypatch, capsys):
+    row = {"name": "npm", "ram_gb": 2.0, "runs": 3, "sandbox": False, "updated_at": 1000.0, "folder": None, "label": None}
+    monkeypatch.setattr(cli, "api", lambda *a: {"on": True, "sizes": [dict(row, cpu_cores=1.0), dict(row, cpu_cores=12.0)]})
+    cli.cmd_sizes(cli.build_parser().parse_args(["sizes"]))
+    one, twelve = capsys.readouterr().out.splitlines()
+    assert "  1 core  " in one and " 12 cores " in twelve and one.index("GB") == twelve.index("GB")

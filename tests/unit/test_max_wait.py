@@ -7,16 +7,16 @@ import os
 import signal
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 
 import pytest
 
-from loadcap import cli, core, process_id, run_endings, run_max_wait, sandbox_queue, service
-from loadcap.core import Core
-from loadcap.db import DB
-from test_run_retry import http_error, run, runs, world  # noqa: F401 (fixtures)
+from loadcap import cli, core, process_id, run_cmd, run_endings, run_max_wait, sandbox_queue, sandbox_server, service
 from instance import Instance
+from made_up import coordinator
+from test_run_retry import http_error, run, runs, world  # noqa: F401 (fixtures)
 from test_sandbox_queue import world as boxes  # noqa: F401
 
 KEPT = "its place in the queue is kept for 10 min"
@@ -38,9 +38,10 @@ def gave_up(result):
 # --------------------------------------------------------------------------------------------- giving up, coming back
 def test_it_gives_up_and_says_what_to_do(world, run, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["/x/loadcap", "run", "--max-wait", "90", "--", "npm", "test"])
+    monkeypatch.delenv("GIT_PREFIX", raising=False)
     r = run("--max-wait", "90", "-q")
     assert gave_up(r) and world.t == 90
-    assert "gave up after waiting 90 s (--max-wait); it was number 1 in the queue: waiting for CPU cores (8 of 8 in use)" in r[2]
+    assert "gave up after waiting 90 s (--max-wait); it was number 1 in the queue: waiting for CPU cores (8 of 8 asked for)" in r[2]
     assert KEPT in r[2] and r[2].rstrip().endswith("from the same folder: loadcap run --max-wait 90 -- npm test")
     j, = world.mine()
     assert (j["state"], j["end_reason"], j["reason"], j["exited"]) == ("finished", "cancelled", "gave up waiting (--max-wait)", True)
@@ -48,9 +49,41 @@ def test_it_gives_up_and_says_what_to_do(world, run, monkeypatch):
     assert world.core.db.one("SELECT status FROM sessions WHERE id=?", (j["session_id"],))["status"] == "ended"
 
 
+def test_in_a_git_hook_it_names_the_git_command(world, run, monkeypatch):
+    """`npm test` run by itself would use the place up, and `git commit` would wait from the start again."""
+    monkeypatch.setattr(sys, "argv", ["/x/loadcap", "run", "--max-wait", "90", "--", "npm", "test"])
+    monkeypatch.setenv("GIT_PREFIX", "")        # (as Git sets it for a hook)
+    r = run("--max-wait", "90")
+    assert gave_up(r) and KEPT in r[2] and "run the same Git command again from the same folder: Git started this one" in r[2]
+    assert "npm test" not in r[2].splitlines()[-1]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a SIGTERM there ends the process at once")
+@pytest.mark.parametrize("options", [(), ("-q",)])
+def test_ended_by_a_time_limit_while_it_waited_it_says_that_nothing_ran(world, run, options):
+    world.at = [(120, lambda: signal.raise_signal(signal.SIGTERM))]
+    rc, ran, err = run(*options)
+    assert (rc.code, ran) == (143, 0) and "it waited; the command was NOT started" in err and "With --max-wait TIME" in err
+
+
 def test_it_does_not_give_up_when_its_turn_comes_in_time(world, run):
     world.at = [(80, world.free)]
     assert run("--max-wait", "90")[:2] == (5, 1) and world.core.places() == []
+
+
+def test_the_first_in_the_queue_looks_more_often(world, run):
+    def looks(until):
+        """How often it asks in the 20 s before `until`."""
+        n = []
+        world.at += [(until - 20, lambda: n.append(len(world.log))), (until, lambda: n.append(len(world.log)))]
+        return n
+    ahead = ask(world)
+    second, first, paused = looks(30), looks(60), looks(100)
+    world.at += [(35, lambda: world.core.release_lease(ahead)),
+                 (70, lambda: world.core.request_pause(world.mine()[0]["id"])),
+                 (110, lambda: world.core.request_resume(world.mine()[0]["id"])), (110, world.free)]
+    assert run()[:2] == (5, 1)
+    assert [b - a for a, b in (second, first, paused)] == [10, 40, 10]
 
 
 def test_it_comes_back_to_its_old_place(world, run):
@@ -100,8 +133,7 @@ def test_a_place_runs_out(world, run, monkeypatch, shift):
 
 def test_a_place_survives_a_restart_of_the_coordinator(world, run):
     assert gave_up(run("--max-wait", "90"))
-    world.core = Core(DB(world.core.db.path))
-    world.core.mac = dict(world.core.mac, cores=8, ram_total_gb=64.0, ram_available_gb=40.0)
+    world.core = coordinator(world.core.db.path)
     world.at = [(100, world.free)]
     rc, ran, err = run()
     assert (rc, ran) == (5, 1) and "took its place" in err
@@ -244,7 +276,7 @@ def test_an_outage_before_that_still_ends_in_running_directly(world, run):
 
 # --------------------------------------------------------------------------------------------- --strict
 def test_strict_with_no_coordinator(monkeypatch, capfd, tmp_path):
-    monkeypatch.setattr(cli, "ensure_up", lambda: False)
+    monkeypatch.setattr(run_cmd, "ensure_up", lambda: False)
     monkeypatch.setattr(sandbox_queue, "connect", lambda: None)
     for problem in ("port 7809 is in use\nmore", None):
         monkeypatch.setattr(service, "problem", problem)
@@ -256,6 +288,19 @@ def test_strict_with_no_coordinator(monkeypatch, capfd, tmp_path):
     assert not (tmp_path / "ran").exists()
 
 
+@pytest.mark.parametrize("inside", [True, False])
+def test_strict_says_where_the_coordinator_can_be_started(monkeypatch, capfd, inside):
+    """And not that the option can go: an agent might do just that. In CI there is no coordinator to start, so it says it there."""
+    monkeypatch.setattr(run_max_wait.run_ci, "name", lambda: None)
+    monkeypatch.setattr(service, "sandboxed", lambda: inside)
+    limit = run_max_wait.Limit(cli.build_parser().parse_args(["run", "--strict", "--", "true"]), ["true"])
+    assert limit.refuse("") == 69
+    err = capfd.readouterr().err
+    assert "`loadcap start`%s\n" % (" in a terminal outside the sandbox" if inside else "") in err and "leave out" not in err
+    monkeypatch.setattr(run_max_wait.run_ci, "name", lambda: "GitHub Actions")
+    assert limit.refuse("") == 69 and "leave out --strict" in capfd.readouterr().err
+
+
 def test_strict_when_the_coordinator_goes_away(world, run):
     world.at = [(3, world.down)]
     rc, ran, err = run("--strict")
@@ -265,7 +310,7 @@ def test_strict_when_the_coordinator_goes_away(world, run):
 @pytest.mark.parametrize("options,end,reason", [
     (("--strict",), "cancelled", run_max_wait.NOT_WITHOUT),
     (("--max-wait", "9"), "cancelled", run_max_wait.GAVE_UP),
-    ((), "failed", None)])
+    ((), "failed", "exit code 5")])
 def test_what_is_recorded_when_the_coordinator_stays_away(world, run, monkeypatch, options, end, reason):
     """A command that was not started has not failed, and the history says why it did not run."""
     left = []
@@ -314,7 +359,7 @@ def test_the_value(monkeypatch, capsys):
 def test_what_is_shown_meanwhile(world, run, monkeypatch, capfd):
     assert gave_up(run("--max-wait", "90"))
     state = world.core.build_state()
-    assert set(state["places"][0]) == {"id", "label", "asked_at", "until", "position", "private"}
+    assert set(state["places"][0]) == {"id", "label", "asked_at", "until", "position", "private", "held"}
     assert "places" not in world.core.public_snapshot()
     assert any("gave up waiting for its lease (--max-wait); its place in the queue is kept for 10 min" in e["msg"]
                for e in state["events"])
@@ -326,15 +371,14 @@ def test_what_is_shown_meanwhile(world, run, monkeypatch, capfd):
 
 # --------------------------------------------------------------------------------------------- in a sandbox, and for real
 def boxed(w, *args, **env):
-    p = w.run("--max-wait", "2", "--cpu", "8", "--ram", "0", *args, **env)
+    p = w.run("--max-wait", "0.5", "--cpu", "8", "--ram", "0", *args, **env)
     w.until(lambda: p.poll() is not None, "it has ended")
     w.until(lambda: not w.server.clients, "it is forgotten")
     return p.returncode, p.communicate()[1]
 
 
 def test_in_a_sandbox(boxes):
-    sid = boxes.core.register_session({"name": "other"})["session_id"]
-    boxes.core.request_lease({"session_id": sid, "cpu_cores": 8})
+    ask(boxes, "other", cpu_cores=8, ram_gb=0)
     rc, err = boxed(boxes, "--", "true")
     assert rc == 75 and KEPT in err
     j, = boxes.jobs()
@@ -344,10 +388,23 @@ def test_in_a_sandbox(boxes):
     assert rc == 75 and "took its place in the queue back" in err and boxes.core.places()[0]["asked_at"] == asked
 
 
+@pytest.mark.parametrize("options", [(), ("--max-wait", "1")])
+def test_a_refusal_is_final_in_a_sandbox_too(boxes, options):
+    other = ask(boxes, "other", cpu_cores=8, ram_gb=0)
+    p = boxes.run(*options + ("--cpu", "8", "--ram", "0", "--", "echo", "ran"))
+    boxes.until(lambda: len(boxes.held()) == 2, "it waits")
+    boxes.core.update_settings({"max_cpu_cores": 1})
+    boxes.core.update_settings({"max_cpu_cores": 0})
+    boxes.core.release_lease(other)
+    boxes.until(lambda: p.poll() is not None, "it has ended")
+    out, err = p.communicate()
+    assert (p.returncode, out) == (1, "") and "lease refused: asks for 8 CPU cores, more than your cap of 1" in err
+    assert boxes.jobs()[0]["end_reason"] == "refused" and not boxes.held()
+
+
 def test_in_a_sandbox_with_an_older_coordinator(boxes, monkeypatch):
-    monkeypatch.setattr(sandbox_queue, "CAN", None)
-    sid = boxes.core.register_session({"name": "other"})["session_id"]
-    boxes.core.request_lease({"session_id": sid, "cpu_cores": 8})
+    monkeypatch.setattr(sandbox_server, "CAN", None)
+    ask(boxes, "other", cpu_cores=8, ram_gb=0)
     rc, err = boxed(boxes, "--", "true")
     assert rc == 75 and NOT_KEPT in err and boxes.jobs()[0]["state"] == "finished" and len(boxes.held()) == 1
 
@@ -390,3 +447,11 @@ def test_a_slow_job_reply_does_not_start_a_command_past_its_deadline(world, run)
 
     world.core.create_job = slow_reply
     assert gave_up(run("--max-wait", "1"))
+
+
+def test_the_time_asleep_counts(world, run, monkeypatch):
+    """The monotonic clock stands still while a Mac or Linux sleeps. The turn comes after the wake: too late."""
+    asleep = []
+    monkeypatch.setattr(run_max_wait.time, "time", lambda: time.time() + sum(asleep))
+    world.at = [(10, lambda: asleep.append(8 * 3600)), (10, world.free)]
+    assert gave_up(run("--max-wait", "90")) and world.t < 90

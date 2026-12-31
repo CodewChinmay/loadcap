@@ -1,0 +1,6 @@
+{
+  "commands": {
+    "python tests/run_all.py": {"cpu": 1, "ram": "1GB"},
+    "make test": {"cpu": 1, "ram": "2.5GB"}
+  }
+}

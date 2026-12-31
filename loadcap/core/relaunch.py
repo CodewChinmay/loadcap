@@ -6,16 +6,26 @@ import re
 import shlex
 import subprocess
 
-from .config import (ALLOW_KAGGLE, ALLOW_RELAUNCH, DECLARE, HOME, LOCAL, LOG, LOG_DIR, OLD_RUNNING, ON_MAC, ONE_AT_A_TIME, PORT,
+from .. import service, slots_cmd
+from . import nested
+from .config import (ALLOW_KAGGLE, ALLOW_RELAUNCH, DECLARE, HOME, INNER_RUNNING, LOG, LOG_DIR, OLD_RUNNING, ON_MAC, PORT,
     RELAUNCH_OFF, RUN_DIR, WAITING)
-from .procs import (kaggle_cli, now, proc_started, proc_state)
-from .validate import (fnum, lease_sized, new_id)
+from .procs import (kaggle_cli, now, proc_started, proc_state, start_time)
+from .validate import (fnum, lease_resources, lease_sized, new_id)
+
+
+def _environ():
+    """The environment for what is started for the user. `loadcap start` puts the packages of an installed loadcap into the
+    coordinator's PYTHONPATH (service.server_env): a project with a Python of its own would import them instead of its own."""
+    env, ours = dict(os.environ), service.package_parent()
+    if "PYTHONPATH" in env and os.path.basename(ours) in ("site-packages", "dist-packages"):    # (`python -m loadcap` of a clone needs it)
+        env["PYTHONPATH"] = os.pathsep.join(p for p in env["PYTHONPATH"].split(os.pathsep) if p != ours)
+        if not env["PYTHONPATH"]:
+            del env["PYTHONPATH"]
+    return env
 
 
 class RelaunchMixin(object):
-    """Relaunching jobs: admission, launching Mac jobs in their own process group, Kaggle re-pushes, and
-    adopting what still runs at startup."""
-
     def relaunch_tick(self, only=None):
         """Start the Mac jobs whose relaunch waits for admission (Resume of an exited job, a crash
         relaunch, the 'paused, exited' path, a Resume that arrived after a SIGTERM), and queue the
@@ -54,12 +64,11 @@ class RelaunchMixin(object):
                 generic = hide and not note.get("private")      # (a line that is private anyway says it all)
                 # (what it waits for is in the reason when it is something the user can see to: the old process,
                 # or a resource declaration; the public snapshot shows only WAITING, see _public_reason)
-                self._job_update(self.job(jid), {"reason": "%s: %s" % (WAITING, msg) if key in ("old", "declare") else WAITING},
+                self._job_update(self.job(jid), {"reason": "%s: %s" % (WAITING, msg) if key in ("old", "inner", "declare") else WAITING},
                                  head + ("; waiting for resources" if generic else "; waiting: %s" % msg), source=note["src"],
                                  private=note.get("private"))
                 if generic:
-                    self.event(head + "; waiting: %s" % msg, source=note["src"], session_id=j["session_id"], tab_id=j["tab_id"],
-                               private=True, job_id=jid)
+                    self.job_event(j, head + "; waiting: %s" % msg, source=note["src"], private=True)
             return
         if verdict == "go" and j["backend"] == "kaggle":
             # admitted: the push itself runs off the loop (app.kaggle_dispatch) and checks again right before it goes out
@@ -86,21 +95,21 @@ class RelaunchMixin(object):
                              "Could not relaunch '%s': %s" % (j["label"], shown), level="warn", source=note["src"],
                              private=note.get("private"))
             if hide:
-                self.event("Could not relaunch '%s': %s" % (j["label"], msg), level="warn", source=note["src"],
-                           session_id=j["session_id"], tab_id=j["tab_id"], private=True, job_id=jid)
+                self.job_event(j, "Could not relaunch '%s': %s" % (j["label"], msg), "warn", source=note["src"], private=True)
             self.release_job_leases(jid, "job stopped")
 
     def _relaunch_admit(self, j):
         """May this job be started again now? -> ("go" | "wait" | "fail", reason key, words, hide).
         hide: the words quote something that is not for the public site (see _relaunch).
         A Mac job: never while the Mac backend is off or the guard is tripped, never before the old
-        process (or the group the coordinator started for it) has verifiably exited, and, if the job
+        process (or the group the coordinator started for it) has verifiably exited, nor before a
+        `loadcap run` that it left in the background has (it works in the job's lease), and, if the job
         had a lease, only once a lease of the same sizes is granted again. A Kaggle job (its re-push):
         never while the Kaggle backend is off, and, if it had a GPU lease, only with a new one. The
         sizes come from the job itself (jobs.resources, written when its lease was requested), not
         from old lease rows, which housekeeping deletes."""
         jid, b = j["id"], j["backend"]
-        st = self.settings()
+        st, caps = self.settings(), self.limits_now()       # (caps: with those of a rule by situation)
         if not st["backends"].get(b, True):
             return "wait", "off", "the %s backend is switched off" % {"mac": "Mac" if ON_MAC else "local", "kaggle": "Kaggle"}.get(b, b), False
         if b == "mac":
@@ -108,11 +117,13 @@ class RelaunchMixin(object):
                 return "wait", "guard", "the swap/RAM guard is active", False
             if self.heat["status"] == "over":
                 return "wait", "heat", "fans over your limit", True
-            still = self._group_state(jid) in ("alive", "unknown")
+            still = self._group_state(jid) in ("alive", "unknown") or self.may_start(j)
             if not still and j["pid"] and j.get("pid_started") is not None:
                 still = proc_state(j["pid"], j["pid_started"]) != "dead"
             if still:
                 return "wait", "old", OLD_RUNNING, False
+            if any(nested.alive(l) for l in self.db.q("SELECT nested FROM leases WHERE job_id=? AND status='granted'", (jid,))):
+                return "wait", "inner", INNER_RUNNING, False
         lid = j.get("relaunch_lease")
         if not lid:
             held = self.db.one("SELECT id FROM leases WHERE job_id=? AND status IN ('granted','queued') "
@@ -125,14 +136,13 @@ class RelaunchMixin(object):
                 last = next((l for l in self.db.q("SELECT * FROM leases WHERE job_id=? ORDER BY created_at DESC, rowid DESC",
                                                   (jid,)) if lease_sized(l)), None)
                 if last:
-                    res = dict({k: last[k] for k in ("cpu_cores", "ram_gb", "gpu", "vram_gb", "est_minutes")},
-                               private=bool(last.get("private")), session_id=last["session_id"])
+                    res = lease_resources(last)
                     self.db.update("jobs", "id", jid, {"resources": res})
             if held:
                 lid = held["id"]
             elif b != "mac" and (res is None or not res.get("gpu")):
                 return "go", "", "", False      # a Kaggle job that never held a GPU lease
-            elif b == "mac" and res is None and (st["max_ram_gb"] or st["max_cpu_cores"] or int(st["mac_gpu_slots"]) <= 0):
+            elif b == "mac" and res is None and (caps["max_ram_gb"] or caps["max_cpu_cores"] or int(st["mac_gpu_slots"]) <= 0):
                 # Nothing says what it needs, and a cap is set: a lease of 0 cores and 0 GB would let it past the
                 # RAM and core caps and, if it trains on the GPU, past a GPU cap of 0. It waits until its session
                 # declares what it needs (POST /leases with its job_id), which it then waits for like any lease.
@@ -141,16 +151,17 @@ class RelaunchMixin(object):
             else:
                 # Released when the job stopped: ask again, same sizes. A Mac job that never had a lease
                 # (no resource record) gets one of 0 cores and 0 GB: every Mac job the coordinator starts
-                # holds a slot that max_mac_jobs counts (two such jobs used to start side by side with the
-                # cap at one, each seeing no granted lease). The slot goes when the job stops.
+                # holds a slot that max_mac_jobs counts (with the cap at one, two such jobs would start side
+                # by side, each seeing no granted lease). The slot goes when the job stops.
                 r_ = res or {}
                 lid = new_id("l")
                 self.db.insert("leases", {
                     "id": lid, "session_id": j["session_id"] or r_.get("session_id"), "job_id": jid, "backend": b,
                     "cpu_cores": fnum(r_.get("cpu_cores"), 0), "ram_gb": fnum(r_.get("ram_gb"), 0), "gpu": bool(r_.get("gpu")),
-                    "vram_gb": fnum(r_.get("vram_gb"), 0), "est_minutes": fnum(r_.get("est_minutes")), "status": "queued",
+                    "vram_gb": fnum(r_.get("vram_gb"), 0), "est_minutes": fnum(r_.get("est_minutes")),
+                    "disk_gb": fnum(r_.get("disk_gb"), 0), "status": "queued",
                     "reason": "waiting", "private": bool(r_.get("private")) if res is not None else bool(j["private"]),
-                    "guessed": r_.get("guessed"), "created_at": now()})
+                    "guessed": r_.get("guessed"), "slots": r_.get("slots"), "created_at": now()})
             self.db.update("jobs", "id", jid, {"relaunch_lease": lid})
             self.schedule()
         l = self.db.one("SELECT status, reason, backend FROM leases WHERE id=?", (lid,))
@@ -161,10 +172,6 @@ class RelaunchMixin(object):
             return "wait", "lease", "its lease is queued (%s)" % l["reason"], \
                 bool(self._lease_local.get(lid)) or self._private_inputs(l["backend"], skip=lid)
         return "go", "", "", False
-
-    @staticmethod
-    def _mac_jobs_words(n):
-        return ONE_AT_A_TIME if n == 1 else "at most %d %sjobs at a time (your setting)" % (n, LOCAL)
 
     def _private_inputs(self, backend, skip=None):
         """Does anything private count in the admission of a lease on this backend: a capacity report
@@ -177,19 +184,6 @@ class RelaunchMixin(object):
                    for g in self.db.q("SELECT id, session_id, job_id, private FROM leases WHERE backend=? AND status='granted'",
                                       (backend,)))
 
-    def _never_fits(self, l):
-        """Why a Mac lease can never be granted under the caps as they are set now, or None."""
-        if l["backend"] != "mac":
-            return None
-        st = self.settings()
-        if st["max_cpu_cores"] and (l["cpu_cores"] or 0) > st["max_cpu_cores"]:
-            return "asks for %g CPU cores, more than your cap of %d" % (l["cpu_cores"], st["max_cpu_cores"])
-        if st["max_ram_gb"] and (l["ram_gb"] or 0) > st["max_ram_gb"]:
-            return "asks for %.1f GB RAM, more than your cap of %g GB" % (l["ram_gb"], st["max_ram_gb"])
-        if l["gpu"] and int(st["mac_gpu_slots"]) <= 0:
-            return "%sGPU jobs are switched off (your cap is 0)" % LOCAL
-        return None
-
     def launch_mac_job(self, j):
         """Start resume_cmd as the leader of a new session and process group. That group is the one
         thing besides client.py's own pid that the guard may signal for this job (see _authority)."""
@@ -201,27 +195,32 @@ class RelaunchMixin(object):
             s = self.session(j["session_id"], must=False) if j["session_id"] else None
             # Where the job was started: the launch directory recorded for the job itself (client.py sends
             # it), else its session's folder. If neither is on record, or the one that is has gone,
-            # nothing is started: from another folder (it used to be the checkpoint folder, or the home
-            # folder) a relative command finds no script, or a different one.
-            cwd = j.get("cwd") or (s or {}).get("cwd")
+            # nothing is started: from another folder a relative command finds no script, or a different one.
+            cwd = (s or {}).get("cwd") if j.get("cwd") is None else j["cwd"]        # ("": it was too long to keep)
             if not cwd:
                 return False, ("no working directory is on record for it; start it once more from its project folder "
                                "(a current client.py records the folder)")
             if not os.path.isdir(cwd):
                 return False, "its working directory no longer exists (%s)" % cwd
-            env = dict(os.environ, LOADCAP_JOB_ID=j["id"], LOADCAP_SESSION_ID=j["session_id"] or "",
+            cmd, why = self.relaunch_cmd(j)
+            if why:
+                return False, why
+            env = dict(_environ(), LOADCAP_JOB_ID=j["id"], LOADCAP_SESSION_ID=j["session_id"] or "",
                        LOADCAP_URL="http://127.0.0.1:%d" % PORT,
                        PATH="/opt/homebrew/bin:/usr/local/bin:%s/.local/bin:%s" % (HOME, os.environ.get("PATH", "/usr/bin:/bin")))
+            held = self.db.one("SELECT slots FROM leases WHERE job_id=? AND status='granted'", (j["id"],)) or {}
+            env = slots_cmd.environ(env, held.get("slots"))
             os.makedirs(LOG_DIR, exist_ok=True)
             with open(os.path.join(LOG_DIR, "job_%s.log" % j["id"]), "ab") as log:    # (the child keeps its own copy)
-                p = subprocess.Popen(j["resume_cmd"], shell=True, cwd=cwd, env=env, stdout=log, stderr=log,
+                p = subprocess.Popen(cmd, shell=True, cwd=cwd, env=env, stdout=log, stderr=log,
                                      stdin=subprocess.DEVNULL, start_new_session=True)
             started = proc_started(p.pid)
             self.children[p.pid] = p
+            self._codes.pop(j["id"], None)
             self.groups[j["id"]] = {"pgid": p.pid, "started": started, "child": p}
             self._self_pids.pop(j["id"], None)
-            self.db.update("jobs", "id", j["id"], {"pid": p.pid, "pid_started": started, "pid_self": 0,
-                                                   "launch_pgid": p.pid, "launch_started": started, "exited": 0, "linger_since": None,
+            self.db.update("jobs", "id", j["id"], {"pid": p.pid, "pid_started": started, "started_at": start_time(started), "pid_self": 0,
+                                                   "launch_pgid": p.pid, "launch_started": started, "exited": 0, "ram_watch": None, "linger_since": None,
                                                    "released": 0, "last_progress_at": now(),
                                                    "relaunches": int(j.get("relaunches") or 0) + 1})
             return True, "pid %d" % p.pid
@@ -278,7 +277,7 @@ class RelaunchMixin(object):
                 slug, target = target, os.path.join(RUN_DIR, "kaggle", jid)
                 os.makedirs(target, exist_ok=True)
                 r = subprocess.run([kaggle, "kernels", "pull", slug, "-p", target, "-m"],
-                                   capture_output=True, text=True, timeout=120)
+                                   capture_output=True, text=True, timeout=120, env=_environ())
                 if r.returncode != 0:
                     return False, (r.stderr or r.stdout).strip()[-300:]
             err = self.kaggle_own_output(target, slug if kind == "slug" else None)
@@ -291,7 +290,7 @@ class RelaunchMixin(object):
             why = self._kaggle_blocked(j)       # admission, once more: the pull can take two minutes
             if why:
                 return "wait", why
-            r = subprocess.run([kaggle, "kernels", "push", "-p", target], capture_output=True, text=True, timeout=180)
+            r = subprocess.run([kaggle, "kernels", "push", "-p", target], capture_output=True, text=True, timeout=180, env=_environ())
             if r.returncode == 0:
                 # (last_progress_at: the launch is the notebook's first sign of life; check_silent counts from it)
                 self.db.x("UPDATE jobs SET dispatched_gen=?, last_progress_at=?, relaunches=COALESCE(relaunches,0)+1 "
@@ -391,9 +390,7 @@ class RelaunchMixin(object):
                                               "granted_at IS NOT NULL) ORDER BY created_at DESC, rowid DESC", (j["id"],))
                          if lease_sized(l)), None)
             if last:
-                self.db.update("jobs", "id", j["id"], {"resources": dict(
-                    {k: last[k] for k in ("cpu_cores", "ram_gb", "gpu", "vram_gb", "est_minutes")},
-                    private=bool(last.get("private")), session_id=last["session_id"])})
+                self.db.update("jobs", "id", j["id"], {"resources": lease_resources(last)})
         # They go through admission again (relaunch_tick), not straight into the queue: the backend
         # may be off now, or their GPU lease gone.
         for j in self.db.q("SELECT id FROM jobs WHERE backend='kaggle' AND state='resuming' AND released=1 "
@@ -401,3 +398,6 @@ class RelaunchMixin(object):
                            "AND COALESCE(dispatched_gen,0) < COALESCE(launch_gen,0)"):
             self.db.x("UPDATE jobs SET relaunch_wait=1, waiting_since=COALESCE(waiting_since, ?) WHERE id=?", (now(), j["id"]))
             self.relaunch_tick(only=j["id"])
+        # The word that the computer is awake went to the coordinator before this one, or to nobody: what sleep had paused goes on
+        if self.db.one("SELECT 1 AS x FROM jobs WHERE state IN ('paused','pausing') AND reason='sleep'"):
+            self.on_wake("loadcap was started again")

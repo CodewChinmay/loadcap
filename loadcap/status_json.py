@@ -1,4 +1,4 @@
-"""The one JSON object that `loadcap status --json` prints, for tools that show the queue (docs/agent-integration.md).
+"""The one JSON object that `loadcap status --json` prints, for tools that show the queue (docs/look.md).
 
 Counts and jobs are only there when they are true now. Nobody may take a missing answer for an empty queue."""
 import json
@@ -13,12 +13,14 @@ def _say(status, at, **more):
 
 
 def answer(jobs, at=None, not_shown=0):
-    """jobs: [(id or None, label, state, position or None, reason or None)], observed at `at` (default: now). -> exit code"""
+    """jobs: [(id or None, label, state, position or None, reason or None[, {more fields}])],
+    observed at `at` (default: now). -> exit code"""
     counts = {"running": 0, "queued": 0}
-    for _id, _label, state, _position, _reason in jobs:
+    for state in (j[2] for j in jobs):
         counts[state] = counts.get(state, 0) + 1
     _say("fresh", time.time() if at is None else at, counts=counts,
-         jobs=[dict(zip(("id", "label", "state", "position", "reason"), j)) for j in jobs], **({"not_shown": not_shown} if not_shown else {}))
+         jobs=[dict(zip(("id", "label", "state", "position", "reason"), j), **(j[5] if j[5:] else {})) for j in jobs],
+         **({"not_shown": not_shown} if not_shown else {}))
     return 0
 
 

@@ -14,11 +14,12 @@ from loadcap.db import DB
 
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="taskpolicy is macOS only")
 
-PARENT = """import subprocess, sys
+PARENT = """import os, subprocess, sys
+os.setpriority(4, 0, 0)                 # (PRIO_DARWIN_PROCESS: not at background priority, whatever the tests were started with)
 print("up", flush=True)
 for line in sys.stdin:
-    print(subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL).pid, flush=True)
-"""
+    print(subprocess.Popen(["sleep", "3600"], stdin=subprocess.DEVNULL).pid, flush=True)
+"""         # (parent() ends them. On a busy machine one at background priority can take a minute for what the tests wait for)
 
 
 @pytest.fixture
@@ -33,6 +34,8 @@ def parent():
 
     try:
         assert p.stdout.readline() == "up\n"
+        subprocess.run(["/usr/sbin/taskpolicy", "-B", "-p", str(p.pid)], check=True)     # (nor put there from outside)
+        assert _becomes(p.pid, False)
         p.child = child
         yield p
     finally:
@@ -43,7 +46,7 @@ def parent():
 
 
 def _becomes(pid, background):
-    end = time.time() + 10
+    end = time.time() + 60
     while proc_backgrounded(pid) is not background and time.time() < end:
         time.sleep(0.02)
     return proc_backgrounded(pid) is background
@@ -71,5 +74,5 @@ def test_the_watchdog_also_brings_back_what_inherited_it(tmp_path, parent):
     child = parent.child()                              # after the watchdog's list was made
     assert _becomes(child, True)
     wd.stdin.close()                                    # the coordinator is gone
-    assert wd.wait(timeout=30) == 0
+    assert wd.wait(timeout=60) == 0
     assert _becomes(parent.pid, False) and _becomes(child, False) and proc_backgrounded(theirs) is True

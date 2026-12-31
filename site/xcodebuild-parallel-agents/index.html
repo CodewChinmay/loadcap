@@ -145,9 +145,13 @@ Request approval for each command.</code></pre></div>
 <p>If coordinating by hand gets tedious, <a href="/loadcap/">loadcap</a>, our open-source tool, can queue builds across worktrees. For example, to ask for one core and 4 GB before starting a package build:</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 1 --ram 4 -- \
   swift build -j 1</code></pre></div>
-<p>The memory request is an estimate. loadcap does not separate build folders or reserve a simulator. A build may use more than it asked for, unless you add <code>--max-ram 8</code>: then loadcap ends it above 8 GB. If the agents already take turns, you can skip it.</p>
+<p>The memory request is an estimate. <code class="flag">--max-ram 8</code> would end the build above 8 GB. loadcap does not separate build folders. If the agents already take turns, you can skip it.</p>
+<p>It can also hand out simulators, one for each test run. Put in your own IDs, from <code>xcrun simctl list devices</code>:</p>
+<div class="code"><pre tabindex="0"><code>loadcap slots set simulator --values UDID1,UDID2
+loadcap run --slot simulator -- sh -c 'xcodebuild test \
+  -destination "id=$LOADCAP_SLOT_SIMULATOR"'</code></pre></div>
 </section>
-<p class="meta">Commands checked from 28 to 30 December 2026 with macOS 27.2.1, Xcode 27.3, Apple Swift 6.4.4 and Codex CLI 0.180.0. We used a small macOS package, with 250 generated files added for the lock. We did not run Simulator or test an iOS app.</p>
+<p class="meta">Commands checked from 28 to 30 December 2026 with macOS 27.2.1, Xcode 27.3, Apple Swift 6.4.4 and Codex CLI 0.180.0. We used a small macOS package, with 250 generated files added for the lock. We did not run Simulator or test an iOS app. The line that hands out a simulator was tried with a stand-in for <code>xcodebuild</code>.</p>
 </div>
 </div>
 </article></main>

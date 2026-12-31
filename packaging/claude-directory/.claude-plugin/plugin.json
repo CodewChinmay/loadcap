@@ -1,7 +1,7 @@
 {
   "name": "loadcap",
   "displayName": "loadcap",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Teaches Claude to start heavy shell commands (builds, parallel tests, encodes) through the command-line tool loadcap, so parallel agents wait for CPU and RAM instead of overloading the computer. Instructions only. Needs loadcap installed.",
   "author": { "name": "the loadcap authors", "url": "https://github.com/Ibrahem-al/loadcap" },
   "homepage": "https://github.com/Ibrahem-al/loadcap",
@@ -12,5 +12,5 @@
   "supportUrl": "https://github.com/Ibrahem-al/loadcap/issues",
   "privacyPolicyUrl": "https://github.com/Ibrahem-al/loadcap/blob/main/packaging/claude-directory/README.md#privacy",
   "termsOfServiceUrl": "https://github.com/Ibrahem-al/loadcap/blob/main/packaging/claude-directory/TERMS.md",
-  "keywords": ["builds", "cpu", "memory", "scheduler", "parallel-agents"]
+  "keywords": ["builds", "tests", "queue", "cpu", "memory", "scheduler", "worktrees", "parallel-agents"]
 }

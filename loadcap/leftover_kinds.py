@@ -5,25 +5,30 @@ import re
 
 from .run_sizes import SHELLS, program, unwrap
 
-DEV, WATCH, BROWSER, TEST, TEST_WATCH, TYPES, MCP = (
-    "dev server", "build watcher", "headless browser", "test run", "test watcher", "type checker", "MCP server")
+DEV, WATCH, BROWSER, TEST, TEST_WATCH, TYPES, MCP, HELPER, LANGUAGE = (
+    "dev server", "build watcher", "headless browser", "test run", "test watcher", "type checker", "MCP server", "build helper",
+    "language server")
+# These work for one client only, through the pipe that it holds: when that is closed, nobody can use them any more
+PIPED = {MCP, HELPER, LANGUAGE}
 
 INTERPRETERS = {"node", "python", "Python", "bun", "deno", "ruby", "php", "tsx", "ts-node"}
 SERVERS = {"vite", "next-server", "webpack-dev-server", "live-server", "http-server", "browser-sync", "uvicorn", "hypercorn",
-           "react-scripts", "start-storybook", "metro", "http.server", "gunicorn"}
+           "react-scripts", "start-storybook", "metro", "http.server", "puma", "rackup", "parcel", "gunicorn", "sphinx-autobuild"}
 # program -> the words of which one must follow
 SERVER_COMMANDS = {"next": ("dev", "start"), "nuxt": ("dev",), "nuxi": ("dev",), "astro": ("dev", "preview"), "ng": ("serve",),
-                   "remix": ("dev",), "gatsby": ("develop",), "vue-cli-service": ("serve",), "webpack": ("serve",),
+                   "remix": ("dev",), "gatsby": ("develop",), "vue-cli-service": ("serve",), "webpack": ("serve", "server", "s"),
+                   "rspack": ("serve", "server", "s", "dev"), "rsbuild": ("dev", "preview"), "vp": ("dev", "preview"),
                    "storybook": ("dev",), "expo": ("start",), "react-native": ("start",), "wrangler": ("dev",),
-                   "hugo": ("server", "serve"), "jekyll": ("serve",), "mkdocs": ("serve",), "flask": ("run",),
-                   "rspack": ("dev", "serve"), "rsbuild": ("dev", "preview"), "docusaurus": ("start", "serve"),
+                   "hugo": ("server", "serve"), "jekyll": ("serve", "server", "s"), "mkdocs": ("serve",), "flask": ("run",),
+                   "docusaurus": ("start", "serve"), "vitepress": ("dev", "serve", "preview"),
                    "rails": ("server", "s"), "manage.py": ("runserver",), "fastapi": ("dev", "run"), "php": ("-S",)}
-BUILDERS = {"webpack", "rollup", "esbuild", "tailwindcss", "tsup", "parcel", "sass"}
-TESTS = {"vitest", "jest", "mocha", "ava", "karma", "pytest", "cypress"}
+BUILDERS = {"webpack", "rollup", "esbuild", "tailwindcss", "tsup", "parcel", "sass", "rspack", "rsbuild", "tsdown", "rolldown", "vite", "jekyll"}
+TESTS = {"vitest", "jest", "mocha", "ava", "karma", "pytest", "cypress", "rspec"}
 CHECKERS = {"tsc", "vue-tsc", "tsgo", "mypy", "pyright"}
 BROWSERS = re.compile(r"(?:google[ -]chrome|chrome|chromium|msedge|microsoft edge|firefox)\b|(?:chrome-)?headless[_-]shell$", re.I)
 SCRIPT_NAMES = re.compile(r"(?:dev|start|serve|develop)(?:[:._-].*)?$")     # npm run dev, pnpm dev:web, yarn start
 RUNNERS = {"npm", "pnpm", "yarn", "bun"}
+LANGUAGE_SERVER = re.compile(r".*(?:language-?server|langserver|-lsp|-ls)$", re.I)      # (only with --stdio)
 MCP_WORD = re.compile(r"(?:.*[-_.@/])?mcp(?:[-_.@].*)?$", re.I)
 # programs that are there only to run others (besides those run_sizes.unwrap knows, and shells with -c)
 STARTERS = {"npm-cli", "npx-cli", "npm", "npx", "pnpm", "yarn", "corepack", "uvx", "make", "gmake", "just", "concurrently",
@@ -32,17 +37,28 @@ STARTERS = {"npm-cli", "npx-cli", "npm", "npx", "pnpm", "yarn", "corepack", "uvx
 # programs that lose nothing when they are ended
 HARMLESS = {"sleep", "tail", "head", "tee", "cat", "grep", "sed", "awk", "caffeinate"}
 
-AGENTS = {"claude": "claude", "claude-code": "claude", "codex": "codex", "gemini": "gemini", "gemini-cli": "gemini",
+# programs that start their command again when it has ended or a file has changed
+RESTARTERS = {"nodemon", "pm2", "forever", "supervisord", "circusd", "watchexec", "entr", "cargo-watch", "onchange", "chokidar", "watch",
+              "runsv", "s6-supervise"}
+LOOP = re.compile(r"""(?:^|[\s;&|({'"])(?:while|until)\s.*?[\s;]do\s(.*?)[\s;]done\b""", re.S)
+# ...and what a loop that only waits for something has between `do` and `done`
+WAITING = {"", "sleep", "echo", "printf", "true", ":", "date", "break", "exit", "if", "[", "[[", "then", "fi", "curl", "grep", "tail", "kill"}
+
+AGENTS = {"claude": "claude", "claude-code": "claude", "claude-agent-sdk": "claude", "codex": "codex", "codex-acp": "codex",
+          "gemini": "gemini", "gemini-cli": "gemini",
           "opencode": "opencode", "cursor-agent": "cursor", "agy": "antigravity", "antigravity": "antigravity",
-          "aider": "aider", "goose": "goose", "amp": "amp", "copilot": "copilot", "droid": "droid", "qwen": "qwen"}
+          "aider": "aider", "goose": "goose", "amp": "amp", "copilot": "copilot", "droid": "droid", "qwen": "qwen",
+          "crush": "crush", "pi": "pi", "pi-coding-agent": "pi", "kiro-cli": "kiro", "junie": "junie", "grok": "grok"}
 # Cursor's own command is called `agent`, as other programs are too: it is known by the file that it runs
 CURSOR_CLI = re.compile(r"[/\\]cursor-agent[/\\]versions[/\\].*index\.js$")
 AGENT_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI", "opencode": "OpenCode", "cursor": "Cursor",
-               "antigravity": "Antigravity"}
+               "antigravity": "Antigravity", "droid": "Droid", "crush": "Crush", "pi": "Pi", "kiro": "Kiro", "junie": "Junie",
+               "grok": "Grok Build"}
 # What an agent puts into the environment of the commands it runs. (Not CURSOR_TRACE_ID and the like: an editor's own
 # terminals have those too.) CLAUDE_PID is the one that names the agent's process.
 MARKERS = {"CLAUDECODE": "claude", "CLAUDE_PID": "claude", "CODEX_THREAD_ID": "codex", "CODEX_CI": "codex",
-           "GEMINI_CLI": "gemini", "OPENCODE": "opencode", "CURSOR_AGENT": "cursor", "ANTIGRAVITY_AGENT": "antigravity"}
+           "GEMINI_CLI": "gemini", "OPENCODE": "opencode", "CURSOR_AGENT": "cursor", "ANTIGRAVITY_AGENT": "antigravity",
+           "CRUSH": "crush", "PI_SESSION_ID": "pi"}
 MULTIPLEXERS = {"tmux", "screen", "zellij", "dtach", "abduco", "tmate", "byobu"}
 
 
@@ -63,10 +79,6 @@ def script(argv):
     """(the name of the program that really runs, the words after it): `node …/node_modules/.bin/vite --port 3000` is
     vite, `python -m http.server` is http.server. A package's own file (vite/bin/vite.js) is known by its file name."""
     argv = unwrap(list(argv))
-    if argv and program(argv[0]) == "uvx":
-        argv = argv[1:]
-        while argv and argv[0].startswith("-"):
-            argv = argv[2 if argv[0] in ("--from", "--with", "-p", "--python") else 1:]
     if not argv:
         return "", []
     name, rest = argv[0] if argv[0].startswith("@") else program(argv[0]), argv[1:]
@@ -93,7 +105,7 @@ def kind(argv, exe=""):
     if not argv:
         return None
     # (a browser's name can hold a space, so its path is one word only when argv is whole)
-    if BROWSERS.match(os.path.basename(exe or argv[0])) or BROWSERS.match(os.path.basename(argv[0])):
+    if any(BROWSERS.match(n) and not MCP_WORD.match(n) for n in (os.path.basename(exe or argv[0]), os.path.basename(argv[0]))):
         automated = has_option(argv, "--headless", "-headless", "--remote-debugging-p", "--enable-automation")
         return BROWSER if automated or "headless" in os.path.basename(exe or argv[0]).lower() else None
     if "(vitest" in argv[1:2] or any("/jest-worker/" in a for a in argv[1:2]):        # what a test runner's workers call themselves
@@ -102,20 +114,25 @@ def kind(argv, exe=""):
         return DEV
     name, rest = script(argv)
     low, watch = name.lower(), any(a in ("--watch", "-w", "--watchAll", "watch") for a in rest)
+    if low in BUILDERS and (watch or any(a.startswith(("--watch", "--serve")) or a in ("-cw", "-wc") for a in rest)):
+        return WATCH
     if low.startswith(("agent-browser", "chromedriver", "geckodriver")):
         return BROWSER
     if _is_mcp(name, rest):
         return MCP
+    if (low == "esbuild" and has_option(rest, "--service=")) or (
+            "--embedded" in rest and (low == "sass" or os.path.basename(rest[0]) == "sass.snapshot")):
+        return HELPER               # (Vite and others start these and talk to them)
+    if LANGUAGE_SERVER.match(low) and "--stdio" in rest:
+        return LANGUAGE
     if low in SERVERS:
-        return None if "build" in rest[:1] else DEV
+        return None if rest[:1] in (["build"], ["help"], ["--version"]) else DEV
     if low in SERVER_COMMANDS and any(w in SERVER_COMMANDS[low] for w in rest):
         return DEV
     if low in TESTS or (low in ("playwright", "@playwright/test") and rest[:1] == ["test"]):
         return TEST_WATCH if watch else TEST
     if low in CHECKERS:
         return TYPES
-    if low in BUILDERS and any(a.startswith(("--watch", "--serve")) or a == "-w" for a in rest):
-        return WATCH
     return None
 
 
@@ -136,22 +153,47 @@ def _is_mcp(name, rest):
     return bool(rest) and rest[0] in ("mcp", "mcp-server", "mcp-serve") and not any(w in ("list", "add", "get") for w in rest[1:2])
 
 
+def _is_shell(argv):
+    return program(argv[0]).lstrip("-") in SHELLS           # (a login shell is `-zsh`)
+
+
 def is_wrapper(argv):
     """A program that is there only to run another one: a shell with -c, `npm run`, `npx`, `timeout`, ..."""
     argv = words(argv)
     if not argv:
         return False
     name = program(argv[0])
-    if name.lstrip("-") in SHELLS:
+    if _is_shell(argv):
         return len(argv) > 1 and bool(re.match(r"-[a-z]*c$", argv[1]))
     return name in STARTERS or script(argv)[0] in STARTERS or (name not in INTERPRETERS and unwrap(list(argv)) != argv)
+
+
+def restarts(argv, run=None):
+    """Does this program start its command again and again: nodemon, pm2, or a shell with a `while` loop?
+    run: the argvs of a run and of what is between it and this program. Then only a loop that starts one of them counts: an
+    agent's shell line often has a test run and, elsewhere in it, a loop that waits for something."""
+    argv = words(argv)
+    if not argv:
+        return False
+    if _is_shell(argv):
+        bodies = LOOP.findall(argv[2]) if is_wrapper(argv) and len(argv) > 2 else []
+        bodies = [b for b in bodies if any((c.split() or [""])[0] not in WAITING for c in re.split(r"[;&|\n]+", b))]
+        return any(_starts(b, run) for b in bodies)
+    return bool({script(argv)[0].lower(), program(argv[0]).lower()} & RESTARTERS)
+
+
+def _starts(body, run):
+    if run is None or "$" in body:          # (`$CMD`: it can't be told, so it may)
+        return True
+    names = {n for argv in run for a in [words(argv)] if a for n in (program(a[0]), script(a)[0], os.path.basename(shell_script(a) or ""))}
+    return any(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(n), body) for n in names if n)
 
 
 def shell_script(argv):
     """The file a shell runs (`bash scripts/dev.sh`), or None."""
     argv = words(argv)
-    if len(argv) > 1 and program(argv[0]).lstrip("-") in SHELLS:
-        return next((a for a in argv[1:] if not a.startswith("-")), None) if not is_wrapper(argv) else None
+    if len(argv) > 1 and _is_shell(argv) and not is_wrapper(argv):
+        return next((a for a in argv[1:] if not a.startswith("-")), None)
     return None
 
 
@@ -163,7 +205,7 @@ def agent(argv, exe=""):
     name, _ = script(argv)
     package = name.rsplit("/", 1)[-1]
     for n in (package, program(argv[0]) if argv else "", os.path.basename(exe or "")):
-        if n.lower() in AGENTS:
+        if n.lower() in AGENTS and not any(os.path.basename(a) == n + ".py" for a in argv[1:]):      # (`python pi.py` is no agent)
             return AGENTS[n.lower()]
     return None
 

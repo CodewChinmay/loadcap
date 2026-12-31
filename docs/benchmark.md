@@ -61,8 +61,8 @@ with the fastest and slowest run in brackets. That commit is 0.1.0 plus later ch
   as "2 GB" jobs, used 7 GB each, and the machine came down to 0.1-0.2 GB free and swapped up to 1.3 GB. In the
   four runs above every job still survived. In the runs before the fix, jobs were killed that way, on a machine whose
   swap was off. Give `--ram` for anything big.
-- In those VS Code runs the memory guard also asked one job to stop. The job finished within the 45 s it is given.
-  A longer job would have been **stopped by loadcap** (SIGTERM), so it would have had to be started again.
+- In each of those VS Code runs the memory guard also asked two jobs to stop, one after the other. Each finished within
+  the 45 s it is given. A longer job would have been **stopped by loadcap** (SIGTERM), so it would have had to be started again.
 - The synthetic jobs are a bad case for loadcap by design. Each runs for 20 s by the clock, however little CPU
   it gets, so sharing the CPU costs "all at once" nothing. They also never read their memory again, so swapping it
   out is cheap. Real builds do neither.
@@ -206,7 +206,7 @@ Medians, with the lowest and highest run in brackets.
   almost all zeros, which macOS would compress to nothing.
 - One install of the project, then copied for each job (`cp -c`, separate files).
 - Before each run the file cache is emptied (`purge`). Swap cannot be emptied by hand: runs after "all at once" started with
-  0.2-0.5 GB of it still in use. The table below has it for each run.
+  0.2-0.5 GB of it still in use ([each run](#every-run)).
 - The benchmark gives up on a batch after 300 s, and on a mode after 400 s. Jobs it had given up on were started again for the
   100 s left, all at once again, and did not finish then either.
 - There is no memory stall counter (PSI) and no counter of kills on macOS. A job counts as killed if it ended by itself with an error;
@@ -242,6 +242,41 @@ swapped, because the test was deliberately kept far below the machine's RAM.
 To reproduce: `python bench/bench.py --jobs 6 --ram-gb 1.5 --cpus 2 --seconds 20 --cap-cores 6`.
 The script refuses to start if the jobs would need more than half of the RAM available at that moment.
 
+## What it costs, and what taking turns changes
+
+`bench/everyday.py` measures small things on a machine with room for all the jobs. One agent starts three builds (10 s each), and a
+second later another agent starts a short test (2 s). The jobs are synthetic: one core and 0.2 GB each. Through loadcap, one job runs at a
+time (`max_mac_jobs: 1`); "oldest first" is `loadcap limits --turns off`. Medians of five rounds, with the fastest and slowest in brackets:
+
+| | The test is done after | All four are done after |
+|---|---|---|
+| All at once | 2.1 (2.1-2.2) s | 10.1 (10.1-10.4) s |
+| loadcap, oldest first | 32.4 (32.4-32.4) s | 33.4 (33.4-33.5) s |
+| loadcap, agents take turns (the default) | 21.9 (21.8-21.9) s | 33.4 (33.3-33.4) s |
+
+- **All at once wins here,** for the test and for the whole batch. Everything fitted, so the limit only cost time.
+- **With turns, the test waits for two builds instead of three:** the running one, and one more because the first agent has waited longer
+  since its last start. In return, that agent's last build ends about 2 s later.
+- **The more builds are queued, the more turns should help the test.** That was not measured.
+
+What loadcap itself takes:
+
+| | Median | Fastest and slowest |
+|---|---|---|
+| `true`, 30 runs | 16 ms | 5-147 ms |
+| `loadcap run -- true`, nothing waiting, 30 runs | 384 ms | 177-674 ms |
+| CPU time of one such `loadcap run`, without the coordinator's part | 140 ms | 120-170 ms |
+| The idle coordinator, over one minute | 2 ms of CPU time per second, 61 MB of memory | one reading |
+
+So queueing commands that take less than a few seconds isn't worth it.
+
+Measured on 2026-12-29 on an Apple M5 Pro (18 cores, 64 GB, macOS) with Python 3.9, at commit `68e7e939`, shortly before 0.6.0
+([raw result](../bench/results/everyday-20261229-210453.json)). **The computer was overloaded by other work** (load average about 65 to
+130), and the benchmark ran at low priority (`nice -n 15`). An idle computer should need less time for `loadcap run -- true`. The jobs run
+for a fixed time, so the first table shows who waits for whom, not how fast real builds are when they share the cores.
+
+To reproduce, with at least 12 GB of memory available: `python bench/everyday.py` (about 9 minutes, at most four busy cores).
+
 ## Before the fix
 
 The [first complete run](https://github.com/Ibrahem-al/loadcap/actions/runs/51869885270) used loadcap without the fix, as on `main` at `8be61c7`
@@ -249,207 +284,28 @@ The [first complete run](https://github.com/Ibrahem-al/loadcap/actions/runs/5186
 
 - **A bug in loadcap.** When memory got tight, the guard could ask a job to stop that was still *waiting* for its turn.
   Such a job has no process, so it holds no memory and can never confirm. If swap had grown by more than 64 MB
-  as well, the guard then stayed active on an idle machine and the queue never moved again. That is the one "never"
-  below: two type-checks waited until they were given up on. The guard now leaves waiting jobs alone.
+  as well, the guard then stayed active on an idle machine and the queue never moved again. In one of
+  the four VS Code runs two type-checks waited until they were given up on. The guard now leaves waiting jobs alone.
 - **A mistake in the benchmark.** On the machines with an Intel Xeon 6975P-C, resetting the swap left it off.
-  This affects Grafana 2, VS Code 2 and synthetic-24gb 3 in this table only, all modes alike.
+  This affects the runs Grafana 2, VS Code 2 and synthetic-24gb 3 before the fix, all modes alike.
 
-| Workload | How | Runs | Jobs that failed the first time | Killed by the OOM killer | First batch over after | Every job had succeeded after | Peak swap (GB) | Major page faults | Memory stall, full (s) |
-|---|---|---|---|---|---|---|---|---|---|
-| Grafana production build | All at once | 4 | 5 of 24 | 5 | 188 (125-227) s | 228 (173-264) s | 3.0 (0.0-3.0) | 79361 (43001-94157) | 4 (3-6) |
-| Grafana production build | loadcap, sizes declared | 4 | 0 of 24 | 0 | 223 (168-234) s | 223 (168-234) s | 0.0 | 3640 (3148-3708) | 0 |
-| Grafana production build | loadcap, no sizes given | 4 | 0 of 24 | 0 | 195 (139-199) s | 195 (139-199) s | 0.0 | 3830 (3300-4138) | 0 |
-| VS Code type-check | All at once | 4 | 9 of 16 | 9 | 146 (60-181) s | 198 (185-262) s | 3.0 (0.0-3.0) | 893484 (53639-1144704) | 12 (2-17) |
-| VS Code type-check | loadcap, sizes declared | 4 | 0 of 16 | 0 | 105 (91-167) s | 105 (91-167) s | 0.0 | 1503 (1431-1671) | 0 |
-| VS Code type-check | loadcap, no sizes given | 4 | 4 of 16 | 2 | 147 (101-360) s | 172 (122-177) s; never in 1 of 4 runs | 0.1 (0.0-1.4) | 42444 (1876-134442) | 1 (0-3) |
-| Synthetic, just over the RAM | All at once | 4 | 0 of 24 | 0 | 48 (41-64) s | 48 (41-64) s | 2.3 (2.3-3.0) | 425145 (345397-1008351) | 12 (7-21) |
-| Synthetic, just over the RAM | loadcap, sizes declared | 4 | 0 of 24 | 0 | 66 s | 66 s | 0.0 | 128 (103-276) | 0 |
-| Synthetic, just over the RAM | loadcap, no sizes given | 4 | 0 of 24 | 0 | 66 s | 66 s | 0.0 | 112 (103-453) | 0 |
-| Synthetic, far over the RAM | All at once | 4 | 9 of 24 | 9 | 39 (25-78) s | 61 (49-100) s | 2.9 (0.0-3.0) | 198800 (1786-1848743) | 13 (0-42) |
-| Synthetic, far over the RAM | loadcap, sizes declared | 4 | 0 of 24 | 0 | 68 (66-71) s | 68 (66-71) s | 0.0 | 162 (108-274) | 0 |
-| Synthetic, far over the RAM | loadcap, no sizes given | 4 | 0 of 24 | 0 | 69 (66-71) s | 69 (66-71) s | 0.0 | 146 (99-245) | 0 |
+All at once, 23 of 88 jobs were killed, through loadcap with declared sizes none. With no sizes given, 4 of the 16
+VS Code type-checks failed the first time: two were killed and two never started. Median times until every job had succeeded, all at once and then with
+declared sizes: Grafana 228 s and 223 s, VS Code 198 s and 105 s, synthetic 48 s and 66 s (just over the RAM), 61 s and 68 s (far over it).
 
 ## Every run
 
-`Place` is the position in the order. `PSI some / full` are seconds in which some or all tasks waited for memory.
+The raw results of all runs are in the repository. This prints them as tables, one row for each run, for the results on top of this page, for the Mac and for
+the runs before the fix:
 
-### The results on top of this page
+```bash
+python bench/oversubscribed_report.py bench/results/oversubscribed-20261226
+python bench/oversubscribed_report.py bench/results/oversubscribed-macos-20261226
+python bench/oversubscribed_report.py bench/results/oversubscribed-20261226-before-guard-fix
+```
 
-| Workload | Rep. | Place | Mode | Batch (s) | OK | Failed | OOM kills | Timed out | All succeeded (s) | Restarts | Peak RAM (GB) | Peak swap (GB) | Swapped out / in (GB) | Major faults | PSI some / full (s) | At once | CPU (core-s) |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| grafana | 1 | 1 | solo | 28.0 | 1 | 0 | 0 | 0 | 28.0 | 0 | 5.1 | 0.00 | 0.0 / 0.0 | 2874 | 0.0 / 0.0 | 1 | 82 |
-| grafana | 2 | 1 | solo | 34.4 | 1 | 0 | 0 | 0 | 34.4 | 0 | 5.1 | 0.00 | 0.0 / 0.0 | 3233 | 0.0 / 0.0 | 1 | 99 |
-| grafana | 3 | 1 | solo | 27.7 | 1 | 0 | 0 | 0 | 27.7 | 0 | 5.2 | 0.00 | 0.0 / 0.0 | 2877 | 0.0 / 0.0 | 1 | 79 |
-| grafana | 4 | 1 | solo | 49.0 | 1 | 0 | 0 | 0 | 49.0 | 0 | 4.9 | 0.00 | 0.0 / 0.0 | 3237 | 0.0 / 0.0 | 1 | 104 |
-| grafana | 1 | 2 | at-once | 139.6 | 4 | 2 | 2 | 0 | 183.3 | 1 | 15.2 | 3.00 | 3.8 / 0.3 | 114773 | 6.5 / 4.4 | 6 | 553 |
-| grafana | 2 | 4 | at-once | 168.8 | 5 | 1 | 1 | 0 | 199.0 | 1 | 15.5 | 3.00 | 3.7 / 0.6 | 85000 | 11.9 / 5.8 | 6 | 640 |
-| grafana | 3 | 3 | at-once | 144.1 | 5 | 1 | 1 | 0 | 169.8 | 1 | 15.5 | 3.00 | 3.3 / 0.5 | 74018 | 11.1 / 5.2 | 6 | 556 |
-| grafana | 4 | 3 | at-once | 191.5 | 5 | 1 | 1 | 0 | 227.6 | 1 | 15.5 | 3.00 | 3.5 / 0.4 | 65680 | 14.1 / 6.8 | 6 | 727 |
-| grafana | 1 | 3 | loadcap | 155.1 | 6 | 0 | 0 | 0 | 155.1 | 0 | 5.1 | 0.00 | 0.0 / 0.0 | 3995 | 0.0 / 0.0 | 1 | 432 |
-| grafana | 2 | 3 | loadcap | 185.2 | 6 | 0 | 0 | 0 | 185.2 | 0 | 4.9 | 0.00 | 0.0 / 0.0 | 3577 | 0.0 / 0.0 | 1 | 535 |
-| grafana | 3 | 2 | loadcap | 165.4 | 6 | 0 | 0 | 0 | 165.4 | 0 | 5.4 | 0.00 | 0.0 / 0.0 | 3439 | 0.0 / 0.0 | 1 | 458 |
-| grafana | 4 | 4 | loadcap | 221.4 | 6 | 0 | 0 | 0 | 221.4 | 0 | 4.7 | 0.00 | 0.0 / 0.0 | 3670 | 0.0 / 0.0 | 1 | 618 |
-| grafana | 1 | 4 | loadcap-default | 131.1 | 6 | 0 | 0 | 0 | 131.1 | 0 | 8.4 | 0.00 | 0.0 / 0.0 | 3823 | 0.0 / 0.0 | 2 | 472 |
-| grafana | 2 | 2 | loadcap-default | 170.9 | 6 | 0 | 0 | 0 | 170.9 | 0 | 8.6 | 0.00 | 0.0 / 0.0 | 3799 | 0.0 / 0.0 | 2 | 621 |
-| grafana | 3 | 4 | loadcap-default | 138.5 | 6 | 0 | 0 | 0 | 138.5 | 0 | 8.4 | 0.00 | 0.0 / 0.0 | 4287 | 0.0 / 0.0 | 2 | 504 |
-| grafana | 4 | 2 | loadcap-default | 194.1 | 6 | 0 | 0 | 0 | 194.1 | 0 | 8.3 | 0.00 | 0.0 / 0.0 | 3626 | 0.0 / 0.0 | 2 | 672 |
-| vscode | 1 | 1 | solo | 29.9 | 1 | 0 | 0 | 0 | 29.9 | 0 | 8.8 | 0.00 | 0.0 / 0.0 | 1241 | 0.0 / 0.0 | 1 | 104 |
-| vscode | 2 | 1 | solo | 27.2 | 1 | 0 | 0 | 0 | 27.2 | 0 | 8.8 | 0.00 | 0.0 / 0.0 | 1243 | 0.0 / 0.0 | 1 | 93 |
-| vscode | 3 | 1 | solo | 38.5 | 1 | 0 | 0 | 0 | 38.5 | 0 | 8.9 | 0.00 | 0.0 / 0.0 | 1347 | 0.0 / 0.0 | 1 | 133 |
-| vscode | 4 | 1 | solo | 28.7 | 1 | 0 | 0 | 0 | 28.7 | 0 | 8.8 | 0.00 | 0.0 / 0.0 | 1333 | 0.0 / 0.0 | 1 | 101 |
-| vscode | 1 | 2 | at-once | 193.7 | 2 | 2 | 2 | 0 | 253.5 | 1 | 15.6 | 3.00 | 7.7 / 5.4 | 1066668 | 47.3 / 38.1 | 4 | 486 |
-| vscode | 2 | 4 | at-once | 138.9 | 2 | 2 | 2 | 0 | 193.2 | 1 | 15.6 | 3.00 | 7.1 / 5.3 | 999337 | 15.1 / 10.9 | 4 | 411 |
-| vscode | 3 | 3 | at-once | 168.0 | 2 | 2 | 2 | 0 | 244.4 | 1 | 15.6 | 3.00 | 7.4 / 5.8 | 721191 | 21.0 / 16.6 | 4 | 580 |
-| vscode | 4 | 3 | at-once | 139.1 | 2 | 2 | 2 | 0 | 194.1 | 1 | 15.6 | 3.00 | 7.5 / 5.2 | 904513 | 13.6 / 10.3 | 4 | 416 |
-| vscode | 1 | 3 | loadcap | 124.9 | 4 | 0 | 0 | 0 | 124.9 | 0 | 8.6 | 0.00 | 0.0 / 0.0 | 1596 | 0.0 / 0.0 | 1 | 434 |
-| vscode | 2 | 3 | loadcap | 113.6 | 4 | 0 | 0 | 0 | 113.6 | 0 | 8.5 | 0.00 | 0.0 / 0.0 | 1496 | 0.0 / 0.0 | 1 | 390 |
-| vscode | 3 | 2 | loadcap | 161.0 | 4 | 0 | 0 | 0 | 161.0 | 0 | 8.9 | 0.00 | 0.0 / 0.0 | 1806 | 0.0 / 0.0 | 1 | 554 |
-| vscode | 4 | 4 | loadcap | 115.4 | 4 | 0 | 0 | 0 | 115.4 | 0 | 8.5 | 0.00 | 0.0 / 0.0 | 1680 | 0.0 / 0.0 | 1 | 383 |
-| vscode | 1 | 4 | loadcap-default | 123.0 | 4 | 0 | 0 | 0 | 123.0 | 0 | 15.5 | 0.40 | 0.6 / 0.1 | 12810 | 0.9 / 0.6 | 2 | 442 |
-| vscode | 2 | 2 | loadcap-default | 121.6 | 4 | 0 | 0 | 0 | 121.6 | 0 | 15.4 | 1.30 | 1.3 / 0.6 | 98037 | 2.1 / 1.9 | 2 | 420 |
-| vscode | 3 | 4 | loadcap-default | 161.2 | 4 | 0 | 0 | 0 | 161.2 | 0 | 15.5 | 0.34 | 0.3 / 0.0 | 9731 | 0.6 / 0.5 | 2 | 597 |
-| vscode | 4 | 2 | loadcap-default | 125.6 | 4 | 0 | 0 | 0 | 125.6 | 0 | 15.5 | 0.87 | 1.5 / 0.1 | 23953 | 3.2 / 2.2 | 2 | 427 |
-| synthetic-17gb | 1 | 1 | solo | 21.9 | 1 | 0 | 0 | 0 | 21.9 | 0 | 4.0 | 0.00 | 0.0 / 0.0 | 122 | 0.0 / 0.0 | 1 | 46 |
-| synthetic-17gb | 2 | 1 | solo | 21.7 | 1 | 0 | 0 | 0 | 21.7 | 0 | 4.1 | 0.00 | 0.0 / 0.0 | 77 | 0.0 / 0.0 | 1 | 43 |
-| synthetic-17gb | 3 | 1 | solo | 22.1 | 1 | 0 | 0 | 0 | 22.1 | 0 | 4.0 | 0.00 | 0.0 / 0.0 | 78 | 0.0 / 0.0 | 1 | 43 |
-| synthetic-17gb | 4 | 1 | solo | 21.3 | 1 | 0 | 0 | 0 | 21.3 | 0 | 4.1 | 0.00 | 0.0 / 0.0 | 76 | 0.0 / 0.0 | 1 | 43 |
-| synthetic-17gb | 1 | 2 | at-once | 111.1 | 6 | 0 | 0 | 0 | 111.1 | 0 | 15.6 | 3.00 | 3.1 / 1.9 | 1279010 | 77.8 / 73.4 | 6 | 191 |
-| synthetic-17gb | 2 | 4 | at-once | 50.4 | 6 | 0 | 0 | 0 | 50.4 | 0 | 15.6 | 3.00 | 1.1 / 0.8 | 841986 | 14.0 / 12.4 | 6 | 167 |
-| synthetic-17gb | 3 | 3 | at-once | 37.0 | 6 | 0 | 0 | 0 | 37.0 | 0 | 15.3 | 2.87 | 2.9 / 0.1 | 3371347 | 7.0 / 6.8 | 6 | 147 |
-| synthetic-17gb | 4 | 3 | at-once | 44.4 | 6 | 0 | 0 | 0 | 44.4 | 0 | 15.6 | 2.32 | 2.3 / 0.1 | 432171 | 15.8 / 7.6 | 6 | 172 |
-| synthetic-17gb | 1 | 3 | loadcap | 66.1 | 6 | 0 | 0 | 0 | 66.1 | 0 | 6.8 | 0.00 | 0.0 / 0.0 | 434 | 0.0 / 0.0 | 2 | 252 |
-| synthetic-17gb | 2 | 3 | loadcap | 66.1 | 6 | 0 | 0 | 0 | 66.1 | 0 | 6.9 | 0.00 | 0.0 / 0.0 | 450 | 0.0 / 0.0 | 2 | 253 |
-| synthetic-17gb | 3 | 2 | loadcap | 66.2 | 6 | 0 | 0 | 0 | 66.2 | 0 | 6.9 | 0.00 | 0.0 / 0.0 | 450 | 0.0 / 0.0 | 2 | 252 |
-| synthetic-17gb | 4 | 4 | loadcap | 65.4 | 6 | 0 | 0 | 0 | 65.4 | 0 | 6.9 | 0.00 | 0.0 / 0.0 | 382 | 0.0 / 0.0 | 2 | 248 |
-| synthetic-17gb | 1 | 4 | loadcap-default | 66.2 | 6 | 0 | 0 | 0 | 66.2 | 0 | 6.8 | 0.00 | 0.0 / 0.0 | 450 | 0.0 / 0.0 | 2 | 252 |
-| synthetic-17gb | 2 | 2 | loadcap-default | 66.0 | 6 | 0 | 0 | 0 | 66.0 | 0 | 6.9 | 0.00 | 0.0 / 0.0 | 137 | 0.0 / 0.0 | 2 | 251 |
-| synthetic-17gb | 3 | 4 | loadcap-default | 66.6 | 6 | 0 | 0 | 0 | 66.6 | 0 | 6.8 | 0.00 | 0.0 / 0.0 | 546 | 0.0 / 0.0 | 2 | 252 |
-| synthetic-17gb | 4 | 2 | loadcap-default | 65.5 | 6 | 0 | 0 | 0 | 65.5 | 0 | 6.9 | 0.00 | 0.0 / 0.0 | 108 | 0.0 / 0.0 | 2 | 248 |
-| synthetic-24gb | 1 | 1 | solo | 22.4 | 1 | 0 | 0 | 0 | 22.4 | 0 | 5.4 | 0.00 | 0.0 / 0.0 | 150 | 0.0 / 0.0 | 1 | 45 |
-| synthetic-24gb | 2 | 1 | solo | 22.7 | 1 | 0 | 0 | 0 | 22.7 | 0 | 5.3 | 0.00 | 0.0 / 0.0 | 84 | 0.0 / 0.0 | 1 | 44 |
-| synthetic-24gb | 3 | 1 | solo | 22.2 | 1 | 0 | 0 | 0 | 22.2 | 0 | 5.3 | 0.00 | 0.0 / 0.0 | 129 | 0.0 / 0.0 | 1 | 45 |
-| synthetic-24gb | 4 | 1 | solo | 22.8 | 1 | 0 | 0 | 0 | 22.8 | 0 | 5.3 | 0.00 | 0.0 / 0.0 | 77 | 0.0 / 0.0 | 1 | 44 |
-| synthetic-24gb | 1 | 2 | at-once | 51.5 | 4 | 2 | 2 | 0 | 74.0 | 1 | 15.6 | 3.00 | 2.2 / 0.6 | 945398 | 18.2 / 11.8 | 6 | 177 |
-| synthetic-24gb | 2 | 4 | at-once | 39.7 | 4 | 2 | 2 | 0 | 62.4 | 1 | 15.6 | 2.79 | 1.8 / 0.1 | 229471 | 12.6 / 12.1 | 6 | 127 |
-| synthetic-24gb | 3 | 3 | at-once | 39.2 | 4 | 2 | 2 | 0 | 61.5 | 1 | 15.6 | 2.97 | 1.7 / 0.1 | 204383 | 12.9 / 12.5 | 6 | 131 |
-| synthetic-24gb | 4 | 3 | at-once | 32.7 | 4 | 2 | 2 | 0 | 55.5 | 1 | 15.3 | 2.97 | 2.3 / 0.1 | 1440883 | 5.7 / 5.5 | 6 | 129 |
-| synthetic-24gb | 1 | 3 | loadcap | 70.8 | 6 | 0 | 0 | 0 | 70.8 | 0 | 9.4 | 0.00 | 0.0 / 0.0 | 69 | 0.0 / 0.0 | 2 | 257 |
-| synthetic-24gb | 2 | 3 | loadcap | 70.8 | 6 | 0 | 0 | 0 | 70.8 | 0 | 9.4 | 0.00 | 0.0 / 0.0 | 52 | 0.0 / 0.0 | 2 | 256 |
-| synthetic-24gb | 3 | 2 | loadcap | 70.6 | 6 | 0 | 0 | 0 | 70.6 | 0 | 9.4 | 0.00 | 0.0 / 0.0 | 107 | 0.0 / 0.0 | 2 | 254 |
-| synthetic-24gb | 4 | 4 | loadcap | 71.0 | 6 | 0 | 0 | 0 | 71.0 | 0 | 9.3 | 0.00 | 0.0 / 0.0 | 173 | 0.0 / 0.0 | 2 | 257 |
-| synthetic-24gb | 1 | 4 | loadcap-default | 70.7 | 6 | 0 | 0 | 0 | 70.7 | 0 | 9.3 | 0.00 | 0.0 / 0.0 | 131 | 0.0 / 0.0 | 2 | 256 |
-| synthetic-24gb | 2 | 2 | loadcap-default | 70.9 | 6 | 0 | 0 | 0 | 70.9 | 0 | 9.4 | 0.00 | 0.0 / 0.0 | 101 | 0.0 / 0.0 | 2 | 256 |
-| synthetic-24gb | 3 | 4 | loadcap-default | 70.4 | 6 | 0 | 0 | 0 | 70.4 | 0 | 9.4 | 0.00 | 0.0 / 0.0 | 254 | 0.0 / 0.0 | 2 | 254 |
-| synthetic-24gb | 4 | 2 | loadcap-default | 71.0 | 6 | 0 | 0 | 0 | 71.0 | 0 | 9.4 | 0.00 | 0.0 / 0.0 | 497 | 0.0 / 0.0 | 2 | 257 |
-
-### On a Mac
-
-"Swap before" is what an earlier run had left. Tiny command: before the jobs started, then median, slowest 5 % and worst
-while they ran.
-
-| Workload | Rep. | Place | Mode | Batch (s) | OK | Failed | Given up | Failed by themselves or killed | All succeeded (s) | Restarts | At once | Free before (GB) | Swap before / peak (GB) | Swapped out / in (GB) | Decompressed (GB) | Pressure warn / critical (s) | Tiny command idle / median / p95 / worst (ms) | Over 1 s | CPU (core-s) |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| excalidraw | 1 | 1 | solo | 53.0 | 1 | 0 | 0 | 0 | 53.0 | 0 | 1 | 4.5 | 0.00 / 0.00 | 0.0 / 0.0 | 0.1 | 0 / 0 | 29 / 46 / 130 / 144 | 0 of 51 | 144 |
-| excalidraw | 2 | 1 | solo | 29.5 | 1 | 0 | 0 | 0 | 29.5 | 0 | 1 | 4.7 | 0.00 / 0.00 | 0.0 / 0.0 | 0.0 | 0 / 0 | 18 / 34 / 98 / 105 | 0 of 29 | 79 |
-| excalidraw | 3 | 1 | solo | 34.4 | 1 | 0 | 0 | 0 | 34.4 | 0 | 1 | 4.6 | 0.00 / 0.00 | 0.0 / 0.0 | 0.0 | 0 / 0 | 22 / 34 / 50 / 52 | 0 of 34 | 91 |
-| excalidraw | 4 | 1 | solo | 34.3 | 1 | 0 | 0 | 0 | 34.3 | 0 | 1 | 4.5 | 0.00 / 0.00 | 0.0 / 0.0 | 0.0 | 0 / 0 | 21 / 34 / 99 / 105 | 0 of 34 | 91 |
-| excalidraw | 1 | 2 | at-once | 302.5 | 0 | 4 | 4 | 0 | no | 1 | 4 | 4.6 | 0.00 / 0.62 | 0.9 / 0.4 | 35.9 | 215 / 0 | 34 / 68 / 751 / 1590 | 8 of 277 | 894 |
-| excalidraw | 2 | 4 | at-once | 301.6 | 0 | 4 | 4 | 0 | no | 1 | 4 | 4.8 | 0.00 / 0.36 | 0.4 / 0.1 | 56.9 | 171 / 0 | 18 / 59 / 408 / 836 | 0 of 275 | 888 |
-| excalidraw | 3 | 3 | at-once | 301.5 | 0 | 4 | 4 | 0 | no | 1 | 4 | 4.8 | 0.00 / 0.40 | 0.5 / 0.2 | 58.8 | 184 / 0 | 42 / 61 / 530 / 1012 | 1 of 272 | 890 |
-| excalidraw | 4 | 3 | at-once | 301.8 | 0 | 4 | 4 | 0 | no | 1 | 4 | 4.8 | 0.00 / 0.58 | 0.7 / 0.2 | 59.4 | 199 / 0 | 20 / 61 / 505 / 1088 | 1 of 274 | 894 |
-| excalidraw | 1 | 3 | loadcap | 190.9 | 4 | 0 | 0 | 0 | 190.9 | 0 | 1 | 5.2 | 0.25 / 0.25 | 0.0 / 0.1 | 0.6 | 0 / 0 | 34 / 40 / 87 / 243 | 0 of 175 | 534 |
-| excalidraw | 2 | 3 | loadcap | 155.0 | 4 | 0 | 0 | 0 | 155.0 | 0 | 1 | 4.8 | 0.00 / 0.00 | 0.0 / 0.0 | 0.1 | 0 / 0 | 25 / 38 / 92 / 133 | 0 of 142 | 436 |
-| excalidraw | 3 | 2 | loadcap | 143.6 | 4 | 0 | 0 | 0 | 143.6 | 0 | 1 | 4.5 | 0.00 / 0.00 | 0.0 / 0.0 | 0.2 | 0 / 0 | 31 / 32 / 78 / 129 | 0 of 134 | 382 |
-| excalidraw | 4 | 4 | loadcap | 170.3 | 4 | 0 | 0 | 0 | 170.3 | 0 | 1 | 5.2 | 0.28 / 0.27 | 0.0 / 0.1 | 0.8 | 0 / 0 | 30 / 42 / 95 / 216 | 0 of 157 | 489 |
-| excalidraw | 1 | 4 | loadcap-default | 171.4 | 4 | 0 | 0 | 0 | 171.4 | 0 | 1 | 5.1 | 0.20 / 0.20 | 0.0 / 0.0 | 0.4 | 0 / 0 | 23 / 39 / 94 / 154 | 0 of 158 | 489 |
-| excalidraw | 2 | 2 | loadcap-default | 166.5 | 4 | 0 | 0 | 0 | 166.5 | 0 | 1 | 4.7 | 0.00 / 0.00 | 0.0 / 0.0 | 0.3 | 0 / 0 | 30 / 38 / 97 / 375 | 0 of 153 | 458 |
-| excalidraw | 3 | 4 | loadcap-default | 141.4 | 4 | 0 | 0 | 0 | 141.4 | 0 | 1 | 5.3 | 0.28 / 0.28 | 0.0 / 0.1 | 0.5 | 0 / 0 | 29 / 32 / 79 / 115 | 0 of 131 | 402 |
-| excalidraw | 4 | 2 | loadcap-default | 154.6 | 4 | 0 | 0 | 0 | 154.6 | 0 | 1 | 4.6 | 0.00 / 0.00 | 0.0 / 0.0 | 0.1 | 0 / 0 | 15 / 37 / 96 / 130 | 0 of 143 | 424 |
-| synthetic | 1 | 1 | solo | 21.4 | 1 | 0 | 0 | 0 | 21.4 | 0 | 1 | 5.0 | 0.00 / 0.00 | 0.0 / 0.0 | 0.0 | 0 / 0 | 26 / 34 / 48 / 52 | 0 of 21 | 52 |
-| synthetic | 2 | 1 | solo | 20.8 | 1 | 0 | 0 | 0 | 20.8 | 0 | 1 | 5.0 | 0.00 / 0.00 | 0.0 / 0.0 | 0.0 | 0 / 0 | 28 / 30 / 52 / 58 | 0 of 20 | 49 |
-| synthetic | 3 | 1 | solo | 19.3 | 1 | 0 | 0 | 0 | 19.3 | 0 | 1 | 5.1 | 0.00 / 0.00 | 0.0 / 0.0 | 0.0 | 0 / 0 | 28 / 25 / 36 / 36 | 0 of 19 | 43 |
-| synthetic | 4 | 1 | solo | 23.0 | 1 | 0 | 0 | 0 | 23.0 | 0 | 1 | 4.6 | 0.00 / 0.00 | 0.0 / 0.0 | 0.0 | 0 / 0 | 30 / 32 / 67 / 87 | 0 of 23 | 54 |
-| synthetic | 1 | 2 | at-once | 300.6 | 0 | 5 | 5 | 0 | no | 1 | 5 | 4.8 | 0.00 / 0.64 | 1.9 / 1.3 | 161.0 | 274 / 3 | 23 / 239 / 474 / 1270 | 1 of 280 | 822 |
-| synthetic | 2 | 4 | at-once | 298.6 | 5 | 0 | 0 | 0 | 298.6 | 0 | 5 | 5.3 | 0.00 / 0.65 | 2.4 / 1.9 | 173.9 | 267 / 3 | 28 / 234 / 677 / 1079 | 3 of 271 | 847 |
-| synthetic | 3 | 3 | at-once | 228.2 | 5 | 0 | 0 | 0 | 228.2 | 0 | 5 | 5.0 | 0.00 / 0.66 | 2.3 / 1.6 | 174.4 | 202 / 4 | 16 / 209 / 470 / 1148 | 2 of 212 | 628 |
-| synthetic | 4 | 3 | at-once | 301.2 | 0 | 5 | 5 | 0 | no | 1 | 5 | 4.6 | 0.00 / 0.76 | 2.6 / 1.9 | 96.9 | 263 / 6 | 42 / 200 / 747 / 1980 | 8 of 274 | 873 |
-| synthetic | 1 | 3 | loadcap | 50.4 | 5 | 0 | 0 | 0 | 50.4 | 0 | 3 | 5.5 | 0.45 / 0.44 | 0.0 / 0.0 | 0.2 | 0 / 0 | 34 / 39 / 105 / 108 | 0 of 47 | 148 |
-| synthetic | 2 | 3 | loadcap | 74.3 | 5 | 0 | 0 | 0 | 74.3 | 0 | 2 | 4.7 | 0.00 / 0.00 | 0.0 / 0.0 | 0.3 | 0 / 0 | 14 / 39 / 114 / 301 | 0 of 72 | 201 |
-| synthetic | 3 | 2 | loadcap | 80.0 | 5 | 0 | 0 | 0 | 80.0 | 0 | 3 | 4.8 | 0.00 / 0.00 | 0.0 / 0.0 | 5.5 | 0 / 0 | 15 / 53 / 153 / 290 | 0 of 77 | 227 |
-| synthetic | 4 | 4 | loadcap | 104.2 | 5 | 0 | 0 | 0 | 104.2 | 0 | 3 | 5.5 | 0.43 / 0.43 | 0.0 / 0.1 | 0.3 | 0 / 0 | 55 / 68 / 129 / 145 | 0 of 97 | 311 |
-| synthetic | 1 | 4 | loadcap-default | 104.2 | 5 | 0 | 0 | 0 | 104.2 | 0 | 1 | 5.4 | 0.39 / 0.39 | 0.0 / 0.1 | 0.4 | 0 / 0 | 19 / 26 / 62 / 279 | 0 of 96 | 234 |
-| synthetic | 2 | 2 | loadcap-default | 101.8 | 5 | 0 | 0 | 0 | 101.8 | 0 | 1 | 4.8 | 0.00 / 0.00 | 0.0 / 0.0 | 0.0 | 0 / 0 | 16 / 23 / 68 / 88 | 0 of 99 | 245 |
-| synthetic | 3 | 4 | loadcap-default | 99.8 | 5 | 0 | 0 | 0 | 99.8 | 0 | 1 | 5.3 | 0.51 / 0.51 | 0.0 / 0.2 | 0.7 | 0 / 0 | 23 / 23 / 43 / 86 | 0 of 92 | 289 |
-| synthetic | 4 | 2 | loadcap-default | 164.9 | 5 | 0 | 0 | 0 | 164.9 | 0 | 1 | 4.6 | 0.00 / 0.00 | 0.0 / 0.0 | 0.0 | 0 / 0 | 21 / 44 / 71 / 238 | 0 of 158 | 429 |
-
-### Before the fix
-
-| Workload | Rep. | Place | Mode | Batch (s) | OK | Failed | OOM kills | Timed out | All succeeded (s) | Restarts | Peak RAM (GB) | Peak swap (GB) | Swapped out / in (GB) | Major faults | PSI some / full (s) | At once | CPU (core-s) |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| grafana | 1 | 1 | solo | 42.2 | 1 | 0 | 0 | 0 | 42.2 | 0 | 5.2 | 0.00 | 0.0 / 0.0 | 2878 | 0.0 / 0.0 | 1 | 124 |
-| grafana | 2 | 1 | solo | 27.7 | 1 | 0 | 0 | 0 | 27.7 | 0 | 5.3 | 0.00 | 0.0 / 0.0 | 2884 | 0.0 / 0.0 | 1 | 82 |
-| grafana | 3 | 1 | solo | 39.3 | 1 | 0 | 0 | 0 | 39.3 | 0 | 5.3 | 0.00 | 0.0 / 0.0 | 2867 | 0.0 / 0.0 | 1 | 118 |
-| grafana | 4 | 1 | solo | 60.2 | 1 | 0 | 0 | 0 | 60.2 | 0 | 5.0 | 0.00 | 0.0 / 0.0 | 2838 | 0.0 / 0.0 | 1 | 102 |
-| grafana | 1 | 2 | at-once | 226.7 | 5 | 1 | 1 | 0 | 264.4 | 1 | 15.4 | 3.00 | 4.1 / 0.5 | 94157 | 5.3 / 4.2 | 6 | 893 |
-| grafana | 2 | 4 | at-once | 125.3 | 4 | 2 | 2 | 0 | 172.7 | 1 | 15.2 | 0.00 | 0.0 / 0.0 | 43001 | 3.2 / 2.6 | 6 | 495 |
-| grafana | 3 | 3 | at-once | 195.3 | 5 | 1 | 1 | 0 | 232.5 | 1 | 15.5 | 3.00 | 3.2 / 0.3 | 78610 | 6.0 / 4.4 | 6 | 768 |
-| grafana | 4 | 3 | at-once | 181.2 | 5 | 1 | 1 | 0 | 223.2 | 1 | 15.5 | 3.00 | 3.0 / 0.4 | 80112 | 15.3 / 6.3 | 6 | 676 |
-| grafana | 1 | 3 | loadcap | 230.2 | 6 | 0 | 0 | 0 | 230.2 | 0 | 4.7 | 0.00 | 0.0 / 0.0 | 3708 | 0.0 / 0.0 | 1 | 678 |
-| grafana | 2 | 3 | loadcap | 168.0 | 6 | 0 | 0 | 0 | 168.0 | 0 | 4.9 | 0.00 | 0.0 / 0.0 | 3621 | 0.0 / 0.0 | 1 | 483 |
-| grafana | 3 | 2 | loadcap | 233.8 | 6 | 0 | 0 | 0 | 233.8 | 0 | 5.4 | 0.00 | 0.0 / 0.0 | 3148 | 0.0 / 0.0 | 1 | 686 |
-| grafana | 4 | 4 | loadcap | 214.9 | 6 | 0 | 0 | 0 | 214.9 | 0 | 4.8 | 0.00 | 0.0 / 0.0 | 3658 | 0.0 / 0.0 | 1 | 556 |
-| grafana | 1 | 4 | loadcap-default | 199.2 | 6 | 0 | 0 | 0 | 199.2 | 0 | 8.2 | 0.00 | 0.0 / 0.0 | 4046 | 0.0 / 0.0 | 2 | 734 |
-| grafana | 2 | 2 | loadcap-default | 139.2 | 6 | 0 | 0 | 0 | 139.2 | 0 | 8.7 | 0.00 | 0.0 / 0.0 | 3300 | 0.0 / 0.0 | 2 | 507 |
-| grafana | 3 | 4 | loadcap-default | 195.5 | 6 | 0 | 0 | 0 | 195.5 | 0 | 8.3 | 0.00 | 0.0 / 0.0 | 4138 | 0.0 / 0.0 | 2 | 716 |
-| grafana | 4 | 2 | loadcap-default | 194.5 | 6 | 0 | 0 | 0 | 194.5 | 0 | 8.2 | 0.00 | 0.0 / 0.0 | 3614 | 0.0 / 0.0 | 2 | 641 |
-| vscode | 1 | 1 | solo | 29.1 | 1 | 0 | 0 | 0 | 29.1 | 0 | 8.8 | 0.00 | 0.0 / 0.0 | 1255 | 0.0 / 0.0 | 1 | 102 |
-| vscode | 2 | 1 | solo | 22.8 | 1 | 0 | 0 | 0 | 22.8 | 0 | 8.8 | 0.00 | 0.0 / 0.0 | 1338 | 0.0 / 0.0 | 1 | 81 |
-| vscode | 3 | 1 | solo | 23.4 | 1 | 0 | 0 | 0 | 23.4 | 0 | 8.9 | 0.00 | 0.0 / 0.0 | 1249 | 0.0 / 0.0 | 1 | 80 |
-| vscode | 4 | 1 | solo | 39.9 | 1 | 0 | 0 | 0 | 39.9 | 0 | 8.9 | 0.00 | 0.0 / 0.0 | 1344 | 0.0 / 0.0 | 1 | 139 |
-| vscode | 1 | 2 | at-once | 151.2 | 2 | 2 | 2 | 0 | 208.4 | 1 | 15.6 | 3.00 | 7.3 / 5.1 | 866384 | 14.3 / 11.9 | 4 | 408 |
-| vscode | 2 | 4 | at-once | 60.4 | 1 | 3 | 3 | 0 | 184.9 | 3 | 15.3 | 0.00 | 0.0 / 0.0 | 53639 | 2.5 / 2.0 | 4 | 223 |
-| vscode | 3 | 3 | at-once | 141.4 | 2 | 2 | 2 | 0 | 188.4 | 1 | 15.6 | 3.00 | 8.3 / 6.1 | 1144704 | 21.6 / 16.7 | 4 | 381 |
-| vscode | 4 | 3 | at-once | 180.7 | 2 | 2 | 2 | 0 | 261.7 | 1 | 15.6 | 3.00 | 7.5 / 6.2 | 920585 | 17.2 / 12.5 | 4 | 647 |
-| vscode | 1 | 3 | loadcap | 115.5 | 4 | 0 | 0 | 0 | 115.5 | 0 | 8.5 | 0.00 | 0.0 / 0.0 | 1431 | 0.0 / 0.0 | 1 | 371 |
-| vscode | 2 | 3 | loadcap | 94.6 | 4 | 0 | 0 | 0 | 94.6 | 0 | 8.4 | 0.00 | 0.0 / 0.0 | 1671 | 0.0 / 0.0 | 1 | 320 |
-| vscode | 3 | 2 | loadcap | 91.3 | 4 | 0 | 0 | 0 | 91.3 | 0 | 8.9 | 0.00 | 0.0 / 0.0 | 1449 | 0.0 / 0.0 | 1 | 300 |
-| vscode | 4 | 4 | loadcap | 166.8 | 4 | 0 | 0 | 0 | 166.8 | 0 | 8.6 | 0.00 | 0.0 / 0.0 | 1557 | 0.0 / 0.0 | 1 | 576 |
-| vscode | 1 | 4 | loadcap-default | 122.3 | 4 | 0 | 0 | 0 | 122.3 | 0 | 15.3 | 0.00 | 0.0 / 0.0 | 1876 | 0.2 / 0.2 | 2 | 445 |
-| vscode | 2 | 2 | loadcap-default | 101.1 | 2 | 2 | 2 | 0 | 177.1 | 2 | 15.3 | 0.00 | 0.0 / 0.0 | 80121 | 3.0 / 2.8 | 2 | 352 |
-| vscode | 3 | 4 | loadcap-default | 360.1 | 2 | 2 | 0 | 2 | never | 1 | 15.3 | 0.12 | 0.1 / 0.0 | 4766 | 0.2 / 0.2 | 2 | 182 |
-| vscode | 4 | 2 | loadcap-default | 172.3 | 4 | 0 | 0 | 0 | 172.3 | 0 | 15.4 | 1.40 | 1.6 / 0.7 | 134442 | 1.7 / 1.6 | 2 | 641 |
-| synthetic-17gb | 1 | 1 | solo | 22.2 | 1 | 0 | 0 | 0 | 22.2 | 0 | 4.1 | 0.00 | 0.0 / 0.0 | 78 | 0.0 / 0.0 | 1 | 43 |
-| synthetic-17gb | 2 | 1 | solo | 21.3 | 1 | 0 | 0 | 0 | 21.3 | 0 | 4.1 | 0.00 | 0.0 / 0.0 | 128 | 0.0 / 0.0 | 1 | 43 |
-| synthetic-17gb | 3 | 1 | solo | 21.3 | 1 | 0 | 0 | 0 | 21.3 | 0 | 4.1 | 0.00 | 0.0 / 0.0 | 77 | 0.0 / 0.0 | 1 | 43 |
-| synthetic-17gb | 4 | 1 | solo | 21.7 | 1 | 0 | 0 | 0 | 21.7 | 0 | 4.1 | 0.00 | 0.0 / 0.0 | 131 | 0.0 / 0.0 | 1 | 43 |
-| synthetic-17gb | 1 | 2 | at-once | 52.1 | 6 | 0 | 0 | 0 | 52.1 | 0 | 15.6 | 2.33 | 1.8 / 0.1 | 460905 | 19.1 / 15.4 | 6 | 171 |
-| synthetic-17gb | 2 | 4 | at-once | 41.0 | 6 | 0 | 0 | 0 | 41.0 | 0 | 15.6 | 2.28 | 2.2 / 0.0 | 345397 | 10.6 / 7.6 | 6 | 154 |
-| synthetic-17gb | 3 | 3 | at-once | 44.6 | 6 | 0 | 0 | 0 | 44.6 | 0 | 15.6 | 2.28 | 2.0 / 0.1 | 389385 | 13.8 / 7.0 | 6 | 174 |
-| synthetic-17gb | 4 | 3 | at-once | 63.8 | 6 | 0 | 0 | 0 | 63.8 | 0 | 15.6 | 3.00 | 1.4 / 1.4 | 1008351 | 25.8 / 20.7 | 6 | 191 |
-| synthetic-17gb | 1 | 3 | loadcap | 65.6 | 6 | 0 | 0 | 0 | 65.6 | 0 | 6.9 | 0.00 | 0.0 / 0.0 | 152 | 0.0 / 0.0 | 2 | 249 |
-| synthetic-17gb | 2 | 3 | loadcap | 65.5 | 6 | 0 | 0 | 0 | 65.5 | 0 | 6.9 | 0.00 | 0.0 / 0.0 | 103 | 0.0 / 0.0 | 2 | 248 |
-| synthetic-17gb | 3 | 2 | loadcap | 65.5 | 6 | 0 | 0 | 0 | 65.5 | 0 | 6.9 | 0.00 | 0.0 / 0.0 | 103 | 0.0 / 0.0 | 2 | 248 |
-| synthetic-17gb | 4 | 4 | loadcap | 66.1 | 6 | 0 | 0 | 0 | 66.1 | 0 | 6.8 | 0.00 | 0.0 / 0.0 | 276 | 0.0 / 0.0 | 2 | 251 |
-| synthetic-17gb | 1 | 4 | loadcap-default | 65.6 | 6 | 0 | 0 | 0 | 65.6 | 0 | 6.9 | 0.00 | 0.0 / 0.0 | 122 | 0.0 / 0.0 | 2 | 249 |
-| synthetic-17gb | 2 | 2 | loadcap-default | 65.5 | 6 | 0 | 0 | 0 | 65.5 | 0 | 6.9 | 0.00 | 0.0 / 0.0 | 103 | 0.0 / 0.0 | 2 | 248 |
-| synthetic-17gb | 3 | 4 | loadcap-default | 65.5 | 6 | 0 | 0 | 0 | 65.5 | 0 | 6.8 | 0.00 | 0.0 / 0.0 | 453 | 0.0 / 0.0 | 2 | 248 |
-| synthetic-17gb | 4 | 2 | loadcap-default | 66.1 | 6 | 0 | 0 | 0 | 66.1 | 0 | 6.9 | 0.00 | 0.0 / 0.0 | 103 | 0.0 / 0.0 | 2 | 253 |
-| synthetic-24gb | 1 | 1 | solo | 22.4 | 1 | 0 | 0 | 0 | 22.4 | 0 | 5.4 | 0.00 | 0.0 / 0.0 | 174 | 0.0 / 0.0 | 1 | 46 |
-| synthetic-24gb | 2 | 1 | solo | 22.0 | 1 | 0 | 0 | 0 | 22.0 | 0 | 5.3 | 0.00 | 0.0 / 0.0 | 79 | 0.0 / 0.0 | 1 | 44 |
-| synthetic-24gb | 3 | 1 | solo | 23.1 | 1 | 0 | 0 | 0 | 23.1 | 0 | 5.3 | 0.00 | 0.0 / 0.0 | 94 | 0.0 / 0.0 | 1 | 45 |
-| synthetic-24gb | 4 | 1 | solo | 22.1 | 1 | 0 | 0 | 0 | 22.1 | 0 | 5.3 | 0.00 | 0.0 / 0.0 | 152 | 0.0 / 0.0 | 1 | 44 |
-| synthetic-24gb | 1 | 2 | at-once | 77.6 | 4 | 2 | 2 | 0 | 100.2 | 1 | 15.6 | 3.00 | 2.5 / 1.1 | 1848743 | 44.0 / 42.4 | 6 | 184 |
-| synthetic-24gb | 2 | 4 | at-once | 39.3 | 4 | 2 | 2 | 0 | 61.4 | 1 | 15.6 | 3.00 | 1.7 / 0.0 | 204044 | 13.6 / 13.1 | 6 | 125 |
-| synthetic-24gb | 3 | 3 | at-once | 25.0 | 3 | 3 | 3 | 0 | 48.6 | 1 | 15.3 | 0.00 | 0.0 / 0.0 | 1786 | 0.1 / 0.1 | 6 | 99 |
-| synthetic-24gb | 4 | 3 | at-once | 38.9 | 4 | 2 | 2 | 0 | 60.9 | 1 | 15.6 | 2.86 | 1.9 / 0.0 | 193555 | 12.9 / 12.4 | 6 | 124 |
-| synthetic-24gb | 1 | 3 | loadcap | 70.8 | 6 | 0 | 0 | 0 | 70.8 | 0 | 9.3 | 0.00 | 0.0 / 0.0 | 139 | 0.0 / 0.0 | 2 | 258 |
-| synthetic-24gb | 2 | 3 | loadcap | 66.2 | 6 | 0 | 0 | 0 | 66.2 | 0 | 9.4 | 0.00 | 0.0 / 0.0 | 185 | 0.0 / 0.0 | 2 | 252 |
-| synthetic-24gb | 3 | 2 | loadcap | 71.2 | 6 | 0 | 0 | 0 | 71.2 | 0 | 9.4 | 0.00 | 0.0 / 0.0 | 108 | 0.0 / 0.0 | 2 | 258 |
-| synthetic-24gb | 4 | 4 | loadcap | 66.2 | 6 | 0 | 0 | 0 | 66.2 | 0 | 9.4 | 0.00 | 0.0 / 0.0 | 274 | 0.0 / 0.0 | 2 | 252 |
-| synthetic-24gb | 1 | 4 | loadcap-default | 71.4 | 6 | 0 | 0 | 0 | 71.4 | 0 | 9.3 | 0.00 | 0.0 / 0.0 | 245 | 0.0 / 0.0 | 3 | 260 |
-| synthetic-24gb | 2 | 2 | loadcap-default | 66.2 | 6 | 0 | 0 | 0 | 66.2 | 0 | 9.4 | 0.00 | 0.0 / 0.0 | 99 | 0.0 / 0.0 | 2 | 252 |
-| synthetic-24gb | 3 | 4 | loadcap-default | 71.2 | 6 | 0 | 0 | 0 | 71.2 | 0 | 9.3 | 0.00 | 0.0 / 0.0 | 183 | 0.0 / 0.0 | 2 | 258 |
-| synthetic-24gb | 4 | 2 | loadcap-default | 66.2 | 6 | 0 | 0 | 0 | 66.2 | 0 | 9.4 | 0.00 | 0.0 / 0.0 | 108 | 0.0 / 0.0 | 2 | 252 |
+`Place` is the position in the order. `PSI some / full` are seconds in which some or all tasks waited for memory. On the Mac, "Swap before" is what an earlier
+run had left, and the tiny command's times are before the jobs started, then median, slowest 5 % and worst while they ran.
 
 ## Reproduce it
 

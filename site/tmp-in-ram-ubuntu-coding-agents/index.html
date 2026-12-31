@@ -56,10 +56,11 @@
 <h1>/tmp is in RAM on Ubuntu 26.04, and coding agents fill it</h1>
 <div class="answer">
 <p>Files in <code>/tmp</code> now take memory, and closing programs does not free it. See whether that is your problem:</p>
-<div class="code"><pre tabindex="0"><code>findmnt /tmp      # "tmpfs" means: in RAM
-df -h /tmp        # how much is in it
-free -h           # it counts as "shared"
+<div class="code"><pre tabindex="0"><code>findmnt /tmp
+df -h /tmp
+free -h
 sudo du -xh --max-depth=2 /tmp | sort -h | tail -n 15</code></pre></div>
+<p>If the first line says <code>tmpfs</code>, <code>/tmp</code> is in RAM. The second shows how much is in it, which <code>free</code> counts as “shared”. The last lists the largest folders.</p>
 <p><strong>Do not restart yet: that empties <code>/tmp</code>.</strong> Agents often put worktrees there, so first <a href="#rescue">commit or copy your work</a>. Then <a href="#move">move temporary files to the disk</a>, or <a href="#mask">switch the RAM disk off</a>: <code>sudo systemctl mask tmp.mount</code> and a restart. If your terminal vanished, <a href="#oomd">read the log</a>.</p>
 </div>
 </div></div>
@@ -93,9 +94,9 @@ sudo du -xh --max-depth=2 /tmp | sort -h | tail -n 15</code></pre></div>
 <p>Stop the agents that use these folders. Then ask each of your repositories which of its worktrees are in <code>/tmp</code>:</p>
 <div class="code"><pre tabindex="0"><code>cd ~/projects/app
 git worktree list | grep '^/tmp/'</code></pre></div>
-<p><strong>If a commit is enough,</strong> make one. It is stored in the main repository, so it survives as long as that is not in <code>/tmp</code> itself. The last line also deletes ignored files such as <code>.env</code>, so copy those first:</p>
+<p><strong>If a commit is enough,</strong> make one. It is stored in the main repository, so it survives as long as that is not in <code>/tmp</code> itself. The last line also deletes ignored files such as <code>.env</code>, so copy those first. Leave out <code>git switch</code> if the worktree is on a branch already:</p>
 <div class="code"><pre tabindex="0"><code>cd /tmp/example
-git switch -c rescue-example   # only if it is on no branch
+git switch -c rescue-example
 git add -A
 git commit -m "Work in progress"
 cd ~/projects/app

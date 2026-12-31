@@ -1,2 +1,2 @@
-"""loadcap: a local compute governor for parallel AI coding agents and heavy dev builds."""
-__version__ = "0.5.1"
+"""loadcap: a local build queue for parallel coding agents."""
+__version__ = "0.6.0"

@@ -153,7 +153,7 @@ done</code></pre></div>
 
 <section class="with">
 <h2 id="where-loadcap-fits">Where loadcap fits</h2>
-<p><a href="/loadcap/">loadcap</a>, our open-source tool, does not free disk space or remove worktrees. It helps with what comes after: every cleaned worktree has to build from nothing, and several full builds at once can fill the memory. With loadcap, each waits until the cores and memory it asks for are free:</p>
+<p><a href="/loadcap/">loadcap</a>, our open-source tool, deletes nothing either, but <code>loadcap disk</code> lists the worktrees and build folders of projects where its jobs ran, with their size and how to clean them. It also helps with what comes after: every cleaned worktree has to build from nothing, and several full builds at once can fill the memory. With loadcap, each waits until the cores and memory it asks for are free:</p>
 <div class="code"><pre tabindex="0"><code>loadcap run --cpu 2 --ram 4 -- npm run build</code></pre></div>
 <p>If you rebuild one worktree at a time, you do not need it.</p>
 </section>

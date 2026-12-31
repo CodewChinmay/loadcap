@@ -2,7 +2,6 @@
 import asyncio
 import atexit
 import contextlib
-import hashlib
 import json
 import logging
 import math
@@ -20,11 +19,15 @@ from fastapi.staticfiles import StaticFiles
 
 from . import hwmon
 from . import own_command
-from . import sandbox_queue, sandbox_status
+from . import report
+from . import sandbox_server, sandbox_status
+from . import service
 from . import sleepwatch
 from . import sysmon
 from . import core as core_mod
+from .core import settings_table
 from .core import Core, ApiError, BASE, LOG_DIR, PORT, DB_PATH, ISOLATED, now
+from .core import nested
 from .db import DB
 
 LOG = logging.getLogger("loadcap")
@@ -86,6 +89,7 @@ async def lifespan(_app):
 
 app = FastAPI(title="loadcap coordinator", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 clients = set()
+_watched = {"event": None, "run": None}    # asyncio.Events: a dashboard connects, or a command starts
 # On the way out (see request_shutdown): the SSE streams end, and nothing is slowed for the fan limit any more.
 _stopping = {"v": False}
 _loop = {"v": None}                 # the event loop (set at startup), for what an exit signal has to run on it
@@ -175,9 +179,10 @@ for _exc in BAD_INPUT:
     app.add_exception_handler(_exc, lambda request, e: bad_input(request, e))
 
 
-async def body(request):
-    """The request body as JSON. More than 2 MB is refused with 413 (the rest is read and thrown
-    away, up to a limit, so the client gets the answer instead of a reset connection)."""
+async def body(request, nan=None):
+    """The request body as JSON; nan: what NaN and Infinity, which are not JSON, become (stored as null). More than 2 MB is
+    refused with 413 (the rest is read and thrown away, up to a limit, so the client gets the answer instead of a reset
+    connection)."""
     cl = request.headers.get("content-length", "")
     over = cl.isdigit() and int(cl) > MAX_BODY
     chunks, n = [], 0
@@ -196,15 +201,27 @@ async def body(request):
     if not raw.strip():
         return {}
     try:
-        b = json.loads(raw, parse_constant=lambda c: None)      # NaN/Infinity are not JSON: store null
-    except RecursionError:      # thousands of levels: the parser itself gives up (this used to be a 500)
+        b = json.loads(raw, parse_constant=lambda c: nan, parse_int=_whole)
+    except RecursionError:      # thousands of levels: the parser itself gives up
         raise ApiError(400, "JSON nested too deeply (more than %d levels)" % MAX_JSON_DEPTH)
     except ValueError:
         return raw.decode("utf-8", "replace").strip().strip('"')
     # (a body with fewer brackets than the limit cannot be nested deeper than it: most are not walked at all)
     if isinstance(b, (dict, list)) and raw.count(b"[") + raw.count(b"{") > MAX_JSON_DEPTH and too_deep(b):
         raise ApiError(400, "JSON nested too deeply (more than %d levels)" % MAX_JSON_DEPTH)
+    if b"\\ud" in raw or b"\\uD" in raw:
+        # half an emoji, from a text that JavaScript has cut: UTF-8 has no such character, so neither the database nor an answer
+        # could take it. It becomes "?", as in what `loadcap` sends (cli.api)
+        b = json.loads(json.dumps(b, ensure_ascii=False).encode("utf-8", "replace"))
     return b
+
+
+def _whole(digits):
+    """int(), but not for a number with thousands of digits: for 2 MB of them, Python before 3.9.14 works for minutes, and nothing
+    else is done meanwhile. Newer ones refuse it by themselves."""
+    if len(digits) > 4300:
+        raise ValueError("a number with %d digits" % len(digits))
+    return int(digits)
 
 
 def too_deep(o, limit=MAX_JSON_DEPTH):
@@ -235,7 +252,14 @@ async def health():
 
 @app.get("/state")
 async def state():
-    return await jthread(core.build_state)
+    free = core.free_view()             # (here and not in the thread: it measures the jobs)
+    return await jthread(lambda: dict(core.build_state(), free=free))
+
+
+@app.get("/line")
+async def line():
+    """What `loadcap status --line` shows: small, as prompts and status bars ask for it all the time."""
+    return await jthread(core.line_view)
 
 
 @app.get("/prometheus")
@@ -249,6 +273,8 @@ async def prometheus():
 async def stream(request: Request):
     q = asyncio.Queue(maxsize=4)
     clients.add(q)
+    if _watched["event"] is not None:
+        _watched["event"].set()
 
     async def gen():
         try:
@@ -283,6 +309,25 @@ def request_shutdown():
             loop.call_soon_threadsafe(_on_stopping)
         except RuntimeError:        # the loop is closed already
             pass
+
+
+_quit = {"v": None}                 # ends this process as an exit signal does (server.main sets it)
+
+
+def quit_if_gone():
+    """Somebody has deleted the loadcap home. Without its database every request fails, while the port looks taken: this
+    coordinator ends, and the next one (of the next `loadcap run`, or of launchd / systemd) starts with a new folder. -> does it?"""
+    if _quit["v"] is None or not db.gone():
+        return False
+    LOG.error("%s was deleted or replaced: this coordinator ends", DB_PATH)
+    if service.has_service():           # (launchd and systemd open the log there before they start the next one)
+        try:
+            service.make_home()
+            os.makedirs(LOG_DIR, exist_ok=True)
+        except OSError:
+            pass
+    _quit["v"]()
+    return True
 
 
 def _on_stopping():
@@ -327,7 +372,7 @@ async def r_sessions(request: Request):
 
 @app.get("/sessions")
 async def r_sessions_list():
-    return await jthread(lambda: core.build_state()["sessions"])
+    return await jthread(lambda: core.build_state(all_jobs=True)["sessions"])
 
 
 @app.post("/sessions/{sid}/heartbeat")
@@ -441,10 +486,10 @@ async def r_jobs(request: Request):
 
 
 @app.get("/jobs")
-async def r_jobs_list(state: str = None, before: float = None, limit: int = None):
-    if state is None and before is None and limit is None:
-        return await jthread(lambda: core.build_state()["jobs"])
-    return jresp(core.jobs_page(state, before, limit))     # history, paged (see Core.jobs_page)
+async def r_jobs_list(state: str = None, before: float = None, limit: int = None, before_id: str = None):
+    if state is None and before is None and limit is None and before_id is None:
+        return await jthread(lambda: core.build_state(all_jobs=True)["jobs"])
+    return jresp(core.jobs_page(state, before, limit, before_id))     # history, paged (see Core.jobs_page)
 
 
 @app.get("/jobs/{jid}")
@@ -489,7 +534,27 @@ async def r_state(jid: str, request: Request):
 
 @app.post("/jobs/{jid}/progress")
 async def r_progress(jid: str, request: Request):
-    return jresp(core.progress(jid, obj(await body(request))))
+    b = obj(await body(request))
+    r = core.progress(jid, b)
+    if b.get("self_pgid") and _watched["run"] is not None:
+        _watched["run"].set()
+    if b.get("self_pid") and jid not in core._limited and core.job(jid).get("max_cpu"):
+        limits_step()           # its command has just started: held to its limit at once
+        r = dict(r, **core.limit_answer(jid))
+    return jresp(r)
+
+
+@app.put("/jobs/{jid}/limits")
+async def r_limits(jid: str, request: Request):
+    b = await body(request)
+    r = core.limits_set(jid, await asyncio.to_thread(core.limits_check, jid, b))
+    limits_step()
+    return jresp(dict(r, **core.limit_answer(jid)))
+
+
+@app.post("/jobs/{jid}/memory-watch")
+async def r_memory_watch(jid: str, request: Request):
+    return jresp(core.ram_watch(jid, await body(request)))
 
 
 @app.get("/jobs/{jid}/control")
@@ -497,15 +562,15 @@ async def r_control(jid: str):
     return jresp(core.control(core.job(jid)))
 
 
-@app.post("/jobs/{jid}/stop-after-epoch")
-async def r_sae(jid: str):
-    return jresp(core.stop_after_epoch(jid))
-
-
+@app.post("/jobs/{jid}/stop-after-epoch")       # (its old name)
 @app.post("/jobs/{jid}/stop-after-save")
-async def r_sas(jid: str):
-    # "Stop after next save": pauses the job and frees its RAM right after its next checkpoint lands
+async def r_stop_after_save(jid: str):
     return jresp(core.stop_after_save(jid))
+
+
+@app.post("/jobs/{jid}/claim")
+async def r_claim(jid: str):
+    return jresp(core.claim(jid))
 
 
 @app.post("/jobs/{jid}/cancel")
@@ -514,27 +579,53 @@ async def r_cancel(jid: str):
 
 
 # --------------------------------------------------------------------------- leases
+async def disk_known(b):
+    """Before a lease is asked for, or asked about: lets the look at its volume end, which the scheduler doesn't wait for."""
+    while core.disk_looking(b):
+        await asyncio.sleep(0.01)
+    return b
+
+
+LEASE_CHECK_FIELDS = {"cpu_cores", "ram_gb", "gpu", "slots"}
+LEASE_FIELDS = LEASE_CHECK_FIELDS | {"session_id", "job_id", "backend", "vram_gb", "est_minutes", "disk_gb", "private", "guessed", "place", "agent"}
+
+
+def with_ignored(answer, sent, known):
+    """A misspelled size counts as 0, and such a lease is granted past every cap: the answer names what was not read."""
+    unknown = sorted(k for k in sent if k not in known)
+    return dict(answer, ignored=unknown) if unknown else answer
+
+
 @app.post("/leases")
 async def r_leases(request: Request):
-    return jresp(core.request_lease(obj(await body(request))))
+    b = obj(await body(request))
+    return jresp(with_ignored(core.request_lease(await disk_known(b)), b, LEASE_FIELDS))
 
 
 @app.get("/leases")
 async def r_leases_list():
-    rows = db.q("SELECT * FROM leases WHERE status IN ('granted','queued') ORDER BY created_at")
-    for l in rows:
-        l["waiting_since"] = l["created_at"] if l["status"] == "queued" else None
-    return jresp(core.explain_waits(rows))
+    return Response(core.leases_answer(lambda rows: jresp(rows).body), media_type="application/json")
 
 
 @app.get("/leases/check")
-async def r_leases_check(cpu_cores: str = None, ram_gb: str = None, gpu: str = None):
-    return jresp(core.check_lease({"cpu_cores": cpu_cores, "ram_gb": ram_gb, "gpu": gpu}))
+async def r_leases_check(request: Request):
+    b = dict(request.query_params)
+    return jresp(with_ignored(core.check_lease(await disk_known(b)), b, LEASE_CHECK_FIELDS))
+
+
+@app.get("/slots")
+async def r_slots():
+    return jresp(core.slots_view())
+
+
+@app.get("/leases/ahead")
+async def r_leases_ahead(cpu_cores: str = None, ram_gb: str = None, guessed: str = None):
+    return jresp(core.wait_ahead(await disk_known({"cpu_cores": cpu_cores, "ram_gb": ram_gb, "guessed": guessed == "1"})))
 
 
 @app.get("/sizes")
-async def r_sizes():
-    return jresp(core.learned_sizes())
+async def r_sizes(keys: str = None):
+    return jresp(core.learned_sizes() if keys is None else core.sizes_for(keys.split(",")))
 
 
 @app.delete("/sizes")
@@ -542,14 +633,29 @@ async def r_sizes_forget():
     return jresp(core.forget_sizes())
 
 
+@app.get("/report")
+async def r_report(days: int = 7, short: bool = False):
+    return await jthread(report.build, core, days, short)
+
+
+@app.get("/disk")
+async def r_disk():
+    return jresp(core.disk_view())
+
+
 @app.post("/leases/{lid}/leave")
 async def r_lease_leave(lid: str, request: Request):
     return jresp(core.leave_queue(lid, obj(await body(request))))
 
 
+@app.post("/leases/{lid}/nested")
+async def r_lease_nested(lid: str, request: Request):
+    return jresp(nested.join(core, lid, obj(await body(request))))
+
+
 @app.delete("/leases/{lid}")
 async def r_lease_del(lid: str):
-    return jresp(core.release_lease(lid))
+    return jresp(core.give_back_lease(lid))
 
 
 # --------------------------------------------------------------------------- records
@@ -595,7 +701,7 @@ async def r_panels(request: Request):
     return jresp(core.upsert_panel(obj(await body(request))))
 
 
-@app.delete("/panels/{pid}")
+@app.delete("/panels/{pid:path}")       # (an id can be loss/val)
 async def r_panel_del(pid: str):
     db.x("DELETE FROM panels WHERE panel_id=?", (pid,))
     core.changed()
@@ -605,12 +711,14 @@ async def r_panel_del(pid: str):
 @app.get("/settings")
 async def r_settings():
     # (for the agents' hook; about this installation, not a setting: never stored, published or taken from a PUT)
-    return jresp(dict(core.settings(), approx_command=own_command.approx_command()))
+    return jresp(dict(core.settings(), ram_total_gb=core.mac["ram_total_gb"], **own_command.for_the_hook()))
 
 
 @app.put("/settings")
 async def r_settings_put(request: Request):
-    return jresp(core.update_settings(await body(request)))
+    patch = await body(request, nan=float("nan"))        # (null means something for some settings: the default)
+    s, unknown = core.update_settings(patch), settings_table.ignored(patch)
+    return jresp(dict(s, ignored=unknown) if unknown else s)
 
 
 # --------------------------------------------------------------------------- sleep (watcher + test)
@@ -696,23 +804,6 @@ def site():
     return core.settings()["public_site_url"]
 
 
-PUBLISHER_EVENTS = ("Published snapshot to the public site", "Publishing failed")
-
-
-def snapshot_hash(snap):
-    """What auto-publish compares to decide whether anything changed. Left out: everything that moves
-    on an idle dashboard (timestamps of heartbeats and reports, free RAM and the other Mac numbers)
-    and the publisher's own activity lines, which used to make every publish look like a change."""
-    s = {k: v for k, v in snap.items() if k not in ("generated_at", "server", "mac", "rev")}
-    s["guard"] = {k: v for k, v in (snap.get("guard") or {}).items() if k in ("mode", "status", "headroom_gb")}
-    s["sessions"] = [{k: v for k, v in x.items() if k != "last_heartbeat"} for x in snap.get("sessions") or []]
-    s["jobs"] = [{k: v for k, v in x.items() if k != "last_progress_at"} for x in snap.get("jobs") or []]
-    s["cloud"] = {b: ({k: v for k, v in c.items() if k != "reported_at"} if c else None)
-                  for b, c in (snap.get("cloud") or {}).items()}
-    s["events"] = [e for e in snap.get("events") or [] if not str(e.get("msg") or "").startswith(PUBLISHER_EVENTS)]
-    return hashlib.sha256(dumps(s).encode()).hexdigest()
-
-
 _publish_lock = threading.Lock()    # one snapshot at a time, from building it to the relay's answer
 
 
@@ -726,7 +817,7 @@ def _next_rev(above=0):
     return rev
 
 
-def _publish_blocking(url, token, manual):
+def _publish_blocking(url, token):
     """Worker thread. The lock is held from before the snapshot is built until the relay has answered:
     snapshots reach the public site one at a time and in the order they were built, each with a higher
     revision than the one before (the relay refuses a lower one), so an older snapshot can never
@@ -734,9 +825,6 @@ def _publish_blocking(url, token, manual):
     p = core.publish
     with _publish_lock:
         snap = core.public_snapshot()
-        h = snapshot_hash(snap)
-        if not manual and h == p.get("last_hash"):
-            return {"ok": True, "skipped": "unchanged"}
         size = len(dumps(snap).encode())
         if size > MAX_SNAPSHOT_BYTES:
             res = {"ok": False, "status": 413,
@@ -761,27 +849,31 @@ def _publish_blocking(url, token, manual):
                     LOG.warning("publish: the public site holds revision %s, ours was %s; publishing again above it", theirs, rev)
                     rev = snap["rev"] = _next_rev(above=max(rev, theirs))
                     http_json("POST", url + "/api/snapshot", {"snapshot": snap, "rev": rev}, token)
-                p.update(last_at=now(), last_ok=True, last_error="", last_hash=h)
+                p.update(last_at=now(), last_ok=True, last_error="")
                 res = {"ok": True, "bytes": size, "rev": rev}
             except Exception as e:  # noqa
                 p.update(last_ok=False, last_error=relay_error(e))
                 res = {"ok": False, "error": p["last_error"], "status": 502}
         db.kv_set("publish_status", p)
-        core.event("%s" % PUBLISHER_EVENTS[0] if res["ok"] else "%s: %s" % (PUBLISHER_EVENTS[1], res["error"]),
-                   level="info" if res["ok"] else "warn", source="user" if manual else "agent")
+        core.event("Published snapshot to the public site" if res["ok"] else "Publishing failed: %s" % res["error"],
+                   level="info" if res["ok"] else "warn", source="user")
         return res
 
 
 def relay_error(e):
     """A 401 from the public site means the publish token was rotated: forget the cached one, so the
     new token is read from LOADCAP_RELAY_TOKEN / relay.token on the next request instead of 10 minutes later."""
+    why = ""
     if isinstance(e, urllib.error.HTTPError) and e.code == 401:
         _token_cache["v"] = None
-    return str(e)[:300]
+        why = "the relay refused the token: relay.token and the relay's PUBLISH_TOKEN must be the same"
+    elif isinstance(e, json.JSONDecodeError) or isinstance(e, urllib.error.HTTPError) and 300 <= e.code < 400:
+        why = "what answers at this address is not the relay, or a login page is in front of it"
+    return ("%s (%s)" % (why, e) if why else str(e))[:300]
 
 
-async def publish_now(manual=True):
-    """-> {ok: True, bytes, rev} | {ok: True, skipped} | {ok: False, error, status}. `status` is the HTTP
+async def publish_now():
+    """-> {ok: True, bytes, rev} | {ok: False, error, status}. `status` is the HTTP
     status POST /publish answers with. Built and sent in a worker thread, one publish at a time."""
     url, token = site(), await asyncio.to_thread(get_token)
     p = core.publish
@@ -789,12 +881,12 @@ async def publish_now(manual=True):
         p.update(last_ok=False, last_error="not configured: set the relay URL (public_site_url) and the relay token (see docs/relay.md)")
         core.changed()
         return {"ok": False, "error": p["last_error"], "status": 400}
-    return await asyncio.to_thread(_publish_blocking, url, token, manual)
+    return await asyncio.to_thread(_publish_blocking, url, token)
 
 
 @app.post("/publish")
 async def r_publish():
-    res = await publish_now(manual=True)
+    res = await publish_now()
     return jresp({k: v for k, v in res.items() if k != "status"}, res.get("status", 200))
 
 
@@ -988,42 +1080,63 @@ async def _apply_drained(jid, items):
 # --------------------------------------------------------------------------- background loops
 async def loop_fast():
     """Every 1 s while throttling/CPU-cap is active (else 2 s): sample Mac, run guard, throttle, schedule, push sys."""
-    last_wall, last_mono = time.time(), time.monotonic()
     n = 0
     while True:
         await asyncio.sleep(1.0 if core.throttle_active() else 2.0)
         try:
+            if quit_if_gone():
+                return
             wall, mono = time.time(), time.monotonic()
-            # macOS monotonic clock stops during sleep; the wall clock does not
-            if (wall - last_wall) - (mono - last_mono) > 20:
-                core.on_wake("clock gap of %ds" % (wall - last_wall))
-            last_wall, last_mono = wall, mono
+            core.clock_tick(wall, mono)
             core.check_awake()
             sample = await asyncio.to_thread(sysmon.sample)
             core.guard_tick(sample)
+            core.memory_tick(try_disk=n % 30 == 0)
             # the fan limit & CPU cap: refresh the peer throttler's list when active
             if peer_due(mono):
                 _peer["at"] = mono
                 await asyncio.to_thread(peer_refresh_blocking)
             heat_step()
+            await asyncio.to_thread(core.situation.look, core.settings()["limit_rules"])
             core.schedule()
+            core.use_tick()
             core.learn_tick()
+            core._leases_answer = None
             n += 1
             if n % 3 == 0:
                 core.check_jobs()
             if n % 5 == 0:
                 core.reap()
+                core.over_tick()
             if n % 30 == 0:
                 core.periodic_checks()
+            core.home_free = core.disk_free() if clients else None
             if clients:
-                broadcast("event: sys\ndata: %s\n\n" % dumps({"mac": core.mac_view(), "guard": core.guard,
-                                                                "heat": core.heat, "cpu_cap": core.cpu_cap, "ts": wall}))
+                broadcast("event: sys\ndata: %s\n\n" % dumps(dict(core.live_view(), mac=core.mac_view(), guard=core.guard, heat=core.heat, ts=wall)))
         except Exception:
             LOG.exception("fast loop")
 
 
-async def loop_broadcast():
+async def loop_killed():
+    """The place of a command that ended with its `loadcap run` goes to the next one within about a second."""
+    started = _watched["run"] = asyncio.Event()
     while True:
+        try:
+            if not core.killed_tick():       # also look once at startup for commands that are already running
+                started.clear()
+                await started.wait()
+                continue
+        except Exception:
+            LOG.exception("killed runs")
+        await asyncio.sleep(0.5)
+
+
+async def loop_broadcast():
+    seen = _watched["event"] = asyncio.Event()
+    while True:
+        if not clients:
+            seen.clear()
+            await seen.wait()
         await asyncio.sleep(0.25)
         if core.dirty and clients:
             core.dirty = False
@@ -1041,12 +1154,12 @@ RELAY_PUSH_RETRY_S = 5       # ...and how long to wait after a push that could n
 
 async def loop_relay():
     """A change a cloud job has to hear about (Pause, Resume, Cancel, the keep-warm time) goes to the
-    relay within half a second, whatever the slow loop is doing. It used to wait for the slow loop's
-    next round: 5 s, or as long as a drain round took (up to DRAIN_MAX_S and more on a slow network).
-    In that time the relay still handed out the old control doc: a notebook relaunched right after
-    Resume read "paused" and held (and, with a short keep-warm time, released its runtime again). Only
-    marked jobs are pushed here; the 'Mac seen' heartbeat and the 12 h refresh stay with the slow loop,
-    and so does trying again after a push that could not be made (no token, relay unreachable)."""
+    relay within half a second, whatever the slow loop is doing: its next round comes after 5 s, or
+    after a drain round (up to DRAIN_MAX_S and more on a slow network). A notebook relaunched right after
+    Resume would read "paused" from the old control doc until then, and hold (and, with a short keep-warm
+    time, release its runtime again). Only marked jobs are pushed here; the 'Mac seen' heartbeat and the
+    12 h refresh stay with the slow loop, and so does trying again after a push that could not be made (no
+    token, relay unreachable)."""
     while True:
         await asyncio.sleep(RELAY_PUSH_EVERY_S)
         if not core.relay_dirty or time.monotonic() - _relay.get("push_failed", -1e9) < RELAY_PUSH_RETRY_S:
@@ -1095,7 +1208,7 @@ def _kaggle_wanted(jid, gen=None):
 async def kaggle_repush(jid):
     """Re-push one Kaggle notebook. The job is read again right before the push and right after it:
     a pause or cancel that arrived in between wins, and a failed push never touches a job that is no
-    longer waiting for it (it used to turn a cancelled, finished job into needs_relaunch)."""
+    longer waiting for it (a cancelled, finished job would become needs_relaunch)."""
     j = _kaggle_wanted(jid)
     if jid in _kaggle_running or not j:
         return
@@ -1118,9 +1231,8 @@ async def kaggle_repush(jid):
             core._job_update(j, {"state": "needs_relaunch"}, "Kaggle re-push failed for '%s': %s" % (j["label"], msg), level="warn")
             core.release_job_leases(jid, "job stopped")
         else:
-            core.event("Kaggle notebook for '%s' re-pushed with its previous output attached; it reports the step "
-                       "it resumes from when it starts" % j["label"],
-                       session_id=j["session_id"], tab_id=j["tab_id"], private=bool(j["private"]), job_id=jid)
+            core.job_event(j, "Kaggle notebook for '%s' re-pushed with its previous output attached; it reports the step "
+                              "it resumes from when it starts" % j["label"])
     except Exception:
         LOG.exception("kaggle re-push of %s", jid)
 
@@ -1172,7 +1284,8 @@ def peer_due(mono):
     if not core_mod.ALLOW_PEER:
         return False
     since = mono - _peer["at"]
-    hot = core._heat["above"] is not None or bool(core.heat["level"]) or bool(core.cpu_cap["active"]) or core.cpu_cap["limit_pct"] > 0
+    hot = core._heat["above"] is not None or bool(core.heat["level"]) or core.cap_on() or \
+        bool(core._limited)
     return (core.peer_wanted and since > PEER_RETRY_S) or (hot and since > PEER_REFRESH_S)
 
 
@@ -1203,6 +1316,16 @@ def heat_step():
         except Exception:
             LOG.exception("fan limit: release")
         return False
+
+
+def limits_step():
+    """The CPU limits of single jobs, between two ticks."""
+    if _stopping["v"]:
+        return
+    try:
+        core.limits_tick()
+    except Exception:
+        LOG.exception("job limits")     # (the next tick tries again)
 
 
 def _throttle_run():
@@ -1277,6 +1400,7 @@ async def loop_fanwatch():
 
 async def shutdown():
     heat_stop()
+    db.back_to_disk()
     sandbox_status.remove(core_mod.SANDBOX_DIR)
 
 
@@ -1294,17 +1418,34 @@ async def startup():
     core.ram_now = sysmon.ram
     core.heat_live = True       # the real thing: keep a watchdog for whatever the fan limit slows
     _loop["v"] = asyncio.get_running_loop()
-    for coro in (loop_fast(), loop_broadcast(), loop_slow(), loop_relay(), loop_sleepwatch(), loop_fanwatch()):
+    for coro in (loop_fast(), loop_killed(), loop_broadcast(), loop_slow(), loop_relay(), loop_sleepwatch(), loop_fanwatch()):
         asyncio.ensure_future(coro)
     if core_mod.SANDBOX_QUEUE:
-        asyncio.ensure_future(sandbox_queue.serve(core, core_mod.SANDBOX_DIR))
+        asyncio.ensure_future(sandbox_server.serve(core, core_mod.SANDBOX_DIR))
     else:
         sandbox_status.remove(core_mod.SANDBOX_DIR)
 
 
 # --------------------------------------------------------------------------- website
+class Dashboard(StaticFiles):
+    def file_response(self, *args, **kwargs):
+        # The browser asks each time whether the page is still the same: else it shows the old version for days after an upgrade
+        r = super().file_response(*args, **kwargs)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+    async def __call__(self, scope, receive, send):
+        if os.path.isdir(WEB_DIST):
+            return await super().__call__(scope, receive, send)
+        # `brew upgrade` deletes the folder of the old version while its coordinator goes on
+        await HTMLResponse("<body style='background:#0b0d10;color:#ddd;font-family:sans-serif'><h1>loadcap was upgraded</h1>"
+                           "<p>The old version still runs, but its dashboard is gone. Run <code>loadcap doctor</code> in a terminal: "
+                           "it says how to restart loadcap. Then load this page again.</p></body>",
+                           status_code=404)(scope, receive, send)
+
+
 if os.path.isdir(WEB_DIST):
-    app.mount("/", StaticFiles(directory=WEB_DIST, html=True), name="web")
+    app.mount("/", Dashboard(directory=WEB_DIST, html=True), name="web")
 else:
     @app.get("/")
     async def placeholder():

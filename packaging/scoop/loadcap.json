@@ -1,6 +1,6 @@
 {
     "version": "__VERSION__",
-    "description": "Local compute governor for parallel AI coding agents and heavy dev builds",
+    "description": "Local build queue for parallel coding agents",
     "homepage": "https://github.com/Ibrahem-al/loadcap",
     "license": "Apache-2.0",
     "notes": [

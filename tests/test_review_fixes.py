@@ -73,6 +73,21 @@ import loadcap.core as core_mod  # noqa: E402
 from loadcap.core import Core, ApiError  # noqa: E402
 from loadcap.db import DB  # noqa: E402
 
+
+def _guard_target(core):
+    """(job id, when it was asked) for the job the guard's current trip waits for, or None."""
+    r = core._stops.get(core._target)
+    return (core._target, r["asked_at"]) if r else None
+
+
+def _set_guard_target(core, v):
+    core._target = v[0] if v else None
+    if v and v[0] in core._stops:
+        core._stops[v[0]]["asked_at"] = v[1]
+
+
+Core._guard_target = property(_guard_target, _set_guard_target)
+
 # the two signal gates, and the module of the core package each one lives in
 GATE_FILES = {"_signal_job": os.path.join("core", "guard.py"), "_throttle_signal": os.path.join("core", "throttle.py")}
 
@@ -88,8 +103,8 @@ def _coordinator_sources(src_dir):
 
 # modules of the loadcap package that run in the user's or agent's own process, not in the coordinator:
 # the "signals only from the gates" invariant is about the coordinator
-CLIENT_SIDE = {"cli.py", "client.py", "selftest.py", "service.py", "install.py", "agents.py", "external_cap.py", "check.py",
-               "__main__.py", "awake.py", "run_retry.py", "run_memory.py", "job_memory.py", "system.py", "windows.py"}
+CLIENT_SIDE = {"cli.py", "client.py", "selftest.py", "service.py", "install.py", "agents.py", "external_cap.py", "check.py", "run_cmd.py",
+               "__main__.py", "awake.py", "run_retry.py", "run_memory.py", "job_memory.py", "run_guard.py", "system.py", "windows.py"}
 NEW_CODE = hasattr(core_mod, "ISOLATED")      # False for a pre-fix copy: then nothing may be started
 U = "http://127.0.0.1:%d" % PORT
 _n = [0]
@@ -1408,7 +1423,7 @@ def test_17_publish_errors_token_rotation_and_size_limit():
     r = _Relay(a)
     old_cache = dict(a._token_cache)
     try:
-        ok = _run(a.publish_now(manual=True))
+        ok = _run(a.publish_now())
         assert ok["ok"] is True and len([x for x in r.sent if "snapshot" in x["payload"]]) == 1, ok
         # the relay rejects the token (it was rotated): the cached one is dropped at once
         a._token_cache.update(v="OLD-TOKEN", t=time.time())
@@ -1416,7 +1431,7 @@ def test_17_publish_errors_token_rotation_and_size_limit():
         def unauthorized(method, url, payload=None, token=None, timeout=20):
             raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, None)
         a.http_json = unauthorized
-        res = _run(a.publish_now(manual=True))
+        res = _run(a.publish_now())
         assert res["ok"] is False and res.get("status", 200) >= 400, res
         assert a._token_cache["v"] is None, "the rejected publish token stays cached for 10 minutes"
         # an oversized snapshot is refused before anything is sent
@@ -1425,7 +1440,7 @@ def test_17_publish_errors_token_rotation_and_size_limit():
         for k in range(6):          # six panels of about 0.9 MB each
             a.core.upsert_panel({"panel_id": "huge%d" % k, "title": "t", "kind": "table",
                                  "spec": {"columns": ["c"], "rows": [["row %d %s" % (i, "ab cd " * 150)] for i in range(1000)]}})
-        res = _run(a.publish_now(manual=True))
+        res = _run(a.publish_now())
         assert res["ok"] is False and "4 MB" in res["error"] and len(r.sent) == n, (res, len(r.sent) - n)
         assert res.get("status") == 413
     finally:
@@ -1499,7 +1514,7 @@ def test_18_state_and_snapshot_are_built_off_the_event_loop():
             return await make()
         finally:
             others.cancel()
-    a.core.build_state, a.core.public_snapshot = lambda: building(real_state), lambda state=None: building({"ok": True})
+    a.core.build_state, a.core.public_snapshot = lambda all_jobs=False: building(real_state), lambda state=None: building({"ok": True})
     try:
         for route in (a.state, a.r_preview, a.r_sessions_list, a.r_tabs_list, a.r_jobs_list):
             resp = _run(while_it_is_built(route))
@@ -1524,36 +1539,9 @@ def test_19_mac_awake_heals_itself():
     assert c.mac_awake and c.job(jid)["state"] == "running", "mac_awake stayed false (%s, %s)" % (c.mac_awake, c.job(jid)["state"])
 
 
-def test_19_auto_publish_hash_ignores_volatile_fields():
-    a = app_mod()
-    c = a.core
-    r = _Relay(a)
-    sid = c.register_session({"name": "hash-session"})["session_id"]
-    jid = c.create_job({"session_id": sid, "backend": "mac", "label": "hash-job"})["job_id"]
-    old_publish = dict(c.publish)
-    snaps = lambda: len([x for x in r.sent if "snapshot" in (x["payload"] or {})])  # noqa
-    c.guard_tick(sample(avail=20.0))        # the same (synthetic) machine for both publishes: its size sets the headroom
-    try:
-        first = _run(a.publish_now(manual=False))
-        assert first.get("ok") and snaps() == 1, first
-        c.heartbeat(sid, {})                                    # heartbeat time
-        c.guard_tick(sample(avail=20.0 + (time.time() % 1)))     # free RAM
-        second = _run(a.publish_now(manual=False))                # ...and the "Published" event of the first one
-        assert second.get("skipped") == "unchanged" and snaps() == 1, "auto-publish re-published an idle dashboard: %s" % second
-        c.progress(jid, {"step": 5})
-        third = _run(a.publish_now(manual=False))
-        assert third.get("ok") and not third.get("skipped") and snaps() == 2, third
-    finally:
-        c.publish.clear()
-        c.publish.update(old_publish)
-        c.cancel(jid)
-        c.end_session(sid)
-        r.close()
-
-
 # ============================================================================ items 25-29: the user's decisions
 CLIENT = os.path.join(CODE, "loadcap")
-PLAIN = "import time; print('ready', flush=True); time.sleep(300)"
+PLAIN = "import time; print('ready', flush=True); time.sleep(3600)"       # (_reap_kids ends it. On a very busy machine a test can take over 5 minutes)
 
 
 def _crash(p):
@@ -1567,7 +1555,7 @@ def _crash(p):
     except OSError:
         pass
     p.wait(timeout=5)
-    _until(lambda: core_mod.group_members(p.pid) == [], "the crashed group to be gone", 5)
+    _until(lambda: core_mod.group_members(p.pid) == [], "the crashed group to be gone")
 
 
 STUBBORN = ("import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); "
@@ -1753,7 +1741,7 @@ def test_25_guard_force_stops_a_job_that_ignores_the_save_request():
         assert len(f) == 1 and f[0].startswith("Guard force-stopped 'deaf' (no response to the save request)"), \
             "no force-stop after the grace period: %s" % f
         assert "SIGTERM" in f[0] and "force-stopped" in c.guard["last_action"]
-        assert p.wait(timeout=5) == -signal.SIGTERM
+        assert p.wait(timeout=20) == -signal.SIGTERM      # 5 s were too few once on a busy CI machine
         # item 30: this pid is what client.py reported about itself, so it alone is signalled, never its
         # group (the group is signalled only when the coordinator started it: see the test_30 tests)
         time.sleep(0.3)
@@ -1902,7 +1890,9 @@ def _ckpt_steps(d):
     return sorted(int(f[5:-3]) for f in os.listdir(d) if f.startswith("ckpt-") and f.endswith(".pt")) if os.path.isdir(d) else []
 
 
-def _until(pred, what, timeout=20):
+def _until(pred, what, timeout=60):
+    """(Only a failure waits that long. A shorter limit fails on a very busy machine, where a new process can take
+    10 s and more to get going.)"""
     t0 = time.time()
     while time.time() - t0 < timeout:
         v = pred()
@@ -1963,7 +1953,7 @@ def test_25_client_sigterm_saves_and_exits_cleanly():
         time.sleep(0.6)
         assert p.poll() is None, "the first SIGTERM is meant to wait for the next step"
         p.send_signal(signal.SIGTERM)
-        assert p.wait(timeout=5) == -signal.SIGTERM
+        assert p.wait(timeout=20) == -signal.SIGTERM      # 5 s were too few once on a busy CI machine
     finally:
         _reap_kids()
 
@@ -2686,7 +2676,8 @@ def test_30_signals_are_sent_from_one_place_only():
                 found.append((name, inside[-1] if inside else "<module>", n.func.attr))
     gates = ("_signal_job",) if not hasattr(Core, "heat_tick") else ("_signal_job", "_throttle_signal")
     assert found and all(GATE_FILES.get(f[1]) == f[0] for f in found), "signals sent outside the gates %s: %s" % (gates, found)
-    assert sorted(f[2] for f in found) == sorted(["kill", "killpg"] * len(gates)), found
+    # (_signal_job has two "kill": client.py's own process, and what a job's group has started in other groups)
+    assert sorted(f[2] for f in found) == sorted(["kill", "killpg"] * len(gates) + ["kill"]), found
     core_src = "\n".join(open(os.path.join(src_dir, n)).read() for n in _coordinator_sources(src_dir) if n.startswith("core"))
     assert core_src.count("self._signal_job(") == 2, "only the SIGTERM and the SIGKILL of a stop request go through the gate"
     if len(gates) == 2:
@@ -2950,7 +2941,7 @@ def test_33_public_series_are_built_in_one_read_transaction_from_eligible_rows()
     for i in range(5):
         c.insert_metric({"run": "r1", "name": "acc", "step": i, "value": i, "tab_id": tid})
         c.insert_metric({"run": "r2", "name": "acc", "step": i, "value": i})
-    state = c.build_state()
+    c.build_state()                                     # the local cache holds both series
     seen, orig = [], c._series
 
     def series(db, run, name, where=""):
@@ -2961,7 +2952,7 @@ def test_33_public_series_are_built_in_one_read_transaction_from_eligible_rows()
         seen.append((run, name, where, db.conn.in_transaction))
         return orig(db, run, name, where)
     c._series = series
-    m = c.public_snapshot(state)["metrics"]
+    m = c.public_snapshot()["metrics"]
     c._series = orig
     assert {s[:2] for s in seen} == {("r1", "acc"), ("r2", "acc")}, "a public series was copied from the local cache: %s" % seen
     assert all(core_mod.PUBLIC_ROW in s[2] and s[3] for s in seen), "not built from eligible rows in one read transaction: %s" % seen
@@ -3433,11 +3424,11 @@ def test_37_publishes_are_serialized_from_build_to_send():
     tid = c.create_tab({"title": "TAB-DELETED-BEFORE-THE-SECOND-PUBLISH"})["tab_id"]
 
     async def main():
-        t1 = asyncio.ensure_future(a.publish_now(manual=True))
+        t1 = asyncio.ensure_future(a.publish_now())
         await _reached(entered)                   # the first one is built and on its way
         a.db.x("DELETE FROM tabs WHERE id=?", (tid,))   # the tab is deleted...
         c.changed()
-        t2 = asyncio.ensure_future(a.publish_now(manual=False))   # ...and the next publish (auto, or the button again) starts
+        t2 = asyncio.ensure_future(a.publish_now())   # ...and the button is pressed again
         await asyncio.sleep(0.4)                        # (time enough to overtake the first, if it could)
         release.set()
         return await t1, await t2
@@ -3468,7 +3459,7 @@ def test_37_every_snapshot_carries_a_growing_revision():
     try:
         revs = []
         for _ in range(3):
-            res = _run(a.publish_now(manual=True))
+            res = _run(a.publish_now())
             assert res["ok"], res
             p = _snapshots(r)[-1]["payload"]
             assert isinstance(p.get("rev"), int) and p["rev"] == p["snapshot"]["rev"] == res["rev"], "no revision sent: %s" % sorted(p)
@@ -3476,11 +3467,7 @@ def test_37_every_snapshot_carries_a_growing_revision():
         assert revs[0] < revs[1] < revs[2], revs
         assert a.db.kv_get("publish_rev") == revs[2], "the revision is not stored: a restart would start again"
         a.db.kv_set("publish_rev", revs[2] + 10 ** 9)           # e.g. the clock was set back: still never lower
-        assert _run(a.publish_now(manual=True))["rev"] == revs[2] + 10 ** 9 + 1
-        # the revision is not part of what auto-publish compares
-        s1, s2 = c.public_snapshot(), c.public_snapshot()
-        s1["rev"], s2["rev"] = 1, 2
-        assert a.snapshot_hash(s1) == a.snapshot_hash(s2)
+        assert _run(a.publish_now())["rev"] == revs[2] + 10 ** 9 + 1
         # control pushes are not snapshots: no revision
         jid = c.create_job({"backend": "colab", "label": "rev-ctl"})["job_id"]
         _run(a.relay_push())
@@ -3497,7 +3484,7 @@ def test_37_every_snapshot_carries_a_growing_revision():
                     {"error": "stale snapshot", "rev": payload["rev"] + 5000}).encode()))
             return {}
         a.http_json = stale_once
-        res = _run(a.publish_now(manual=True))
+        res = _run(a.publish_now())
         assert res["ok"] and len(calls) == 2 and calls[1] == calls[0] + 5001 == res["rev"], (res, calls)
         assert a.db.kv_get("publish_rev") == calls[1]
         # ...but only once: a second refusal is a failed publish, said as such
@@ -3507,7 +3494,7 @@ def test_37_every_snapshot_carries_a_growing_revision():
             calls.append(payload.get("rev"))
             raise urllib.error.HTTPError(url, 409, "Conflict", {}, io.BytesIO(b'{"error": "stale snapshot", "rev": 7}'))
         a.http_json = always_stale
-        res = _run(a.publish_now(manual=True))
+        res = _run(a.publish_now())
         assert res["ok"] is False and res["status"] == 502 and len(calls) == 2, (res, calls)
     finally:
         c.publish.clear()
@@ -4550,14 +4537,14 @@ def test_47_a_granted_lease_keeps_its_unallocated_ram():
         assert rss is not None and 0 < rss < 1, "RSS of the job's process: %r" % rss
         assert 11 < c._promised_gb(c.db.one("SELECT * FROM leases WHERE id=?", (a,))) < 12
         assert ask(c, sid)["status"] == "queued", "an unallocated lease stopped counting because its job has a pid"
-        c._rss[jid] = (time.time(), 11.5)                        # it has allocated 11.5 of its 12 GB; the Mac shows 12.5 free
+        c._rss[jid] = (time.time(), 11.5, {}, 5)                        # it has allocated 11.5 of its 12 GB; the Mac shows 12.5 free
         c.guard_tick(sample(avail=12.5))
         c.schedule()
         assert not c.db.q("SELECT id FROM leases WHERE status='granted' AND id != ?", (a,)), "12.5 - 0.5 - 12 < 8"
         c.guard_tick(sample(avail=20.6))
         c.schedule()
         assert len(c.db.q("SELECT id FROM leases WHERE status='granted'")) == 2, "20.6 - 0.5 - 12 >= 8: it fits"
-        c._rss[jid] = (time.time(), 30.0)                        # more than it asked for: no negative promise
+        c._rss[jid] = (time.time(), 30.0, {}, 5)                        # more than it asked for: no negative promise
         assert c._promised_gb(c.db.one("SELECT * FROM leases WHERE id=?", (a,))) == 0
     finally:
         _reap_kids()
@@ -4574,13 +4561,16 @@ def test_55_public_queue_reason_is_worked_out_from_publishable_inputs():
     second = c.request_lease({"session_id": pub, "backend": "kaggle", "gpu": True, "est_minutes": 600})
     assert "0.2 h left" in first["reason"]
     stored = c.db.one("SELECT reason FROM leases WHERE id=?", (second["lease_id"],))["reason"]
-    c.db.update("leases", "id", second["lease_id"], {"reason": first["reason"]})   # (an older reason kept by a lease that is not first in line)
     c.set_capacity({"session_id": pub, "backend": "kaggle", "weekly_quota_left_h": 0.5})          # ...is replaced by a public one
     c.schedule()
+    c.db.update("leases", "id", second["lease_id"], {"reason": first["reason"]})   # (stored before that, and not looked at since)
     q = {x["id"]: x["reason"] for x in c.public_snapshot()["queue"]}
     assert "0.2" not in json.dumps(q), "a reason worked out from the earlier private report is published: %s (stored: %r)" % (q, stored)
     assert "0.5 h left" in q[first["lease_id"]] and q[second["lease_id"]] == "waiting behind an earlier request", q
-    assert "0.2 h left" in c.db.one("SELECT reason FROM leases WHERE id=?", (second["lease_id"],))["reason"], "the local reason changed"
+    local = lambda: c.db.one("SELECT reason FROM leases WHERE id=?", (second["lease_id"],))["reason"]       # noqa: E731
+    assert "0.2 h left" in local(), "the local reason changed"
+    c.schedule()
+    assert local() == "waiting", "a lease that is not first in line kept an older reason"
     # held back by something the snapshot does not show (a private lease has the Mac's GPU): no detail
     c = mk()
     c.guard_tick(sample())
@@ -4653,7 +4643,7 @@ def test_52_timed_auto_publish_is_gone():
     assert "publish" not in inspect.getsource(a.loop_slow).split('"""')[2], "the slow loop still publishes"
     src = inspect.getsource(a)
     callers = [l.strip() for l in src.splitlines() if "publish_now(" in l and not l.strip().startswith(("async def", "#"))]
-    assert callers == ["res = await publish_now(manual=True)"], callers
+    assert callers == ["res = await publish_now()"], callers
     sent = []
     old = (a.http_json, a.get_token, a.asyncio.sleep, a.relay_push, a.relay_drain, a.kaggle_dispatch)
 
@@ -5292,9 +5282,9 @@ def test_70_a_user_pause_of_a_job_whose_session_is_quiet_completes_at_once():
 # ---------------------------------------------------------------------------- item 80: fan limit and caps
 class _Heat(object):
     """For the fan limit tests: taskpolicy calls (subprocess.run) and signals (os.kill / os.killpg) are
-    recorded and nothing is run or sent. Off macOS, where a process's priority cannot be read
-    (proc_backgrounded answers None, so the coordinator leaves priorities alone), every process reads as
-    not backgrounded, so that the same decisions are made and recorded as on a Mac."""
+    recorded and nothing is run or sent. Every process reads as not at background priority: what these tests
+    start inherits that from them, and on a busy Mac a job queue may have put them there (the coordinator then
+    leaves the priority alone, rightly). Off macOS it can't be read at all. (Really read: unit/test_background_priority.py.)"""
     scan = True
 
     def __init__(self, scan=True):
@@ -5307,8 +5297,7 @@ class _Heat(object):
         self.run, self.old = Recorder(), core_mod.subprocess.run
         core_mod.subprocess.run = self.run
         self.old_bg = core_mod.proc_backgrounded
-        if sys.platform != "darwin":
-            core_mod.proc_backgrounded = lambda pid: False
+        core_mod.proc_backgrounded = lambda pid: False
         # test_108 simulates hours of ticks, and each would search the whole process table of this machine for what the
         # jobs have started. (That search: test_fast_throttle.py, unit/test_background_priority.py and the other tests here.)
         _Heat.scan = self.scan_
@@ -5383,12 +5372,12 @@ def test_80_settings_for_the_fan_limit_and_the_caps_are_validated():
     s = c.settings()
     assert (s["max_cpu_cores"], s["max_ram_gb"], s["max_mac_jobs"], s["mac_gpu_slots"]) == (6, 20.5, 1, 0), s
     assert Core(c.db).settings()["max_mac_jobs"] == 1 and Core(c.db).fan_limit_rpm() == 2600      # stored
-    # custom needs a valid RPM of its own
+    # a stored RPM that makes no sense counts as the default, so custom has one to go by
     c2 = mk()
     c2.db.x("INSERT OR REPLACE INTO settings (key, value) VALUES ('fan_max_rpm', '0')")
     c2._settings = None
-    raises(400, c2.update_settings, {"fan_limit": "custom"})
-    assert c2.settings()["fan_limit"] == "full"
+    c2.update_settings({"fan_limit": "custom"})
+    assert c2.fan_limit_rpm() == 3000
     # sessions see the caps (to size what they ask for) and the heat status with every heartbeat
     sid = c.register_session({"name": "s"})["session_id"]
     hb = c.heartbeat(sid, {})
@@ -5458,7 +5447,7 @@ def test_80_over_the_limit_slows_jobs_level_by_level():
                 del h.calls[:]
                 assert c.throttle_cycle(sleep=slept.append) is True
                 assert h.calls == [("kill", p.pid, stop), ("kill", p.pid, cont)], "only that process, stopped and continued: %s" % h.calls
-                assert len(slept) == 2 and abs(slept[0] - 2.0 * (1 - duty)) < 1e-6 and abs(slept[1] - 2.0 * duty) < 1e-6, slept
+                assert len(slept) == 2 and abs(slept[0] - 0.6 * (1 - duty)) < 1e-6 and abs(slept[1] - 0.6 * duty) < 1e-6, slept
             t = time.time()
             t = _fan_time(c, 3400, t, 120)                       # under the limit: nothing
             assert c.heat["status"] == "ok" and c.heat["level"] == 0 and not h.policy() and not ev()
@@ -5749,7 +5738,7 @@ def test_80_nothing_is_left_stopped():
             assert c.heat["level"] == 3 and c.throttle_plan, c.heat
             seen = []
             status = lambda: psutil.Process(p.pid).status()      # noqa
-            wait_for = lambda want: _until(lambda: status() == want or None, "the process to be %s" % want, 5)  # noqa
+            wait_for = lambda want: _until(lambda: status() == want or None, "the process to be %s" % want)  # noqa
 
             def look(s):
                 if not seen:
@@ -5757,7 +5746,7 @@ def test_80_nothing_is_left_stopped():
                 seen.append(status())
             assert c.throttle_cycle(sleep=look) is True
             assert seen[0] == psutil.STATUS_STOPPED, seen
-            _until(lambda: status() != psutil.STATUS_STOPPED or None, "the process to run again", 5)
+            _until(lambda: status() != psutil.STATUS_STOPPED or None, "the process to run again")
 
             def fail(s):
                 wait_for(psutil.STATUS_STOPPED)
@@ -5766,7 +5755,7 @@ def test_80_nothing_is_left_stopped():
                 c.throttle_cycle(sleep=fail)
             except RuntimeError:
                 pass
-            _until(lambda: status() != psutil.STATUS_STOPPED or None, "the process to run again after a failed slice", 5)
+            _until(lambda: status() != psutil.STATUS_STOPPED or None, "the process to run again after a failed slice")
             c.heat_shutdown()
             assert status() != psutil.STATUS_STOPPED and not c._throttled
         finally:
@@ -5997,23 +5986,23 @@ def test_80_a_watchdog_continues_what_was_stopped_if_the_coordinator_dies():
         # (item 140, changed on purpose: a watchdog continues only what is marked as stopped by a slice)
         wd = c._watchdog_spawn([("pid", p.pid, ident(p))], [], stopped=[("pid", p.pid)])
         os.kill(p.pid, signal.SIGSTOP)                           # this test's own child
-        _until(lambda: status(p) == psutil.STATUS_STOPPED or None, "the child to stop", 5)
+        _until(lambda: status(p) == psutil.STATUS_STOPPED or None, "the child to stop")
         wd.stdin.close()
-        wd.wait(timeout=10)
-        _until(lambda: status(p) != psutil.STATUS_STOPPED or None, "the watchdog to continue the stopped process", 5)
+        wd.wait(timeout=60)
+        _until(lambda: status(p) != psutil.STATUS_STOPPED or None, "the watchdog to continue the stopped process")
         # retired in the ordinary way, it does nothing
         wd = c._watchdog_spawn([("group", os.getpgid(q.pid), ident(q))], [])
         os.kill(q.pid, signal.SIGSTOP)
-        _until(lambda: status(q) == psutil.STATUS_STOPPED or None, "the child to stop", 5)
+        _until(lambda: status(q) == psutil.STATUS_STOPPED or None, "the child to stop")
         c._watchdog_retire(wd)
-        assert wd.poll() == 0
+        assert wd.wait(timeout=60) == 0                          # (_watchdog_retire itself waits 5 s at most)
         time.sleep(0.3)
         assert status(q) == psutil.STATUS_STOPPED, "a retired watchdog fired"
         # a group is continued as a group
         wd = c._watchdog_spawn([("group", os.getpgid(q.pid), ident(q))], [], stopped=[("group", os.getpgid(q.pid))])
         wd.stdin.close()
-        wd.wait(timeout=10)
-        _until(lambda: status(q) != psutil.STATUS_STOPPED or None, "the watchdog to continue the stopped group", 5)
+        wd.wait(timeout=60)
+        _until(lambda: status(q) != psutil.STATUS_STOPPED or None, "the watchdog to continue the stopped group")
         # the coordinator keeps one for exactly what it is slowing, and none otherwise
         with _Heat() as h:
             c, sid = _heat_core("quiet")
@@ -6027,7 +6016,7 @@ def test_80_a_watchdog_continues_what_was_stopped_if_the_coordinator_dies():
             wd = c._wd
             assert wd is not None and wd.poll() is None and c._wd_sig == ((("pid", p.pid, ident(p)),), (), ((p.pid, ident(p)),), ()), c._wd_sig
             c.heat_shutdown()
-            assert c._wd is None and wd.poll() == 0, "the watchdog was not retired"
+            assert c._wd is None and wd.wait(timeout=60) == 0, "the watchdog was not retired"
     finally:
         for x in (p, q):
             try:
@@ -6762,9 +6751,9 @@ def test_80_the_slices_run_in_a_thread_of_their_own_and_end_with_everything_cont
         assert t is not None and t.is_alive() and t.daemon
         a.throttle_kick()
         assert a._throttler["thread"] is t, "a second thread for the same plan"
-        _until(lambda: status() == psutil.STATUS_STOPPED or None, "the process to be stopped in a slice", 5)
-        _until(lambda: status() != psutil.STATUS_STOPPED or None, "the process to be continued", 5)
-        _until(lambda: status() == psutil.STATUS_STOPPED or None, "the next slice", 5)
+        _until(lambda: status() == psutil.STATUS_STOPPED or None, "the process to be stopped in a slice")
+        _until(lambda: status() != psutil.STATUS_STOPPED or None, "the process to be continued")
+        _until(lambda: status() == psutil.STATUS_STOPPED or None, "the next slice")
         a.heat_stop()                                            # in the middle of a slice
         assert not t.is_alive(), "the thread outlives the shutdown"
         assert status() != psutil.STATUS_STOPPED, "left stopped at shutdown"
@@ -7709,7 +7698,7 @@ def test_104_the_plan_is_enabled_only_with_a_watchdog_that_knows_each_process():
             assert c.throttle_plan is None, "sliced without a watchdog for what is in the plan: %s" % (c.throttle_plan,)
             c._watchdog_spawn = real_spawn
             c.heat_tick(t + 3)
-            assert c._wd is not wd1 and wd1.poll() == 0 and c._wd.poll() is None and len(c.throttle_plan[1]) == 2
+            assert c._wd is not wd1 and wd1.wait(timeout=60) == 0 and c._wd.poll() is None and len(c.throttle_plan[1]) == 2
             c.heat_shutdown()
             assert c._wd is None
         # it knows a process by pid and start time: a pid that belongs to another process now is not touched
@@ -7718,32 +7707,27 @@ def test_104_the_plan_is_enabled_only_with_a_watchdog_that_knows_each_process():
         wd = c._watchdog_spawn([("pid", p.pid, started)], [(p.pid, started)])
         _kids.append(wd)
         script = wd.args[2]
-        assert "lstart" in script and str(p.pid) in script, script
+        assert core_mod.ps_lstart([p.pid])[p.pid] in script and str(p.pid) in script, script
         c._watchdog_retire(wd)
         fake = script.replace(core_mod.ps_lstart([p.pid])[p.pid], "Thu Jan  1 00:00:00 1970".replace("  ", " "))
         assert fake != script
         os.kill(p.pid, signal.SIGSTOP)                           # this test's own child
-        _until(lambda: status(p) == psutil.STATUS_STOPPED or None, "the child to stop", 5)
+        _until(lambda: status(p) == psutil.STATUS_STOPPED or None, "the child to stop")
         wd = subprocess.Popen(["/bin/sh", "-c", fake], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wd.stdin.close()
-        wd.wait(timeout=10)
+        wd.wait(timeout=60)
         time.sleep(0.3)
         assert status(p) == psutil.STATUS_STOPPED, "the watchdog signalled a pid whose start time is another one's"
         # (item 140, changed on purpose: it continues only what a slice had stopped at that moment)
         wd = c._watchdog_spawn([("pid", p.pid, started)], [], stopped=[("pid", p.pid)])
         wd.stdin.close()
-        wd.wait(timeout=10)
-        _until(lambda: status(p) != psutil.STATUS_STOPPED or None, "the watchdog to continue the process it knows", 5)
-        # a process that has exited: no watchdog can be armed for it (and so nothing is sliced), none of its pids is kept
+        wd.wait(timeout=60)
+        _until(lambda: status(p) != psutil.STATUS_STOPPED or None, "the watchdog to continue the process it knows")
+        # a process that has exited: the watchdog leaves it out, and it doesn't keep the others from being sliced
         gpid, gstarted = gone.pid, core_mod.proc_started(gone.pid)
         gone.kill()
         gone.wait(timeout=5)
-        try:
-            c._watchdog_spawn([("pid", gpid, gstarted)], [])
-            raise AssertionError("a watchdog was armed for a process that no longer exists")
-        except OSError:
-            pass
-        wd = c._watchdog_spawn([("pid", p.pid, started)], [(gpid, gstarted)])
+        wd = c._watchdog_spawn([("pid", p.pid, started), ("pid", gpid, gstarted)], [(gpid, gstarted)])
         _kids.append(wd)
         assert str(gpid) not in wd.args[2], "an exited member is still in the watchdog: %s" % wd.args[2]
         c._watchdog_retire(wd)
@@ -7930,7 +7914,7 @@ def _own_instance(tag):
     p = subprocess.Popen([PY, "-m", "loadcap.server"], cwd=CODE, env=env, stdout=log, stderr=log)
     _kids.append(p)
     base = "http://127.0.0.1:%d" % port
-    _until(lambda: _try_get(base + "/health") == "ok" or None, "the coordinator on :%d to start" % port, 20)
+    _until(lambda: _try_get(base + "/health") == "ok" or None, "the coordinator on :%d to start" % port)
     stream = requests.get(base + "/stream", stream=True, timeout=60)
     lines = stream.iter_lines()         # kept: dropping the iterator closes the connection, and then there is no client
     first = next(lines)
@@ -8067,6 +8051,7 @@ def test_board_jobs_say_when_they_ended_and_how_often_they_were_relaunched():
         c.db.update("jobs", "id", mac, {"updated_at": time.time() - 600})
         c.check_jobs()
         c.request_resume(mac)
+        _adopt(c)
         assert view(mac)["relaunches"] == 2
         kg = _released_kaggle(c)
         c.request_resume(kg)
@@ -8304,7 +8289,7 @@ def test_133_a_process_someone_else_stopped_is_never_sliced_or_continued():
     p, _ = _child()
     try:
         _really(signal.SIGSTOP, p.pid)
-        _until(lambda: _status(p) == psutil.STATUS_STOPPED or None, "the child to stop", 5)
+        _until(lambda: _status(p) == psutil.STATUS_STOPPED or None, "the child to stop")
         with _Heat() as h:
             c, sid = _heat_core("quiet")
             jid = _own_job(c, sid, p)
@@ -8316,11 +8301,11 @@ def test_133_a_process_someone_else_stopped_is_never_sliced_or_continued():
             assert not [x for x in h.calls if x[1] == p.pid], "signals to a process somebody else had stopped: %s" % h.calls
             # running again: sliced; stopped by somebody else right before a slice: neither stopped nor continued
             _really(signal.SIGCONT, p.pid)
-            _until(lambda: _status(p) != psutil.STATUS_STOPPED or None, "the child to run", 5)
+            _until(lambda: _status(p) != psutil.STATUS_STOPPED or None, "the child to run")
             c.heat_tick(t + 1)
             assert c.throttle_plan and [x for x in c.throttle_plan[1] if x[1] == p.pid], (c.throttle_plan,)
             _really(signal.SIGSTOP, p.pid)
-            _until(lambda: _status(p) == psutil.STATUS_STOPPED or None, "the child to stop", 5)
+            _until(lambda: _status(p) == psutil.STATUS_STOPPED or None, "the child to stop")
             del h.calls[:]
             c.throttle_cycle(sleep=lambda s_: None)
             assert not [x for x in h.calls if x[1] == p.pid], "a stop that was not ours was continued: %s" % h.calls
@@ -8342,15 +8327,16 @@ def test_133_a_group_with_a_stopped_member_is_never_sliced():
             jid = c.create_job({"session_id": sid, "backend": "mac", "label": "fam", "resume_cmd": _py(FAMILY), "cwd": TMP})["job_id"]
             leader, words = _launch(c, jid)
             member = int(words[0])
-            _really(signal.SIGSTOP, member)
-            _until(lambda: psutil.Process(member).status() == psutil.STATUS_STOPPED or None, "the member to stop", 5)
+            # (sent again until it stops: macOS loses a SIGSTOP that reaches a process in the moment of its exec, 9 of 2000 in a trial)
+            _until(lambda: _really(signal.SIGSTOP, member) or psutil.Process(member).status() == psutil.STATUS_STOPPED or None,
+                   "the member to stop")
             t = _fan_time(c, 2500, time.time(), 15)              # (6 s over the limit: level 3, sliced; was 95 s for level 2)
             assert c.heat["level"] == 3 and jid in c._throttled
             assert not c.throttle_plan, "a group with a stopped member is sliced: %s" % (c.throttle_plan,)
             c.throttle_cycle(sleep=lambda s_: None)
             assert not [x for x in h.calls if x[0] == "killpg"], h.calls
             _really(signal.SIGCONT, member)
-            _until(lambda: psutil.Process(member).status() != psutil.STATUS_STOPPED or None, "the member to run", 5)
+            _until(lambda: psutil.Process(member).status() != psutil.STATUS_STOPPED or None, "the member to run")
             c.heat_tick(t + 1)
             assert c.throttle_plan, "(running again: sliced)"
     finally:
@@ -8491,7 +8477,7 @@ def test_135_the_guard_stops_a_launched_group_whose_leader_has_exited():
         c.db.update("jobs", "id", jid, {"reported": 1})
         leader, words = _launch(c, jid)
         worker = int(words[0])
-        _until(lambda: core_mod.proc_state(leader.pid, c.job(jid)["pid_started"]) == "dead" or None, "the leader to exit", 10)
+        _until(lambda: core_mod.proc_state(leader.pid, c.job(jid)["pid_started"]) == "dead" or None, "the leader to exit")
         assert c._group_state(jid) == "alive" and core_mod.proc_state(worker, None) == "alive"
         # the swap grows while the worker allocates: the guard must not take that as the new baseline
         c.guard_tick(sample(swap=5300))
@@ -8514,7 +8500,7 @@ def test_135_the_guard_stops_a_launched_group_whose_leader_has_exited():
         jid2 = c2.create_job({"session_id": sid2, "backend": "mac", "label": "wrapper2", "resume_cmd": _py(LEADER_EXITS), "cwd": TMP})["job_id"]
         c2.db.update("jobs", "id", jid2, {"reported": 1})
         l2, w2 = _launch(c2, jid2)
-        _until(lambda: core_mod.proc_state(l2.pid, c2.job(jid2)["pid_started"]) == "dead" or None, "the leader to exit", 10)
+        _until(lambda: core_mod.proc_state(l2.pid, c2.job(jid2)["pid_started"]) == "dead" or None, "the leader to exit")
         # (changed on purpose, see request_pause and test_fast_throttle.py test_05: a user Pause of a process group
         # the coordinator started freezes it in place with SIGSTOP to the group, so it lands "paused" at once; it
         # used to wait in "pausing". Still never taken to be stopped: not exited, and its worker is what is frozen.)
@@ -8755,7 +8741,7 @@ def test_140_the_watchdog_counts_only_while_its_helper_lives():
             wd = c._wd
             assert wd is not None and wd.poll() is None and c.throttle_plan
             _really(9, wd.pid)                              # (the watchdog this test's Core started)
-            wd.wait(timeout=5)
+            wd.wait(timeout=60)
             del h.calls[:]
             c.throttle_cycle(sleep=lambda s_: None)
             assert not h.calls, "sliced without a living watchdog: %s" % h.calls
@@ -8774,11 +8760,11 @@ def test_140_crash_recovery_continues_only_what_was_stopped_at_that_moment():
         c = mk()
         started = core_mod.proc_started(p.pid)
         _really(signal.SIGSTOP, p.pid)                     # stopped by somebody else, not by a slice
-        _until(lambda: _status(p) == psutil.STATUS_STOPPED or None, "the child to stop", 5)
+        _until(lambda: _status(p) == psutil.STATUS_STOPPED or None, "the child to stop")
         wd = c._watchdog_spawn([("pid", p.pid, started)], [])
         _kids.append(wd)
         wd.stdin.close()                                    # the coordinator is gone
-        wd.wait(timeout=10)
+        wd.wait(timeout=60)
         time.sleep(0.3)
         assert _status(p) == psutil.STATUS_STOPPED, "the watchdog continued a process no slice had stopped"
         # stopped by a slice at that moment (marked before the SIGSTOP went out): continued
@@ -8787,17 +8773,17 @@ def test_140_crash_recovery_continues_only_what_was_stopped_at_that_moment():
         wd.stdin.write(b"s pid %d\n" % p.pid)
         wd.stdin.flush()
         wd.stdin.close()
-        wd.wait(timeout=10)
-        _until(lambda: _status(p) != psutil.STATUS_STOPPED or None, "the watchdog to continue it", 5)
+        wd.wait(timeout=60)
+        _until(lambda: _status(p) != psutil.STATUS_STOPPED or None, "the watchdog to continue it")
         # ...and one whose SIGCONT had gone out already is not touched again
         _really(signal.SIGSTOP, p.pid)
-        _until(lambda: _status(p) == psutil.STATUS_STOPPED or None, "the child to stop", 5)
+        _until(lambda: _status(p) == psutil.STATUS_STOPPED or None, "the child to stop")
         wd = c._watchdog_spawn([("pid", p.pid, started)], [], stopped=[("pid", p.pid)])
         _kids.append(wd)
         wd.stdin.write(b"c pid %d\n" % p.pid)
         wd.stdin.flush()
         wd.stdin.close()
-        wd.wait(timeout=10)
+        wd.wait(timeout=60)
         time.sleep(0.3)
         assert _status(p) == psutil.STATUS_STOPPED
     finally:

@@ -75,7 +75,8 @@
 <div class="text">
 <h2 id="who-has-the-port">Who has the port?</h2>
 <div class="code"><pre tabindex="0"><code>lsof -nP -iTCP:3000 -sTCP:LISTEN
-lsof -a -d cwd -p 12345   # its folder; PID from above</code></pre></div>
+lsof -a -d cwd -p 12345</code></pre></div>
+<p>The second line shows its folder. Put the PID from the first one in place of <code>12345</code>.</p>
 <ul>
 <li><strong>Another checkout’s tests</strong>: read on. Do not kill it: it belongs to another run.</li>
 <li><strong>A server that nobody uses any more</strong>: end it with <code>kill 12345</code>. If there are several, see <a href="/loadcap/coding-agent-left-processes-running/">processes a coding agent left running</a>.</li>
@@ -84,13 +85,11 @@ lsof -a -d cwd -p 12345   # its folder; PID from above</code></pre></div>
 </ul>
 
 <h2 id="port-0">Let the system pick the port</h2>
-<p>Port 0 means “any free port”. Ask the server afterwards which one it got:</p>
-<div class="code"><pre tabindex="0"><code>// Node
-server.listen(0, '127.0.0.1', () =&gt; {
+<p>Port 0 means “any free port”. Ask the server afterwards which one it got. In Node and in Python:</p>
+<div class="code"><pre tabindex="0"><code>server.listen(0, '127.0.0.1', () =&gt; {
   const { port } = server.address()
 })</code></pre></div>
-<div class="code"><pre tabindex="0"><code># Python
-server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+<div class="code"><pre tabindex="0"><code>server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 port = server.server_address[1]</code></pre></div>
 <p>With <a href="https://github.com/forwardemail/supertest#readme">supertest</a>, pass the app without calling <code>listen</code>, and it does this for you.</p>
 <p>Avoid finding a free port first, closing it and passing the number on. Another run can take it in between. If the server is a separate program, let <em>it</em> open port 0 and print the number.</p>
@@ -135,22 +134,26 @@ export TEST_PORT_BASE=$((20000 + n % 1000 * 10))</code></pre></div>
 <p>The worker number alone is not enough. Every run counts from the start again, so worker 1 exists once in each worktree.</p>
 
 <h2 id="database">The same for the database</h2>
-<p>Two runs on one test database give no port error. They delete each other’s rows, and tests fail at random. Use the same number in the name, and the worker’s number if tests run in parallel:</p>
-<div class="code"><pre tabindex="0"><code>createdb "app_test_$n"        # PostgreSQL
+<p>Two runs on one test database give no port error. They delete each other’s rows, and tests fail at random. Use the same number in the name, and the worker’s number if tests run in parallel. For PostgreSQL:</p>
+<div class="code"><pre tabindex="0"><code>createdb "app_test_$n"
 export DATABASE_URL="postgres://localhost/app_test_$n"</code></pre></div>
 <p>Avoid the branch name. PostgreSQL <a href="https://www.postgresql.org/docs/current/sql-syntax-lexical.html">cuts names after 63 bytes</a>, so two long ones can become the same database. If migrations are slow, copy a prepared database with <code>createdb -T app_template</code>. This <a href="https://www.postgresql.org/docs/current/manage-ag-templatedbs.html">fails while anyone is connected to the template</a>. For containers, see <a href="/loadcap/git-worktrees-parallel-agents/#ports">ports in Docker Compose</a>.</p>
 
 <h2 id="turns">Or let the test runs take turns</h2>
-<p>If you cannot change the tests, a lock in the Git folder that all worktrees share is enough. The second run waits for the first and keeps its own exit code:</p>
+<p>If you cannot change the tests, a lock in the Git folder that all worktrees share is enough. The second run waits for the first and keeps its own exit code. On macOS:</p>
 <div class="code"><pre tabindex="0"><code>lock="$(git rev-parse --git-common-dir)/tests.lock"
-lockf -k "$lock" npm test    # macOS
-flock "$lock" npm test       # Linux</code></pre></div>
+lockf -k "$lock" npm test</code></pre></div>
+<p>On Linux, the second line is <code>flock "$lock" npm test</code>.</p>
 
 <section class="with">
 <h2 id="where-loadcap-fits">Where loadcap fits</h2>
-<p><a href="/loadcap/">loadcap</a>, our open-source tool, does not hand out ports or databases. It helps with the next problem: once the runs no longer collide, they all run at once and need memory for each. Then it starts a run when what you ask for is free:</p>
-<div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 -- npm test</code></pre></div>
-<p>If your test runs are small, you do not need it.</p>
+<p><a href="/loadcap/">loadcap</a>, our open-source tool, can be that lock. Commands with the same slot name run one at a time, also from different projects. Others start beside them when their cores and memory are free:</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --slot test-db -- npm test</code></pre></div>
+<p>It can also hand out ports. With two, two runs go at once and a third waits:</p>
+<div class="code"><pre tabindex="0"><code>loadcap slots set port --values 3001,3002
+loadcap run --slot port -- \
+  sh -c 'PORT=$LOADCAP_SLOT_PORT npm test'</code></pre></div>
+<p>The name is only an agreement: a run started without the slot can still get in the way.</p>
 </section>
 <p class="meta">Run on 28 December 2026 with macOS 27.2.1, Node 24.22, Python 3.9 and Playwright 1.66. The PostgreSQL commands ran on the same Mac with version 19 on 29 December, and we read the worker variables there in Jest 30 and Vitest 3, 4 and 5. The Linux commands and the variable of pytest-xdist come from the documentation; we did not run them.</p>
 </div>

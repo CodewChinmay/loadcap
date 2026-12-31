@@ -5,41 +5,38 @@ import os
 import psutil
 
 from .. import system
-from .config import (CPU_DUTY_FLOOR, CPU_RECOVER_S, CPU_RECOVER_STEP, FAN_PRESETS, HEAT_ATLIMIT_S, HEAT_COOL_STEP_S,
-    HEAT_DUTY, HEAT_MARGIN_RPM, HEAT_MIN_MARGIN_RPM, HEAT_NODATA_S, HEAT_OVER_S, HEAT_PAUSE_S, HEAT_RESUME_S,
-    HEAT_STALE_S, HEAT_STEP_S, LOCAL, LOG, THE_MACHINE)
-from .procs import (group_members, now)
+from .config import (CPU_DUTY_FLOOR, CPU_RECOVER_STEP, FAN_PRESETS, HEAT_ATLIMIT_S, HEAT_COOL_STEP_S,
+    HEAT_DUTY, HEAT_LIMIT_OVER_MIN_RPM, HEAT_MARGIN_RPM, HEAT_MIN_MARGIN_RPM, HEAT_NODATA_S, HEAT_OVER_S, HEAT_PAUSE_S, HEAT_RESUME_S,
+    HEAT_STALE_S, HEAT_STEP_S, LOCAL, LOG, LOW_HOLD_S, NO_JOBS_CAP, THE_MACHINE)
+from .procs import group_members, now, one_look
+from .real_use import cpu_times, spent
 from .validate import (ApiError, fnum)
+
+OTHER_LIMIT = ", so this target doesn't slow %s (another limit does)"
+NOT_SLOWED = {"active": False, "duty": 1.0, "controlled_pct": 0.0, "uncontrolled_pct": 0.0, "unreachable": False, "action": ""}
 
 
 class FansMixin(object):
-    """The fan limit and the live CPU cap: readings, levels, and pausing / resuming jobs for heat."""
-
-    # ------------------------------------------------------------------ fan limit ("heat")
-    # The user sets how fast the fans may spin (settings: fan_limit). While any fan is over that for
-    # HEAT_OVER_S, the Mac jobs the coordinator may signal (_authority: the process groups it started
-    # itself, and processes client.py reported as its own) are slowed: straight to level 3 (background
-    # priority, taskpolicy -b, and 50 % duty), then one level per HEAT_STEP_S up to 5. Level 1 is background
-    # priority alone; levels 2-5 also stop and continue them in slices of HEAT_SLICE_S so that they run
-    # 75/50/35/20 % of the time. Still over after HEAT_PAUSE_S at level 5: the least important, newest Mac
-    # job is paused with reason "heat" (also one that can only be asked). It unwinds slowly: one level down
-    # per HEAT_COOL_STEP_S below the release threshold (HEAT_MARGIN_RPM under the limit), or per
-    # HEAT_ATLIMIT_S at or under the limit. Nothing is ever left stopped: see _throttle_release,
-    # throttle_cycle and _watchdog_spawn. None of this is published.
+    # The fan limit ("heat"). While any fan is over it for HEAT_OVER_S, the jobs that may be signalled (_authority) are slowed:
+    # straight to level 3 (background priority, taskpolicy -b, and 50 % duty), then one level per HEAT_STEP_S up to 5. Level 1 is
+    # background priority alone; levels 2-5 also stop and continue them in slices of HEAT_SLICE_S (HEAT_DUTY). Still over after
+    # HEAT_PAUSE_S at level 5: the least important, newest Mac job is paused with reason "heat" (also one that can only be
+    # asked). It unwinds slowly: one level down per HEAT_COOL_STEP_S below the release threshold, or per HEAT_ATLIMIT_S at or
+    # under the limit. None of this is published.
     def fan_limit_rpm(self):
-        """The limit in RPM, or None when there is none ("full")."""
+        """The limit in RPM, or None when there is none ("full"). A preset is never closer to the fans' own minimum speed
+        than a custom limit may be: "quiet" could not be met where they idle at 2000 RPM or more, and every job would stay paused."""
         st = self.settings()
         if st["fan_limit"] == "custom":
             return int(st["fan_max_rpm"])
-        return FAN_PRESETS.get(st["fan_limit"])
+        rpm = FAN_PRESETS.get(st["fan_limit"])
+        return max(rpm, self.fan_min + HEAT_LIMIT_OVER_MIN_RPM) if rpm and self.fan_min else rpm
 
     def fan_sample(self, s, t=None):
-        """One reading from the fan monitor (fanwatch prints a JSON line every 5 s:
-        {"ts", "fans": [{"rpm", "min", "max"}], "thermal", "ok", "fans_known"}). A line that is not that
-        is ignored. Cheap on purpose: it stores the reading and nothing else (heat_tick acts on it).
-        "ok": false (the monitor could not read the fans), or no fans at all from a Mac that has some
-        ("fans_known" above 0, or fans seen before), is not a reading of 0 RPM: the sensor is
-        unavailable, and the reading is stored as such. A Mac without fans ("fans_known": 0) reads 0."""
+        """One reading from the fan monitor (fanwatch prints a JSON line every 5 s: {"ts", "fans": [{"rpm", "min", "max"}],
+        "thermal", "ok", "fans_known"}). A line that is not that is ignored. It is only stored: heat_tick acts on it.
+        "ok": false, or no fans at all from a Mac that has some ("fans_known" above 0, or fans seen before), is not a reading
+        of 0 RPM: the sensor is unavailable. A Mac without fans ("fans_known": 0) reads 0."""
         if isinstance(s, (bytes, str)):
             try:
                 s = json.loads(s)
@@ -70,184 +67,248 @@ class FansMixin(object):
         return True
 
     def mac_view(self, t=None):
-        """The Mac's numbers as the local state shows them: the last sample plus the fans and the
-        thermal state (None while there is no current reading; the fans also while the monitor says
-        that it cannot read them)."""
+        """The Mac's numbers as the local state shows them: the last sample plus the fans and the thermal state (None while there
+        is no current reading), and the free disk space while a dashboard shows it."""
         f = self.fans
         fresh = f is not None and (now() if t is None else t) - f["at"] <= HEAT_STALE_S
-        return dict(self.mac, fans=f["fans"] if fresh and f.get("ok", True) else None, thermal=f["thermal"] if fresh else None)
+        return dict(self.mac, fans=f["fans"] if fresh and f.get("ok", True) else None, thermal=f["thermal"] if fresh else None,
+                    disk_free_gb=self.home_free)
 
     def fan_release_rpm(self, limit):
-        """Below this the fans count as quiet again: HEAT_MARGIN_RPM under the limit, but never less than
-        HEAT_MIN_MARGIN_RPM above the fans' own minimum speed (a threshold under the speed they idle at
-        would never be reached, and nothing would ever be let go), and never above the limit itself."""
-        r = limit - HEAT_MARGIN_RPM
-        if self.fan_min:
-            r = max(r, self.fan_min + HEAT_MIN_MARGIN_RPM)
-        return min(r, limit)
+        """Below this the fans count as quiet again: HEAT_MARGIN_RPM under the limit, but never less than HEAT_MIN_MARGIN_RPM
+        above the speed they idle at (or nothing would ever be let go), and never above the limit itself."""
+        return min(limit, max(limit - HEAT_MARGIN_RPM, self.fan_min + HEAT_MIN_MARGIN_RPM if self.fan_min else 0))
 
     def throttle_active(self):
         """True while the CPU cap or fan limit is armed/active (app.py runs loop_fast at 1 s cadence)."""
-        return (int(self.settings().get("cpu_cap_pct") or 0) > 0 or bool(self.heat["level"])
-                or self.cpu_cap["active"] or bool(self._throttled) or bool(self._tier3))
+        return bool(self.cap_on() or self.heat["level"] or self._throttled or self._tier3 or self._limited)
+
+    def cap_on(self):
+        """Is there a live CPU target now, or does one still slow anything?"""
+        return any(c["limit_pct"] > 0 or c["active"] for c in (self.cpu_cap, self.cpu_cap["jobs"]))
 
     def _effective_throttle(self):
-        """Combine fan limit and CPU-% cap into (bg_on, effective_duty, equiv_level)."""
+        """Combine fan limit and CPU-% caps into (bg_on, effective_duty, equiv_level). Background priority is for the fans: on the
+        efficiency cores a job makes much less heat, but it also gets far less than a CPU target leaves it."""
         if system.limit_cpu is not None:
             return False, 1.0, 0                # (_cap_by_rate does it, and there is no fan limit)
-        h_lvl = int(self.heat["level"] or 0)
-        fan_duty = HEAT_DUTY[h_lvl] if h_lvl >= 2 else 1.0
-        cpu_active = bool(self.cpu_cap["active"])
-        cpu_duty = float(self.cpu_cap["duty"]) if cpu_active else 1.0
-        eff_duty = min(fan_duty, cpu_duty)
-        c_lim = int(self.cpu_cap["limit_pct"] or 0)
-        early_bg = c_lim > 0 and self.mac_awake and float(self.cpu_cap.get("total_pct") or 0.0) >= c_lim * 0.85
-        bg_on = h_lvl >= 1 or cpu_active or early_bg
-        if not bg_on:
+        bg_on = self.heat["level"] >= 1
+        eff_duty = min(self._machine_throttle()[1], float(self.cpu_cap["jobs"]["duty"]))
+        if not bg_on and eff_duty >= 0.99:
             return False, 1.0, 0
-        if eff_duty <= 0.25:
-            el = 5
-        elif eff_duty <= 0.40:
-            el = 4
-        elif eff_duty <= 0.60:
-            el = 3
-        elif eff_duty < 0.99:
-            el = 2
-        else:
-            el = 1
-        return True, eff_duty, max(h_lvl, el)
+        el = 5 if eff_duty <= 0.25 else 4 if eff_duty <= 0.40 else 3 if eff_duty <= 0.60 else 2 if eff_duty < 0.99 else 1
+        return bg_on, eff_duty, max(int(self.heat["level"] or 0), el)
 
-    def _controlled_pids(self):
-        """Live PIDs currently controlled by Tier 1 jobs (and opt-in Tier 3 slicing) for CPU-% accounting."""
-        pids = set()
+    def _machine_throttle(self):
+        """What the limits for the whole machine ask for (the fans, the CPU cap): (low, duty). low: what may not be
+        stopped gets background priority, also for the CPU cap: agents' children (_tier3_sync), a job in a terminal."""
+        level, c = self.heat["level"], self.cpu_cap
+        for_fans = HEAT_DUTY[level] if level >= 2 else 1.0
+        for_cpu = float(c["duty"]) if c["active"] else 1.0
+        return level >= 1 or self._cpu_cap["slowed"] is not None, min(for_fans, for_cpu)
+
+    @one_look()
+    def _controlled_times(self):
+        """{who: (since when it is there, {pid: its CPU times})} of what can be slowed: the jobs, and agents' children that are
+        sliced (opt-in). No times: none of its processes can be read."""
+        out = {}
         for j in self.active_jobs(cloud=False):
-            if not self._throttle_ok(j):
+            kind, pid, started = self._authority(j) if self._throttle_ok(j) else (None, 0, None)
+            if kind is None or started is None or self._guarded(kind, pid):
                 continue
-            kind, pid, started = self._authority(j)
-            if kind is None or started is None:
-                continue
-            if self._guarded(kind, pid) is True:
-                continue
-            if kind == "group":
-                for m in group_members(pid) or []:
-                    pids.add(m)
-            else:
-                pids.add(int(pid))
-                rec = self._throttled.get(j["id"])
-                if rec:
-                    for cp, _cs in rec.get("kids", ()):
-                        pids.add(int(cp))
-        for (pid, _st), info in self._tier3.items():
+            kids = self._throttled[j["id"]]["kids"] if j["id"] in self._throttled else self._beside(kind, pid)
+            pids = (group_members(pid) or [] if kind == "group" else [pid]) + [k[0] for k in kids]
+            times, hidden = {}, False
+            for p in pids:
+                try:
+                    times[p] = cpu_times(int(p))
+                except (OSError, AttributeError, psutil.Error):
+                    hidden = True               # (one of another user: the others count all the same)
+            times = {p: x for p, x in times.items() if x is not None}
+            if times or hidden:
+                out[j["id"]] = started, times
+        for (pid, started), info in self._tier3.items():
             if info.get("duty"):
-                pids.add(int(pid))
-        return pids
+                try:
+                    times = cpu_times(int(pid))
+                except (OSError, AttributeError, psutil.Error):
+                    continue
+                if times is not None:
+                    out[(pid, started)] = started, {pid: times}
+        return out
+
+    def _controlled_pct(self, t, cores):
+        """What the jobs that can be slowed have used since the last look, in percent of the machine, or None the first time.
+        Processes that have ended since then count too (real_use.spent): most compilers live for less than a second."""
+        m, now_seen = self._cpu_cap, {}
+        since, was = m["at"], m["seen"]
+        used = 0.0
+        for who, (started, times) in self._controlled_times().items():
+            before, owed = was.get(who) or ({} if since and started >= since else times, [])
+            s, owed = spent(before, times, owed, t)
+            used += s
+            now_seen[who] = times, owed
+        m["at"], m["seen"] = t, now_seen
+        return 100.0 * used / (t - since) / cores if since is not None and 0 < t - since < 30 else None
+
+    def cap_limit(self, key="cpu_cap_pct"):
+        """A live CPU target at this moment, in percent of the machine (0: none): the permanent one or that of a rule by
+        situation, whichever is lower (when.py). jobs_cap_pct: the one that counts loadcap's jobs alone."""
+        return int(self.limits_now()[key] or 0)
+
+    def _cap_targets(self):
+        """Both targets for the same instant, even when a rule changes from one kind to the other."""
+        st = self.limits_now()
+        return int(st["cpu_cap_pct"] or 0), int(st["jobs_cap_pct"] or 0)
+
+    def cap_changed(self):
+        """The settings have changed: say at once what a new target means, not only with the next tick."""
+        c = self.cpu_cap
+        limit, jobs = self._cap_targets()
+        total, others = float(self.mac.get("cpu_pct") or 0.0), c["others_pct"] or 0.0
+        if jobs != c["jobs"]["limit_pct"]:
+            uses = [u["seen"][-1][2] if u["seen"] else None for u in self._use.values()]        # (None: it has just started)
+            used = 100.0 * sum(x or 0 for x in uses) / max(1, self.mac.get("cores") or 1)
+            c["jobs"] = dict(c["jobs"], limit_pct=jobs, used_pct=round(used, 1), action=self._jobs_words(jobs, used) if jobs and None not in uses else "")
+        if limit != c["limit_pct"]:
+            c["limit_pct"] = limit
+            c.update(total_pct=round(total, 1), uncontrolled_pct=others, unreachable=0 < limit <= others,
+                     action=self._cap_words(limit, total, others) if limit else "")
+
+    @staticmethod
+    def _cap_words(limit, total, others, how=None, run=None):
+        """What the live target does now, for people. how: how far the jobs are slowed for it, None: they aren't (yet). run: the
+        share of the time they run, whatever slows them. None: a new setting, before the next reading."""
+        if others >= limit:
+            return "other programs alone use %.0f%% of the computer, so jobs are slowed as far as loadcap goes%s" % (
+                others, ", to about a fifth of their speed" if system.limit_cpu is None else ": together they get %g%% of the CPU" % (limit * CPU_DUTY_FLOOR))
+        if how:
+            return "holding CPU under %d%% (%s)" % (limit, how)
+        if run == 1.0 and total > limit:       # _duty_for leaves a small excess alone
+            return "everything together uses %g%%: jobs aren't slowed" % round(total, 1)
+        return "everything together uses %.0f%%%s" % (total, ", so jobs are being slowed" if total > limit else
+                                                      OTHER_LIMIT % "jobs" if run is not None and run < 0.99 else ": jobs aren't slowed")
+
+    @staticmethod
+    def _jobs_words(limit, used, slowed=False, run=None):
+        """...and what the target for the jobs alone does."""
+        if not slowed:
+            if run == 1.0 and used > limit and system.limit_cpu is None:
+                return "the jobs use %g%% of the computer: they aren't slowed" % round(used, 1)
+            return "the jobs use %.0f%% of the computer%s" % (used, ", so they are being slowed" if used > limit else
+                                                              OTHER_LIMIT % "them" if run is not None and run < 0.99 else ": they aren't slowed")
+        if run <= CPU_DUTY_FLOOR and used > limit * 1.15 and system.limit_cpu is None:
+            return "the jobs use %.0f%%, although they are slowed as far as loadcap goes" % used
+        return "holding the jobs at %d%%: they use %.0f%% and %s" % (limit, used, "are slowed" if system.limit_cpu else "run %d%% of the time" % round(run * 100))
 
     def cpu_cap_tick(self, t=None):
-        """1-second direct CPU-% cap feedback loop acting on controllable CPU:
-        allowed_for_controlled = max(floor, target - uncontrolled_cpu). Cuts fast, recovers slowly."""
+        """Every second: hold the whole machine under one live target and the jobs alone under the other (cap_limit), by the share
+        of the time that the jobs run. Down at once, up in steps. In slices they run at full speed and then not at all, so a
+        reading of one second says nothing: what counts is the average over the last four readings (several slices), and how
+        much of it they ran."""
         t = now() if t is None else t
         c, m = self.cpu_cap, self._cpu_cap
-        limit = c["limit_pct"] = int(self.settings().get("cpu_cap_pct") or 0)
+        limit, jobs = self._cap_targets()
+        c["limit_pct"] = limit
+        if not self.mac_awake:
+            limit = jobs = 0
         if system.limit_cpu is not None:
-            self._cap_by_rate(t, limit if self.mac_awake else 0)
+            self._cap_by_rate(t, limit, jobs)
             return
-        if limit <= 0 or not self.mac_awake:
-            if c["active"] or c["duty"] < 1.0 or c["unreachable"] or c["action"]:
-                c.update(active=False, duty=1.0, controlled_pct=0.0, uncontrolled_pct=0.0,
-                         unreachable=False, action="")
-                self.changed()
-            return
-        total = float(self.mac.get("cpu_pct") or 0.0)
-        cores = max(1, int(self.mac.get("cores") or os.cpu_count() or 1))
-        ctrl_pids = self._controlled_pids()
-        # prune stale Process objects
-        for p in list(self._proc_cpu):
-            if p not in ctrl_pids:
-                self._proc_cpu.pop(p, None)
-        raw_ctrl = 0.0
-        for p in ctrl_pids:
-            pr = self._proc_cpu.get(p)
-            try:
-                if pr is None:
-                    pr = self._proc_cpu[p] = psutil.Process(p)
-                    pr.cpu_percent(None)    # prime on first sight
-                else:
-                    raw_ctrl += float(pr.cpu_percent(None) or 0.0)
-            except (psutil.Error, OSError):
-                self._proc_cpu.pop(p, None)
-        ctrl_pct = min(total, raw_ctrl / cores)
-        unctrl_pct = max(0.0, total - ctrl_pct)
-        allowed = limit - unctrl_pct
-        unreachable = unctrl_pct >= limit
-        prev_duty, prev_active, prev_unreach = c["duty"], c["active"], c["unreachable"]
-        if total > limit:
-            m["last_over"] = t
-            cur = float(c["duty"])
-            if allowed <= 0:
-                new_duty = CPU_DUTY_FLOOR
-            elif ctrl_pct > 1.0:
-                # Cut immediately to the duty ratio needed to hit the budget (at least a 10% cut if still over)
-                needed = cur * (allowed / ctrl_pct)
-                new_duty = min(needed, cur - 0.10 if cur > CPU_DUTY_FLOOR else cur)
-                new_duty = max(CPU_DUTY_FLOOR, min(1.0, new_duty))
+        if limit > 0 or jobs > 0:
+            total, seconds, ran = float(self.mac.get("cpu_pct") or 0.0), t - (m["at"] or t), self._effective_throttle()[1]
+            used = self._controlled_pct(t, max(1, int(self.mac.get("cores") or os.cpu_count() or 1)))
+            if used is None:            # (the first look doesn't tell yet. As if it all were the jobs': never too strict)
+                m["slices"], used = [], total if m["seen"] else 0.0
             else:
-                # Newly-primed processes or untracked load: drop promptly while we wait for per-pid delta
-                new_duty = max(CPU_DUTY_FLOOR, cur - 0.25) if ctrl_pids else CPU_DUTY_FLOOR
-            c["duty"] = round(new_duty, 3)
-            c["active"] = True
+                m["slices"] = (m["slices"][-3:] if ran < 0.99 else []) + [(seconds, used, total, ran)]
+                long = sum(x[0] for x in m["slices"])
+                used, total, ran = (sum(x[0] * x[n] for x in m["slices"]) / long for n in (1, 2, 3))
+            mine = max(0.0, min(total, used))
         else:
-            if c["active"] and t - m["last_over"] >= 3.0 and t - m["last_up"] >= CPU_RECOVER_S:
-                m["last_up"] = t
-                new_duty = min(1.0, round(float(c["duty"]) + CPU_RECOVER_STEP, 3))
-                c["duty"] = new_duty
-                if new_duty >= 1.0:
-                    c["active"] = False
-        c["total_pct"] = round(total, 1)
-        c["controlled_pct"] = round(ctrl_pct, 1)
-        c["uncontrolled_pct"] = round(unctrl_pct, 1)
-        c["unreachable"] = unreachable
-        if unreachable and total > limit:
-            c["action"] = "cap not reachable: %.0f%% comes from untracked processes (jobs at %.0f%% duty floor)" % (
-                unctrl_pct, c["duty"] * 100)
-        elif c["active"]:
-            c["action"] = "holding CPU under %d%% (jobs at %d%% duty)" % (limit, round(c["duty"] * 100))
+            m.update(at=None, seen={}, slices=[])
+        before = c["active"], c["duty"], c["unreachable"], c["jobs"]["active"], c["jobs"]["limit_pct"]
+        if limit <= 0:
+            c.update(NOT_SLOWED)
+            m["slowed"] = None
         else:
-            c["action"] = "CPU cap %d%% (under limit: %.0f%%)" % (limit, total)
-        if c["duty"] != prev_duty or c["active"] != prev_active or c["unreachable"] != prev_unreach:
-            LOG.info("cpu_cap: limit=%d%% total=%.1f%% ctrl=%.1f%% unctrl=%.1f%% duty=%.2f active=%s",
-                     limit, total, ctrl_pct, unctrl_pct, c["duty"], c["active"])
+            duty = min(self._duty_for(limit - (total - mine), mine, ran), round(c["duty"] + CPU_RECOVER_STEP, 3))
+            if duty < 1.0 or m["slowed"] is not None and t - m["slowed"] >= LOW_HOLD_S:
+                m["slowed"] = t if duty < 1.0 else None
+            c.update(active=duty < 1.0, duty=duty, total_pct=round(total, 1), controlled_pct=round(mine, 1),
+                     uncontrolled_pct=round(total - mine, 1), unreachable=total - mine >= limit)
+        if jobs <= 0:
+            c["jobs"] = dict(NO_JOBS_CAP)
+        elif not m["slices"]:
+            c["jobs"] = dict(c["jobs"], limit_pct=jobs)
+        else:
+            duty = min(self._duty_for(jobs, used, ran), round(c["jobs"]["duty"] + CPU_RECOVER_STEP, 3))
+            c["jobs"] = {"limit_pct": jobs, "active": duty < 1.0, "duty": duty, "used_pct": round(used, 1), "action": ""}
+        run = self._effective_throttle()[1]             # (the stricter one of the two, and the fan limit)
+        if limit > 0:
+            c["action"] = self._cap_words(limit, total, total - mine, "jobs run %d%% of the time" % round(run * 100) if c["active"] and run >= c["duty"] else None, run)
+        if jobs > 0 and m["slices"]:
+            unread = m["seen"] and not any(times for times, _owed in m["seen"].values())
+            c["jobs"]["action"] = "loadcap can't read here what the jobs use, so this target does nothing" if unread else \
+                self._jobs_words(jobs, used, c["jobs"]["active"] and run >= c["jobs"]["duty"], run)
+        if before != (c["active"], c["duty"], c["unreachable"], c["jobs"]["active"], c["jobs"]["limit_pct"]):
+            LOG.info("cpu_cap: limit=%d%% total=%.1f%% ctrl=%.1f%% duty=%.2f; jobs only: limit=%d%% used=%.1f%% duty=%.2f",
+                     limit, c["total_pct"], c["controlled_pct"], c["duty"], jobs, c["jobs"]["used_pct"], c["jobs"]["duty"])
             self.changed()
 
-    def _cap_by_rate(self, t, limit):
+    @staticmethod
+    def _duty_for(allowed, used, ran):
+        """The share of the time at which the jobs, which used so much while they ran for `ran` of it, use just what they may."""
+        duty = ran * allowed / max(used, 0.1)
+        return 1.0 if duty >= 0.99 else round(max(CPU_DUTY_FLOOR, duty), 3)
+
+    def _cap_by_rate(self, t, limit, jobs_limit=0):
         """The CPU cap on Windows: no slices, no background priority. Windows itself can hold a job to a share of the
         machine (system.limit_cpu). Whatever other programs leave of the cap is divided among the jobs, every second:
         one that uses less than an equal share gets what it uses and some room, the others divide the rest. So
-        together they cannot go over the cap, also when one of them suddenly wants more."""
+        together they cannot go over the cap, also when one of them suddenly wants more. jobs_limit: the target for the jobs
+        alone, where what other programs use plays no part."""
         c, m = self.cpu_cap, self._cpu_cap
-        jobs = {}
-        for j in self.active_jobs(cloud=False) if limit > 0 else ():
+        cores = max(1, int(self.mac.get("cores") or os.cpu_count() or 1))
+        jobs, most = {}, {}                     # most: jobs with a limit of their own (--max-cpu), in percent of the machine
+        for j in self.active_jobs(cloud=False):
+            if limit <= 0 and jobs_limit <= 0 and not j.get("max_cpu"):
+                continue
             kind, pid, _started = self._authority(j) if self._throttle_ok(j) else (None, 0, None)
             cpu_s = system.cpu_seconds(pid) if kind == "group" else None
             if cpu_s is not None:
                 jobs[pid] = cpu_s
+                if j.get("max_cpu"):
+                    most[pid] = min(100.0, 100.0 * j["max_cpu"] / cores)
         stuck = self._rates_lift([g for g in self._rates if g not in jobs])
-        if limit <= 0:
+        for g, cpu_s in jobs.items():           # (did its limit hold it back since the last look? limit_bites)
+            r = self._rates.setdefault(g, {"pct": None, "cpu_s": None})
+            seen_at, seen_s = r.get("seen") or (t, cpu_s)
+            if t - seen_at >= 0.2 and (r["pct"] or 100) < 100 and cpu_s - seen_s >= 0.85 * r["pct"] / 100.0 * cores * (t - seen_at):
+                r["bites"] = True
+            if t - seen_at >= 0.2 or "seen" not in r:
+                r["seen"] = (t, cpu_s)
+        if jobs_limit <= 0 and c["jobs"] != NO_JOBS_CAP:
+            c["jobs"] = dict(NO_JOBS_CAP)
+            self.changed()
+        if limit <= 0 and jobs_limit <= 0:
+            for g in most if most and self._watchdog_sync() else ():
+                if self._rates[g]["pct"] != most[g]:
+                    try:
+                        system.limit_cpu(g, most[g])
+                        self._rates[g]["pct"] = most[g]
+                    except OSError as e:
+                        LOG.warning("CPU limit of group %d: %s", g, e)
             m.pop("last", None)
-            if stuck:
-                if c["action"] != stuck:
-                    c.update(active=True, duty=1.0, controlled_pct=0.0, uncontrolled_pct=0.0, unreachable=False, action=stuck)
-                    self.changed()
-                return
-            if c["action"] or c["active"]:
-                c.update(active=False, duty=1.0, controlled_pct=0.0, uncontrolled_pct=0.0, unreachable=False, action="")
+            if c["action"] != stuck or c["active"] and not stuck:
+                c.update(NOT_SLOWED, active=bool(stuck), action=stuck)
                 self.changed()
             return
         # The machine and the jobs are read at the same moment: a reading of one second against one of another would
         # count the jobs' own load as that of other programs.
-        cores = max(1, int(self.mac.get("cores") or os.cpu_count() or 1))
-        busy_s, last, new = system.machine_cpu_seconds(), m.get("last"), [g for g in jobs if self._rates.get(g, {}).get("cpu_s") is None]
+        busy_s, last, new = system.machine_cpu_seconds(), m.get("last"), [g for g in jobs if self._rates[g]["cpu_s"] is None]
         for g in new:
-            self._rates.setdefault(g, {"pct": None})["cpu_s"] = jobs[g]
+            self._rates[g]["cpu_s"] = jobs[g]
         used, total, others = {}, float(self.mac.get("cpu_pct") or 0.0), last[2] if last else 0.0
         if last and t - last[0] >= 0.2:
             full_s = (t - last[0]) * cores / 100.0          # CPU seconds in one percent of the machine
@@ -261,9 +322,11 @@ class FansMixin(object):
         for g in jobs:
             self._rates[g]["cpu_s"] = jobs[g]
         ctrl = min(total, sum(used.values()))
-        budget = max(limit - others, limit * CPU_DUTY_FLOOR)
+        budget = max(limit - others, limit * CPU_DUTY_FLOOR) if limit > 0 else 100.0
+        if jobs_limit > 0:
+            budget = min(budget, jobs_limit)
         held = {g for g in used if self._rates[g]["pct"] is not None and used[g] >= 0.85 * self._rates[g]["pct"]}
-        wants = {g: 100.0 if g in held or g not in used else used[g] * 1.3 + 2 for g in jobs}
+        wants = {g: min(most.get(g, 100.0), 100.0 if g in held or g not in used else used[g] * 1.3 + 2) for g in jobs}
         rest, shares = budget, {}
         for n, g in enumerate(sorted(jobs, key=lambda g: wants[g])):
             shares[g] = min(wants[g], rest / (len(jobs) - n))
@@ -271,7 +334,7 @@ class FansMixin(object):
         failed = ""
         if jobs and self._watchdog_sync():      # (first who lifts them if this process goes)
             for g, share in shares.items():
-                share += rest / len(jobs)
+                share = min(most.get(g, 100.0), share + rest / len(jobs))
                 # (up only from half a percent on; down always: together they must not go over the cap)
                 if self._rates[g]["pct"] is None or not 0 <= share - self._rates[g]["pct"] <= 0.5:
                     try:
@@ -283,21 +346,19 @@ class FansMixin(object):
             failed = "the process that would lift the limits again does not start"
         if held:
             m["last_over"] = t
+        failed = "Windows does not let loadcap limit a job's CPU: " + failed if failed else ""
         active = bool(jobs) and t - m["last_over"] < 3.0        # (what a held job gets varies from second to second)
-        before = (c["active"], c["unreachable"])
+        before = (c["active"], c["unreachable"], c["jobs"]["active"])
+        if jobs_limit > 0:
+            duty = round(budget / 100.0, 3) if active else 1.0
+            c["jobs"] = {"limit_pct": jobs_limit, "active": active, "duty": duty, "used_pct": round(ctrl, 1),
+                         "action": stuck or failed or self._jobs_words(jobs_limit, ctrl, active and budget >= jobs_limit, duty)}
+        active = active and limit > 0
         c.update(active=active, duty=round(min(1.0, budget / 100.0), 3) if active else 1.0, total_pct=round(total, 1),
-                 controlled_pct=round(ctrl, 1), uncontrolled_pct=round(total - ctrl, 1), unreachable=total - ctrl >= limit)
-        if stuck:
-            c["action"] = stuck
-        elif failed:
-            c["action"] = "Windows does not let loadcap limit a job's CPU: " + failed
-        elif c["unreachable"]:
-            c["action"] = "cap not reachable: %.0f%% comes from other programs (jobs get %.0f%% of the CPU)" % (total - ctrl, budget)
-        elif active:
-            c["action"] = "holding CPU under %d%% (jobs get up to %.0f%% of the CPU)" % (limit, budget)
-        else:
-            c["action"] = "CPU cap %d%% (under limit: %.0f%%)" % (limit, total)
-        if (c["active"], c["unreachable"]) != before:
+                 controlled_pct=round(ctrl, 1), uncontrolled_pct=round(total - ctrl, 1), unreachable=0 < limit <= total - ctrl)
+        c["action"] = "" if limit <= 0 else stuck or failed or self._cap_words(
+            limit, total, total - ctrl, "jobs get up to %.0f%% of the CPU" % budget if active else None)
+        if (c["active"], c["unreachable"], c["jobs"]["active"]) != before:
             self.changed()
 
     def _rates_lift(self, groups=None):
@@ -319,15 +380,14 @@ class FansMixin(object):
         return failed
 
     def heat_tick(self, t=None):
-        """Called every 1-2 s (and by tests with a time of their own). Drives both the fast fan limit
-        and the direct CPU-% cap through one unified throttle sync."""
+        """Every 1-2 s: the fan limit and the CPU cap, and then what is slowed for either (_throttle_sync)."""
         t = now() if t is None else t
         self._continue_leftovers()
         self.cpu_cap_tick(t)
+        self.limits_tick()
         h, m = self.heat, self._heat
         limit = h["limit_rpm"] = self.fan_limit_rpm()
-        cpu_on = self.cpu_cap["limit_pct"] > 0 or self.cpu_cap["active"]
-        if limit is None and not cpu_on and m["paused"] is False and h["status"] == "ok" and \
+        if limit is None and not self.cap_on() and m["paused"] is False and h["status"] == "ok" and \
                 not h["level"] and not self._throttled and not self._tier3:
             return
         if m["paused"] is None:                 # after a start: jobs paused for heat are found in the database
@@ -346,9 +406,8 @@ class FansMixin(object):
             self._throttle_sync(t)
             return
         if rpm is None:
-            # No usable reading: the monitor is not running, has sent nothing for HEAT_STALE_S, or says that it
-            # cannot read the fans. That is neither "over" nor "quiet": the level stays where it is and no
-            # clock runs. After HEAT_NODATA_S it is suspended, visibly, until readings return.
+            # That is neither "over" nor "quiet": the level stays where it is and no clock runs. After HEAT_NODATA_S the limit is
+            # suspended, visibly, until readings return.
             m.update(above=None, below=None, atlimit=None)
             m["nodata"] = m["nodata"] or t
             if not m["suspended"] and t - m["nodata"] >= HEAT_NODATA_S:
@@ -372,19 +431,15 @@ class FansMixin(object):
                            level="warn", private=True)
             self._heat_status("over", t)
             if h["level"] == 0:
-                # Cut fast: jump immediately to level 3 (background priority + 50% duty)
                 self._heat_level(3, t)
             elif h["level"] < 5 and t - m["stepped"] >= HEAT_STEP_S:
                 self._heat_level(h["level"] + 1, t)
             elif h["level"] == 5 and t - max(m["level5"] or t, m["paused_at"]) >= HEAT_PAUSE_S:
                 self._heat_pause_one(t)
         else:
-            # Recover slowly: one level down per HEAT_COOL_STEP_S under release threshold, or HEAT_ATLIMIT_S at limit
-            if h["level"]:
-                if m["below"] is not None and t - max(m["below"], m["stepped"]) >= HEAT_COOL_STEP_S:
-                    self._heat_level(h["level"] - 1, t)
-                elif m["atlimit"] is not None and t - max(m["atlimit"], m["stepped"]) >= HEAT_ATLIMIT_S:
-                    self._heat_level(h["level"] - 1, t)
+            if h["level"] and (m["below"] is not None and t - max(m["below"], m["stepped"]) >= HEAT_COOL_STEP_S or
+                               m["atlimit"] is not None and t - max(m["atlimit"], m["stepped"]) >= HEAT_ATLIMIT_S):
+                self._heat_level(h["level"] - 1, t)
             if m["paused"]:
                 if m["below"] is not None and t - max(m["below"], m["resumed"]) >= HEAT_RESUME_S:
                     self._heat_resume(t, "the fans are under your limit again")
@@ -397,6 +452,24 @@ class FansMixin(object):
             self._heat_status(status, t)
         self._throttle_sync(t)
 
+    def fan_changed(self):
+        """The settings have changed: say at once what a new fan limit means. The next tick acts on it."""
+        t, f, h = now(), self.fans, self.heat
+        before, limit = h["limit_rpm"], self.fan_limit_rpm()
+        h["limit_rpm"] = limit
+        rpm = max([x["rpm"] for x in f["fans"]] or [0]) if f is not None else 0
+        if limit is None:
+            if h["level"]:
+                self._heat_level(0, t, "the fan limit is off")
+            self._heat_status("ok", t)
+        elif h["status"] == "over" and f is not None and rpm <= limit:
+            self._heat_status("cooling", t)
+        elif h["status"] == "cooling" and limit != before and rpm > limit:
+            self._heat["above"] = t - HEAT_OVER_S       # (the jobs are slowed already: no need to wait and see)
+            self._heat_status("over", t)
+        elif h["status"] == "ok":
+            h["action"] = ""            # (it may still say that the limit is off)
+
     def _heat_status(self, status, t):
         if self.heat["status"] != status:
             self.heat.update(status=status, since=t)
@@ -404,9 +477,6 @@ class FansMixin(object):
 
     def _heat_level(self, level, t, why=""):
         h, m = self.heat, self._heat
-        level = max(0, min(5, level))
-        if level == h["level"]:
-            return
         h["level"] = level
         m["stepped"], m["level5"] = t, (t if level == 5 else None)
         h["action"] = ((LOCAL + "jobs run at full speed") if level == 0 else (LOCAL + "jobs moved to background priority") if level == 1
@@ -425,7 +495,6 @@ class FansMixin(object):
         the newest. A user pause is never touched."""
         h, m = self.heat, self._heat
         m["paused_at"] = t
-        pri = {s["id"]: s["priority"] for s in self.db.q("SELECT id, priority FROM sessions")}
         cands = [j for j in self.active_jobs(cloud=False)
                  if j["state"] in ("running", "resuming") and j["desired"] == "running" and not j["exited"]
                  and not j.get("relaunch_wait") and not j["cancel_requested"]
@@ -433,15 +502,13 @@ class FansMixin(object):
         if not cands:
             h["action"] = "every %sjob is slowed or paused; nothing more can be done" % LOCAL
             return
-        cands.sort(key=lambda j: (-(pri.get(j["session_id"]) or 2), -(j["created_at"] or 0)))
-        j = cands[0]
+        j = self.least_important(cands)[0]
         ask = self._authority(j)[0] is None     # not a process client.py reported: its session has to pause it
         self.request_pause(j["id"], "heat")
         m["paused"] = True
         h["action"] = "paused '%s'" % j["label"]
-        self.event("Paused '%s': the fans are still over your limit with every job slowed%s. It resumes when they are quiet"
-                   % (j["label"], "; its session was asked to pause it" if ask else ""), level="warn",
-                   session_id=j["session_id"], tab_id=j["tab_id"], private=True, job_id=j["id"])
+        self.job_event(j, "Paused '%s': the fans are still over your limit with every job slowed%s. It resumes when they are quiet"
+                       % (j["label"], "; its session was asked to pause it" if ask else ""), "warn", private=True)
         if ask:
             self.outbox(j["session_id"], "command", {
                 "kind": "stop_job", "job_id": j["id"], "label": j["label"], "reason": "heat",

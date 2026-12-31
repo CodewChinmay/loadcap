@@ -83,7 +83,7 @@ def free_port():
             return port
 
 
-def wait(pred, what, timeout=30):
+def wait(pred, what, timeout=60):
     t0 = time.time()
     while time.time() - t0 < timeout:
         v = pred()
@@ -201,7 +201,7 @@ def client_checks(sid, tid):
     s0 = job(jid)["step"]
     p, _ = start_job(sid, tid, "e2e-recancel", register=False)
     try:
-        wait(lambda: job(jid)["state"] == "running" and job(jid)["step"] > s0 + 20, "restarted job runs", timeout=15)
+        wait(lambda: job(jid)["state"] == "running" and job(jid)["step"] > s0 + 20, "restarted job runs")
         ok = p.poll() is None
     except AssertionError:
         ok = False
@@ -225,13 +225,13 @@ def client_checks(sid, tid):
 
     # relaunch through a compound resume_cmd keeps /bin/sh as the parent: it must be reaped when the job ends
     p, z = start_job(sid, tid, "e2e-shell", prefix="cd %s && " % TMP)
-    wait(lambda: job(z)["last_checkpoint_at"], "a checkpoint before SIGKILL", timeout=15)      # (without one it isn't started again)
+    wait(lambda: job(z)["last_checkpoint_at"], "a checkpoint before SIGKILL")      # (without one it isn't started again)
     os.killpg(p.pid, signal.SIGKILL)
-    wait(lambda: job(z)["state"] == "needs_relaunch", "crash detected", timeout=20)
+    wait(lambda: job(z)["state"] == "needs_relaunch", "crash detected")
     api("POST", "/jobs/%s/resume" % z)
-    wait(lambda: job(z)["state"] == "running", "relaunched", timeout=30)
+    wait(lambda: job(z)["state"] == "running", "relaunched")
     api("POST", "/jobs/%s/cancel" % z)
-    wait(lambda: job(z)["state"] == "finished", "cancel", timeout=20)
+    wait(lambda: job(z)["state"] == "finished", "cancel")
     port = U.rsplit(":", 1)[1]
     cpid = str(api("GET", "/state")["server"]["pid"])      # (portable: no lsof, whose path differs by OS)
 
@@ -239,7 +239,7 @@ def client_checks(sid, tid):
         out = subprocess.check_output(["/bin/ps", "-axo", "ppid=,stat="]).decode()
         return [l for l in out.splitlines() if l.split()[:1] == [cpid] and "Z" in l.split()[1]]
     try:
-        wait(lambda: not zombies(), "relaunch shell reaped", timeout=15)
+        wait(lambda: not zombies(), "relaunch shell reaped")
         ok = True
     except AssertionError:
         ok = False
@@ -254,7 +254,7 @@ def client_checks(sid, tid):
                           "--label", "e2e-late"],     # no session: the throwaway coordinator below has none
                          env=dict(os.environ, LOADCAP_URL=u2, LOADCAP_CKPT_SECONDS="0.5", LOADCAP_POLL_SECONDS="0.3"), start_new_session=True,
                          stdout=open(os.path.join(TMP, "e2e-late.log"), "a"), stderr=subprocess.STDOUT)
-    wait(lambda: os.path.exists(os.path.join(late_dir, "loadcap_job.json")), "e2e-late started while coordinator down", timeout=15)
+    wait(lambda: os.path.exists(os.path.join(late_dir, "loadcap_job.json")), "e2e-late started while coordinator down")
     env = dict(os.environ, LOADCAP_PORT=port2, LOADCAP_DB=os.path.join(TMP, "late.db"), LOADCAP_NO_SLEEPWATCH="1", LOADCAP_HOME=TMP)
     co = subprocess.Popen([PY, "-m", "loadcap.server"], cwd=BASE, env=env, start_new_session=True,
                           stdout=open(os.path.join(TMP, "late-coordinator.log"), "a"), stderr=subprocess.STDOUT)
@@ -265,7 +265,7 @@ def client_checks(sid, tid):
             except Exception:
                 return None
         try:
-            got = wait(late, "late registration", timeout=20)
+            got = wait(late, "late registration")
         except AssertionError:
             got = None
         check("job started while the coordinator was down registers itself when it comes up", bool(got) and p.poll() is None)
@@ -305,7 +305,7 @@ def client_checks(sid, tid):
             "    await t\n"
             "    await a.relay_push()\n"
             "    print(len(sent), list(sent[-1].values())[0]['desired'])\n"
-            "asyncio.get_event_loop().run_until_complete(main())\n")
+            "asyncio.run(main())\n")
     env = dict(os.environ, LOADCAP_DB=os.path.join(TMP, "relay.db"), LOADCAP_PORT=port2, LOADCAP_NO_SLEEPWATCH="1", LOADCAP_HOME=TMP)
     out = subprocess.run([PY, "-c", code], cwd=BASE, env=env, capture_output=True, text=True)
     check("relay: a change made while a control push is in flight is pushed afterwards (not dropped)",
@@ -328,8 +328,8 @@ def cancel_run_checks():
             wait(lambda: job(jid)["state"] == "paused", label + " frozen")
         api("POST", "/jobs/%s/cancel" % jid)
         try:
-            wait(lambda: job(jid)["state"] == "finished", label + " cancelled", timeout=20)
-            rc = p.wait(timeout=20)
+            wait(lambda: job(jid)["state"] == "finished", label + " cancelled")
+            rc = p.wait(timeout=60)
         except Exception:
             rc = None
         finally:
@@ -362,7 +362,7 @@ def _end_part(*jids):
     for j in jids:
         api("POST", "/jobs/%s/cancel" % j)
     for j in jids:
-        wait(lambda: job(j)["state"] == "finished", "cancel", timeout=40)
+        wait(lambda: job(j)["state"] == "finished", "cancel")
 
 
 def _drop_jobs(sid):
@@ -371,7 +371,7 @@ def _drop_jobs(sid):
     try:
         for j in mine():
             api("POST", "/jobs/%s/cancel" % j)
-        wait(lambda: not mine(), "the jobs to end", timeout=20)
+        wait(lambda: not mine(), "the jobs to end")
     except Exception as e:  # noqa
         print("(clean-up: %r)" % e)
 
@@ -394,7 +394,7 @@ def part_pause(sid, tid):
     wait(lambda: job(jid)["state"] == "running" and job(jid)["step"] > s1 + 5, "resumed")
     check("website resume: running again from the same step", True, "now step %s" % job(jid)["step"])
     try:
-        wait(lambda: (sse.states(jid, t) or [(None, None)])[-1][0] == "running", "SSE frame", timeout=3)
+        wait(lambda: (sse.states(jid, t) or [(None, None)])[-1][0] == "running", "SSE frame")
     except AssertionError:
         pass
     st = sse.states(jid, t)
@@ -410,7 +410,7 @@ def part_pause(sid, tid):
     wait(lambda: job(jid)["state"] == "paused", "paused via session")
     hb = api("POST", "/sessions/%s/heartbeat" % sid, {})
     try:
-        wait(lambda: ("paused", "user") in sse.states(jid, t), "SSE frame", timeout=3)
+        wait(lambda: ("paused", "user") in sse.states(jid, t), "SSE frame")
     except AssertionError:
         pass
     seen = sse.states(jid, t)
@@ -424,10 +424,10 @@ def part_pause(sid, tid):
     wait(lambda: job(jid)["state"] == "running", "running before quick toggle")
     api("POST", "/jobs/%s/pause" % jid, {"reason": "user"})
     api("POST", "/jobs/%s/resume" % jid)
-    wait(lambda: job(jid)["state"] == "running", "quick toggle settles", timeout=20)
+    wait(lambda: job(jid)["state"] == "running", "quick toggle settles")
     s0 = job(jid)["step"]
     try:        # (it makes steps again; a slow CI runner may take more than a couple of seconds)
-        wait(lambda: job(jid)["state"] == "running" and job(jid)["step"] > s0, "steps after the quick toggle", timeout=15)
+        wait(lambda: job(jid)["state"] == "running" and job(jid)["step"] > s0, "steps after the quick toggle")
         moved = True
     except AssertionError:
         moved = False
@@ -487,8 +487,8 @@ def part_guard(sid, tid):
     old = api("GET", "/settings")["ram_headroom_gb"]
     api("PUT", "/settings", {"ram_headroom_gb": int(api("GET", "/state")["mac"]["ram_total_gb"]) + 10})
     try:
-        wait(lambda: job(jid2)["reason"] == "guard" and job(jid2)["state"] == "paused", "guard pause", timeout=30)
-        wait(lambda: p2.poll() is not None, "guard exit", timeout=20)
+        wait(lambda: job(jid2)["reason"] == "guard" and job(jid2)["state"] == "paused", "guard pause")
+        wait(lambda: p2.poll() is not None, "guard exit")
         check("guard tripped: newest low-priority Mac job saved and exited (reason guard)",
               job(jid2)["exited"] and job(jid)["state"] in ("running", "pausing", "paused"))
         lr = api("POST", "/leases", {"session_id": sid, "backend": "mac", "ram_gb": 1, "cpu_cores": 1})
@@ -502,7 +502,7 @@ def part_guard(sid, tid):
     wait(lambda: job(jid)["state"] == "paused", "pause-all")
     api("POST", "/resume-all")
     wait(lambda: job(jid)["state"] == "running", "resume-all (live job)")
-    wait(lambda: job(jid2)["state"] in ("resuming", "running"), "resume-all relaunches the guard-stopped job", timeout=30)
+    wait(lambda: job(jid2)["state"] in ("resuming", "running"), "resume-all relaunches the guard-stopped job")
     check("pause-all / resume-all (relaunches the guard-stopped job too)", True)
     _end_part(jid, jid2)
 
@@ -510,19 +510,19 @@ def part_guard(sid, tid):
 def part_relaunch(sid, tid):
     # 3. kill -9 and resume (coordinator relaunches resume_cmd)
     p, jid = start_job(sid, tid, "e2e-kill-relaunch")
-    ck = wait(lambda: job(jid)["last_checkpoint_at"], "checkpoint before SIGKILL", timeout=15)
+    ck = wait(lambda: job(jid)["last_checkpoint_at"], "checkpoint before SIGKILL")
     os.killpg(p.pid, signal.SIGKILL)   # own session/group (start_new_session) -> kills only the job
-    wait(lambda: job(jid)["state"] == "needs_relaunch", "crash detected", timeout=20)
+    wait(lambda: job(jid)["state"] == "needs_relaunch", "crash detected")
     check("SIGKILL detected: job marked needs_relaunch", True, "last checkpoint %.0fs before kill" % (time.time() - ck))
     api("POST", "/jobs/%s/resume" % jid)
-    wait(lambda: job(jid)["state"] == "running" and job(jid)["pid"] and job(jid)["pid"] != p.pid, "relaunched", timeout=30)
+    wait(lambda: job(jid)["state"] == "running" and job(jid)["pid"] and job(jid)["pid"] != p.pid, "relaunched")
 
     def resumed():
         with open(os.path.join(LOADCAP_HOME, "logs", "job_%s.log" % jid)) as f:
             return [l for l in f.read().splitlines() if "resumed from ckpt-" in l]
     # the job reports running when it attaches, just before it loads its checkpoint and logs this line
     try:
-        wait(resumed, "the resume line", timeout=15)
+        wait(resumed, "the resume line")
     except AssertionError:
         pass
     check("relaunch resumed from the latest checkpoint", resumed(), resumed()[-1:])

@@ -1,5 +1,5 @@
 // Shared presentational pieces. No network code lives here.
-import { Children, Component, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Children, Component, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { progressPct, SOURCE_LABEL, srcOf } from './format.js';
 import { THEME_CHOICES, useTheme } from './theme.js';
 import { createPortal } from 'react-dom';
@@ -36,18 +36,15 @@ export function Pill({ tone = 'neutral', children, title }) {
   );
 }
 
-// provenance chip only when it isn't the agent (You, Research, System); unmarked rows come from the agent.
-// `plain` (table columns): the agent is written as muted text so the column is never blank.
-// `always` (Decisions): every row carries its author chip, the agent's too
+// Who wrote a row, when it isn't the agent. `plain`: the agent as muted text, so that a table's column is never blank. `always`: the agent's chip too.
 export function SourceTag({ source, plain = false, system = false, always = false }) {
   const s = system ? 'system' : srcOf(source);
   if (s === 'agent' && !always) return plain ? <span className="src-plain">Agent</span> : null;
   return <span className={`src src-${s}`}>{SOURCE_LABEL[s]}</span>;
 }
 
-// Error boundary: one malformed record breaks only the part that renders it, never the whole page.
-// It tries again when the records change (the bad one may have been fixed or dropped), but not on the
-// 2-second `sys` frames, which only replace mac/guard/heat and would otherwise make it re-throw constantly.
+// One malformed record breaks only the part that shows it. It is tried again when the records change, but not on the 2-second `sys` frames, which only replace
+// mac/guard/heat and would make it throw all the time.
 const recordsOf = (s) => (s && typeof s === 'object'
   ? Object.keys(s).filter((k) => k !== 'mac' && k !== 'guard' && k !== 'heat' && k !== 'sys_ts').map((k) => s[k]) : [s]);
 const sameRecords = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -113,9 +110,7 @@ export function TableWrap({ children }) {
   return <div className="table-wrap">{children}</div>;
 }
 
-// the fill is slate for normal use, including full at the cap (the text says "full");
-// amber only for real caution, red only beyond a limit. `limit` (0-1) draws the limit as a tick, and only the
-// part of the bar above it is red.
+// `limit` (0-1): drawn as a tick; only the part of the bar above it is red.
 export function Meter({ label, value, frac, tone = 'neutral', note, limit = null, limitLabel = null, limitNote = null, full = false, waiting = 0, held = false }) {
   const f = frac == null || !isFinite(frac) ? null : Math.max(0, Math.min(1, frac));
   const lim = limit == null || !isFinite(limit) ? null : Math.max(0, Math.min(1, limit));
@@ -210,10 +205,8 @@ export function Words({ children }) {
   return <>{w.map((x, i) => (/^\s+$/.test(x) ? x : x ? <span key={i} className="nw">{x}</span> : null))}</>;
 }
 
-// "a · b · c". a wrapped line never starts or ends with the dot. Each item carries its separator in front
-// (" · ", a fixed-width inline-block), the first item a blank of the same width; the line breaks only between items. The
-// .seps box is pulled left by that width and clipped there (clip-path), so the separator in front of whichever item
-// starts a line falls in the clipped strip. The dots stay in the text (" · " in innerText / for screen readers).
+// "a · b · c", without a dot at the start or end of a wrapped line: each item has its separator in front, and the box is pulled left by that width and clipped
+// there. The dots stay in the text for screen readers.
 export function Seps({ children, sep = '·' }) {
   const items = Children.toArray(children).filter((x) => x != null && x !== false && x !== '');
   return <span className="seps-in">{items.map((x, i) => (
@@ -221,9 +214,41 @@ export function Seps({ children, sep = '·' }) {
   ))}</span>;
 }
 
-// a scroll row that snaps item starts to a 16 px inset can also rest at its far end, where the first visible
-// item may be cut at the left edge. A trailing spacer (the list's ::after, width --snap-end) makes that end a snap point
-// too: the shortest extra width that puts an item start exactly at the inset when the row is scrolled all the way.
+// The Tab key stays inside a panel that lies over the page
+export function keepTabIn(e, el) {
+  const f = el ? [...el.querySelectorAll('button, a[href], select, input, textarea, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled) : [];
+  if (!f.length) return;
+  if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+  else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+}
+
+// An open menu closes on a click outside of refs, on Escape and when the window changes its size. close(byKey), or false while it is shut.
+export function useDismiss(refs, close, touch = false) {
+  useEffect(() => {
+    if (!close) return undefined;
+    const onDown = (e) => { if (!refs.some((r) => r.current && r.current.contains(e.target))) close(false); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(true); } };
+    const onResize = () => close(false);
+    document.addEventListener('mousedown', onDown);
+    if (touch) document.addEventListener('touchstart', onDown, { passive: true });
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('touchstart', onDown); document.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize); };
+  });
+}
+
+// Where a row that scrolls sideways goes on: -> [the classes that fade those ends, look again]
+export function useFades(ref) {
+  const [edge, setEdge] = useState({ l: false, r: false });
+  const check = useCallback(() => {
+    const el = ref.current;
+    if (el) setEdge({ l: el.scrollLeft > 2, r: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
+  }, [ref]);
+  return [`${edge.l ? 'fade-l' : ''} ${edge.r ? 'fade-r' : ''}`, check];
+}
+
+// A row that snaps to the start of its items can also rest at its far end, with an item cut at the left. A trailing spacer (the list's ::after, --snap-end wide)
+// puts an item's start there.
 export function snapEnd(el, pad = 16) {
   if (!el) return;
   el.style.setProperty('--snap-end', '0px');
@@ -236,9 +261,7 @@ export function snapEnd(el, pad = 16) {
   if (add > 0.5) el.style.setProperty('--snap-end', `${Math.ceil(add)}px`);
 }
 
-// the section chip rows (Overview views, tab-page sections). Left / Right move focus to the previous / next chip
-// (wrapping), Home / End to the first / last; the row scrolls sideways (never the page) so the focused chip clears the
-// 16 px inset. Space activates a link chip like Enter does. Focus moves only; Enter / Space / click activates (manual activation).
+// Left / Right / Home / End in a row of chips. They only move the focus; the row scrolls, never the page. Space opens a link chip as Enter does.
 export function chipKeys(e) {
   const list = e.currentTarget;
   const items = [...list.querySelectorAll('[data-chip]')];
@@ -276,9 +299,7 @@ export function Empty({ children }) {
   return <p className="empty">{children}</p>;
 }
 
-// meaningful text is never cut off for good. It wraps to at most `lines` lines; when that hides some of
-// it, a "more" button (keyboard reachable, aria-expanded) shows the rest inline, and "less" folds it again.
-// clamped, "more" sits at the end of the last line (over a short fade); open, "less" follows the text.
+// Text on at most `lines` lines, with a "more" button when that hides some of it.
 export function MoreText({ as: Tag = 'p', className = '', lines = 2, children, what = 'text' }) {
   const ref = useRef(null);
   const [open, setOpen] = useState(false);
@@ -304,9 +325,7 @@ export function MoreText({ as: Tag = 'p', className = '', lines = 2, children, w
   );
 }
 
-// text clamped to `lines` lines, cut only between words (never "featur…"): when it does not fit, words are dropped from the
-// end until "… more" fits on the last line; "more" opens the full text in place and "less" folds it again. Hyphenated tokens
-// ("CIFAR-100") never break (Keep).
+// The same, cut only between words: words are dropped from the end until "… more" fits on the last line. Hyphenated names ("CIFAR-100") never break (Keep).
 export function ClampWords({ text, lines = 4, className = '', what = 'text' }) {
   const full = String(text ?? '').replace(/\s+/g, ' ').trim();
   const ref = useRef(null);
@@ -350,9 +369,7 @@ export function ClampWords({ text, lines = 4, className = '', what = 'text' }) {
   );
 }
 
-// a small help popover for one control (the (i) next to Resume all). It opens under the header,
-// right-aligned to its button (it flips left, never past the viewport), at most 320 px wide; focus moves into it on open and back to
-// the button on close (Escape, a click outside). The reading guide is not here: "How to read this" opens it on its own.
+// The help of one control (the (i) next to Resume all), under the header and never past the edge of the window.
 export function HelpPopover({ btn, onClose, id, label, children }) {
   const pop = useRef(null);
   const [pos, setPos] = useState(null);
@@ -366,16 +383,7 @@ export function HelpPopover({ btn, onClose, id, label, children }) {
     setPos({ top, left: Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w)), w });
   }, [btn]);
   useEffect(() => { if (pos && pop.current) pop.current.focus({ preventScroll: true }); }, [pos]);
-  useEffect(() => {
-    const onDown = (e) => { if (!(btn.current && btn.current.contains(e.target)) && !(pop.current && pop.current.contains(e.target))) onClose(false); };
-    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); onClose(true); } };
-    const onResize = () => onClose(false);
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('touchstart', onDown, { passive: true });
-    document.addEventListener('keydown', onKey);
-    window.addEventListener('resize', onResize);
-    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('touchstart', onDown); document.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize); };
-  }, [btn, onClose]);
+  useDismiss([btn, pop], onClose, true);
   return createPortal(
     <div className="pub-pop help-pop" id={id} role="dialog" aria-label={label} tabIndex={-1} ref={pop}
       style={pos ? { top: pos.top, left: pos.left, width: pos.w } : { visibility: 'hidden' }}>

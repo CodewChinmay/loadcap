@@ -150,11 +150,12 @@ xcodebuild -scheme App -jobs 4 build</code></pre></div>
 
 <section class="with">
 <h2 id="where-loadcap-fits">Where loadcap fits</h2>
-<p>These tools act on one process. If several builds run at once, for example from coding agents, <a href="/loadcap/">loadcap</a> makes them wait for each other and applies one limit to all jobs started through it. You can change it while they run:</p>
-<div class="code"><pre tabindex="0"><code>loadcap run --cpu 4 --ram 6 -- npm run build
-loadcap cap 50
-loadcap cap off</code></pre></div>
-<p>Here 50 means half of the whole Mac, with other programs counted in, not half of one core. Like <code>cpulimit</code>, it slows jobs with stop and continue signals. It cannot cap an app or a process that you started without it. One side effect: while a cap slows jobs, it also moves busy commands of coding agents to the background, unless you <a href="https://github.com/Ibrahem-al/loadcap/blob/main/docs/faq.md#does-loadcap-throttle-applications-it-did-not-launch">turn that off</a>. For a single process, the commands above are enough.</p>
+<p><a href="/loadcap/">loadcap</a>, our open-source tool, holds a command and everything it starts to an average number of cores:</p>
+<div class="code"><pre tabindex="0"><code>loadcap run --max-cpu 4 -- npm run build</code></pre></div>
+<p>Like <code>cpulimit</code>, it does that with stop and continue signals, so a test with a tight timeout may fail. With <code class="flag">--max-cpu 1</code>, two loops that each wanted a full core got 49% and 48% on our Mac.</p>
+<p>It also makes several builds wait for each other, for example those of coding agents. This lets all of them together ask for half of the Mac’s cores and memory, but only while you use the keyboard or mouse, and for five minutes after:</p>
+<div class="code"><pre tabindex="0"><code>loadcap limits when active 50%</code></pre></div>
+<p>More jobs then wait, and running ones are slowed above half of the CPU. <code>loadcap limits when active off</code> undoes it. loadcap cannot limit an app or a process that you started without it. For a single process, the commands above are enough.</p>
 </section>
 <p class="meta">Run on macOS 27.2 on an M5 Pro, 25, 28 and 29 December 2026. We do not have an Intel Mac. Percentages are CPU time over five to eight seconds. Other programs were using the Mac.</p>
 </div>
