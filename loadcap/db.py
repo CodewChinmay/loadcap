@@ -181,6 +181,14 @@ MIGRATIONS = (      # additive only; each one fails harmlessly once it has been 
     "CREATE INDEX IF NOT EXISTS jobs_relaunch_wait ON jobs(relaunch_wait) WHERE relaunch_wait=1",
     "CREATE INDEX IF NOT EXISTS jobs_lingering ON jobs(linger_since) WHERE linger_since IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS jobs_final_drain ON jobs(final_drain) WHERE final_drain=1",
+    # the newest finished jobs, in the state and in the pages of the history (core/snapshot.py, LAST_CHANGE)
+    "CREATE INDEX IF NOT EXISTS jobs_finished ON jobs(COALESCE(ended_at, updated_at, created_at), updated_at) WHERE state='finished'",
+    "CREATE INDEX IF NOT EXISTS jobs_tab ON jobs(tab_id) WHERE tab_id IS NOT NULL",
+    # the open sessions and those of the last day, and the leases of the last hour (each `loadcap run` leaves one of both)
+    "CREATE INDEX IF NOT EXISTS sessions_status ON sessions(status, ended_at)",
+    "CREATE INDEX IF NOT EXISTS leases_released ON leases(released_at)",
+    # what a session has not fetched yet: each heartbeat looks for it
+    "CREATE INDEX IF NOT EXISTS outbox_unread ON outbox(session_id) WHERE delivered_at IS NULL",
     # how a relaunch starts resume_cmd with a memory limit: the `loadcap run -q` in front of it. NULL: nobody said (relaunch_cmd)
     "ALTER TABLE jobs ADD COLUMN resume_run TEXT",
     # a `loadcap run` job: may its command start at any moment (core/held.py)? 0: not before it has asked (POST
@@ -329,27 +337,36 @@ class DB:
         return DB(self.path, _reader=True)
 
     @staticmethod
-    def _decode(row):
-        if row is None:
-            return None
-        d = dict(row)
-        for k, v in d.items():
-            if k in JSON_COLS and isinstance(v, str):
-                try:
-                    d[k] = json.loads(v)
-                except ValueError:
-                    pass
-            elif k in BOOL_COLS and v is not None:
-                d[k] = bool(v)
-        return d
+    def _decoder(cursor):
+        """-> what makes a dict of one row of this result. (A job has over 60 columns. Which of them need a look is worked out once, and
+        dict(row) would search the row for each name: both together took most of the time that a long history needs.)"""
+        names = [c[0] for c in cursor.description or ()]
+        in_json, in_bool = [k for k in names if k in JSON_COLS], [k for k in names if k in BOOL_COLS and k not in JSON_COLS]
+
+        def decode(row):
+            d = dict(zip(names, row))
+            for k in in_json:
+                if isinstance(d[k], str):
+                    try:
+                        d[k] = json.loads(d[k])
+                    except ValueError:
+                        pass
+            for k in in_bool:
+                if d[k] is not None:
+                    d[k] = bool(d[k])
+            return d
+        return decode
 
     def q(self, sql, args=()):
         with self.lock:
-            return [self._decode(r) for r in self.conn.execute(sql, args).fetchall()]
+            cursor = self.conn.execute(sql, args)
+            return list(map(self._decoder(cursor), cursor.fetchall()))
 
     def one(self, sql, args=()):
         with self.lock:
-            return self._decode(self.conn.execute(sql, args).fetchone())
+            cursor = self.conn.execute(sql, args)
+            row = cursor.fetchone()
+            return None if row is None else self._decoder(cursor)(row)
 
     def writes(self):
         """How many rows this connection has written. (Every write goes through it: the same number means nothing changed.)"""
@@ -440,7 +457,7 @@ class DB:
 
     def kv_get(self, key, default=None):
         r = self.one("SELECT value FROM kv WHERE key=?", (key,))
-        return default if r is None else r["value"]  # already JSON-decoded by _decode
+        return default if r is None else r["value"]  # already JSON-decoded by _decoder
 
     def kv_set(self, key, value):
         self.x("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)", (key, json.dumps(value)))

@@ -19,6 +19,17 @@ Only results that were actually measured are committed; each file says when and 
 `everyday.py` measures the time that `loadcap run` adds to a command, what an idle coordinator uses, and how long a short test waits
 behind another agent's builds. At most four cores are busy. [Results](../docs/benchmark.md#what-it-costs-and-what-taking-turns-changes).
 
+## A long history and a long queue
+
+`scale.py` measures how long each command, the agents' hook and the coordinator's answers take with 50,000 finished jobs and 200 waiting ones:
+
+```bash
+python bench/scale.py --jobs 50000 --days 10 --waiting 200
+```
+
+It starts a coordinator of its own in a temporary folder. The history consists of copies of one real job, and one process plays the waiting ones, so it needs about 0.5 GB and one core.
+In a real history the commands vary more, so `loadcap report` can take longer than here.
+
 ## More jobs than the memory can hold
 
 `oversubscribed.py` measures the case loadcap is made for, on a throwaway Linux machine or a GitHub macOS runner only: it

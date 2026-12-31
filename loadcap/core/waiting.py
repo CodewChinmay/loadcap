@@ -7,7 +7,7 @@ from .. import run_wait, top
 from ..run_wait import DISK
 
 from .learned import SMALL
-from .procs import now
+from .procs import now, same_jobs
 
 
 class WaitingMixin(object):
@@ -76,6 +76,7 @@ class WaitingMixin(object):
         self._leases_answer = (writes, mac, answer)
         return answer
 
+    @same_jobs()
     def explain_waits(self, rows):
         """rows: the granted and queued leases. Adds to each queued Mac lease position, held_back (as in `queue`), free ({ram_gb, cpu_cores}: what
         a new lease could get now, after the headroom, promised memory and the caps) and held_by (_holders, each as
@@ -149,6 +150,7 @@ class WaitingMixin(object):
         j = self.job(g["job_id"], must=False)
         return j is not None and j["waiter_pid"] is not None and (not j["pid"] or 0 <= now() - g["granted_at"] < 10)
 
+    @same_jobs()
     def wait_ahead(self, b):
         """For the agents' hook, just before it queues a command: would it wait now, for what, and how many are ahead?
         -> {waits, reason, ahead, holder: {label, for_s, cwd} or None}. A dry run like check_lease(), with one difference: sizes that are

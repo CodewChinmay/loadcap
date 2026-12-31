@@ -178,6 +178,24 @@ def one_look():
         _look.on, _look.table = False, None
 
 
+@contextlib.contextmanager
+def same_jobs():
+    """In here Core.job() reads each job from the database once: an answer about 200 waiting jobs asked 2,000 times for the same few that
+    run. For answers only: nothing that changes a job may be called in here."""
+    outer = getattr(_look, "jobs", None)
+    if outer is None:
+        _look.jobs = {}
+    try:
+        yield
+    finally:
+        _look.jobs = outer
+
+
+def jobs_read():
+    """{id: row or None} within same_jobs, else None"""
+    return getattr(_look, "jobs", None)
+
+
 def _processes():
     """All processes: {pid: (parent, group, ...)}, {parent: its children}, {group: its members}. The last two without the coordinator
     and its parent: a `loadcap run` in the job may have started it."""

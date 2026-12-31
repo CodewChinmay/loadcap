@@ -34,6 +34,12 @@ FIELDS = ("id", "label", "state", "reason", "end_reason", "exited", "created_at"
           "resume_cmd", "cwd", "paused_at", "updated_at", "waited_for", "relaunches")
 
 
+# What build() reads of a job: for the counts of the short one, and what the other needs beside that
+COUNTS = ("id", "label", "resume_cmd", "state", "reason", "end_reason", "exited", "released", "relaunch_wait", "relaunches", "pid", "waiter_pid",
+          "created_at", "updated_at", "started_at", "pid_started", "ended_at", "run_s")
+MORE = ("resources", "cwd", "paused_at", "waited_for", "unnamed", "max_ram", "resume_run")
+
+
 def build(core, days, short=False):
     """The answer to GET /report: the jobs of `loadcap run` in these days, and what the learned sizes hold. short: only how many
     there were, how many of them waited, and how long (for `loadcap status`, when GET /state doesn't list them all)."""
@@ -41,15 +47,23 @@ def build(core, days, short=False):
     if not 1 <= days <= MOST_DAYS:
         raise ApiError(400, "days must be from 1 to %d: learned sizes are not kept longer" % MOST_DAYS)
     t = time.time()
+    # (only what it needs: `loadcap status` asks for the short one, there may be thousands of jobs, and each has over 60 columns)
+    which = "SELECT %s FROM jobs WHERE backend='mac' AND waiter_pid IS NOT NULL AND created_at > ? ORDER BY created_at"
     with core.rdb.read_tx() as db:
-        rows = db.q("SELECT * FROM jobs WHERE backend='mac' AND waiter_pid IS NOT NULL AND created_at > ? ORDER BY created_at",
-                    (t - days * 86400.0,))
-        sizes = db.q("SELECT key, data FROM command_sizes")
-    jobs, unread = each(lambda j: None if of_doctor(j) else core.job_view(j), rows)
-    jobs = [j for j in jobs if j]
+        rows = db.q(which % ", ".join(COUNTS + (() if short else MORE)), (t - days * 86400.0,))
+        sizes = [] if short else db.q("SELECT key, data FROM command_sizes")
+    jobs, unread = each(lambda j: None if of_doctor(j) else core.times_view(j), rows)
     if short:
-        return waits(jobs)
-    jobs, more = each(lambda j: dict({k: j.get(k) for k in FIELDS}, command=command_of(j), label=label_of(j)), jobs)
+        return waits([j for j in jobs if j])
+    names = {}          # (the same few commands, over and over)
+
+    def look(j):
+        j["resume_cmd"] = core.relaunch_cmd(j)[0] or j["resume_cmd"]        # (as in core.job_view)
+        what = tuple(j.get(k) for k in ("resume_cmd", "cwd", "label", "unnamed"))
+        if what not in names:
+            names[what] = command_of(j), label_of(j)
+        return dict({k: j.get(k) for k in FIELDS}, command=names[what][0], label=names[what][1])
+    jobs, more = each(look, [j for j in jobs if j])
     st, mac = core.settings(), core.mac
     return {"at": t, "days": days, "learning": bool(st["learn_sizes"]),
             # (what one job may ask for: more is refused, scheduler._refusal)
