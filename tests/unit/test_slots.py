@@ -355,6 +355,19 @@ def test_wrong_options(args):
     assert e.value.code == 2
 
 
+def test_slots_json(coordinator, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "api", lambda method, path, body=None: coordinator.api(path, method, body))
+    for settings in ({}, {"db": {"places": 2}}):
+        if settings:
+            coordinator.api("/settings", "PUT", {"slots": settings})
+        with pytest.raises(SystemExit) as exit_info:
+            cli.main(["slots", "--json"])
+        assert exit_info.value.code == 0
+        rows = coordinator.api("/slots")["slots"]
+        assert len(rows) == len(settings)
+        assert json.loads(capsys.readouterr().out) == {"schema": 1, "slots": rows}
+
+
 def test_set_and_remove(coordinator, monkeypatch, capsys):
     monkeypatch.setattr(cli, "api", lambda method, path, body=None: coordinator.api(path, method, body))
     for args, code, says in (

@@ -273,7 +273,7 @@ If the first was started with `--label "tests A"`, the second one says:
 loadcap run: queued, number 1 in the queue (waiting for the slot simulator, held by 'tests A'); 'tests A' has held it for 2 s
 ```
 
-`loadcap slots` shows who holds what and who waits. For your agents, put the slot into the [project file](#the-project-file-loadcapjson): then they
+`loadcap slots` shows who holds what and who waits. For scripts, `loadcap slots --json` prints schema version 1 and the slots array, empty when there are no slots. For your agents, put the slot into the [project file](#the-project-file-loadcapjson): then they
 use it without being told. The same name in two projects is the same slot.
 
 **More than one place.** With values, each job gets one of them in a variable:

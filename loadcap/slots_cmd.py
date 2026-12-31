@@ -3,6 +3,7 @@
 `loadcap run --slot NAME` (the client's side) and `loadcap slots`. Who gets a slot is decided in core/slots.py: a slot is
 part of the lease, given together with its cores and memory, and it ends with it."""
 import argparse
+import json
 import re
 import sys
 import time
@@ -76,6 +77,7 @@ def add_parser(sub, fn):
                                    "when another job starts. A name that nobody has set up has one place.",
                        epilog="Examples: loadcap slots set simulator 2; loadcap slots set simulator --values UDID1,UDID2 (each "
                               "job gets one of them, in LOADCAP_SLOT_SIMULATOR); loadcap slots remove simulator")
+    p.add_argument("--json", action="store_true", help="show the slot list as JSON")
     acts = p.add_subparsers(dest="action", metavar="set | remove")
     s = acts.add_parser("set", help="how many jobs may hold it at once, or the values to hand out")
     s.add_argument("name", type=name)
@@ -133,6 +135,9 @@ def main(args, api):
             raise
         print(OLDER, file=sys.stderr)
         return 1
+    if args.json:
+        print(json.dumps({"schema": 1, "slots": rows}))
+        return 0
     if not rows:
         print("no slots are set up or in use; `loadcap run --slot NAME -- <command>` needs no setup")
     for s in rows:
