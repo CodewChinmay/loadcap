@@ -63,7 +63,8 @@ def test_nobody_has_stopped_it(coordinator, start, orphans):     # noqa: F811
         path = "/jobs/%s/stop" % job(coordinator, label)["id"]
         coordinator.api(path, "POST", {}) if stops else p.kill()
         p.wait()
-        until(lambda: job(coordinator, label)["state"] == "finished", "the job to end")
+        # (on a busy computer the coordinator may see the end first: "unknown", until the guard has said how. That has to come)
+        until(lambda: job(coordinator, label)["state"] == "finished" and job(coordinator, label)["end_reason"] != "unknown", "the job to end, and why")
         j = job(coordinator, label)
         assert (j["end_reason"], j["reason"], bool(j["cancel_requested"])) == ("stopped", None if stops else run_endings.KILLED, stops)
         if stops:

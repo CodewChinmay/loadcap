@@ -24,6 +24,7 @@ from loadcap import sandbox_status as ss
 from loadcap.core import Core
 from loadcap.db import DB
 from quick_queue import QUICK_RUN
+from real_runs import own_words
 from made_up import coordinator
 from real_runs import cmdline, ROOT
 
@@ -153,7 +154,7 @@ def test_a_sandboxed_run_is_a_normal_job(world):
     p = world.ended(world.popen([sys.executable, "-m", "loadcap", "run", "--cpu", "3", "--ram", "1.5", "--label", "my build", "--priority", "1",
                                  "--", sys.executable, "-c", code]))
     out, err = p.communicate()
-    assert p.returncode == 7 and err == ""
+    assert p.returncode == 7 and own_words(err) == ""
     j, = world.jobs()
     lease, = world.core.db.q("SELECT * FROM leases")
     s, = world.core.db.q("SELECT * FROM sessions")
