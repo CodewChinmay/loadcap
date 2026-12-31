@@ -78,6 +78,7 @@ class Instance(object):
         self.python = python or sys.executable
         self.url = "http://127.0.0.1:%d" % self.port
         self.proc = None
+        self.log = None
         # off by default, as in a fresh install; suites that exercise the coordinator's relaunches turn it on
         self.allow_relaunch = allow_relaunch
 
@@ -160,6 +161,9 @@ class Instance(object):
                 self.proc.wait(timeout=5)
             wait_for_rest()
         self.proc = None
+        if self.log is not None:
+            self.log.close()
+            self.log = None
 
     def cleanup(self):
         self.stop()

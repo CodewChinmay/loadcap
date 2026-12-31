@@ -112,8 +112,8 @@ Remove-Item Env:LOADCAP_URL -ErrorAction SilentlyContinue
 .venv\Scripts\loadcap.exe run -- .venv\Scripts\python.exe -c "print('it works')"
 ```
 
-Ctrl-C in the first terminal stops the coordinator. On Windows the temporary folder can remain with just
-`coordinator.log` in it. Close the second terminal to discard the temporary settings.
+Ctrl-C in the first terminal stops the coordinator and removes the temporary folder.
+Close the second terminal to discard the temporary settings.
 
 ## Tests and lint
 
