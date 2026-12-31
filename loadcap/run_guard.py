@@ -78,7 +78,10 @@ class Guard(object):
 
 
 def put(folder, name, note):
-    """A small file of JSON, whole or not there at all. (Here, as both sides need it.) -> written"""
+    """A small file of JSON, whole or not there at all. (Here, as both sides need it.) -> written
+    name: with the id that the coordinator gave the job. While that is off, another user's program may answer on its port: no path."""
+    if os.path.basename(name) != name:
+        return False
     tmp = os.path.join(folder, ".%s-%d" % (name, os.getpid()))
     try:
         os.makedirs(folder, 0o777 if os.name == "nt" else 0o700, exist_ok=True)      # (as private_folder() in system.py)

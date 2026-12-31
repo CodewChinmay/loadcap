@@ -3,10 +3,35 @@ programs in heavy_programs.py. For the hook (pre_tool_use.py) and the shims (shi
 import json
 import os
 import re
+import stat
 
 from heavy_programs import (ALL, COMPOSE_VALUED, ENDLESS, FILES_BEHIND, HEAVY, MAY_BE_SHORT, TURBO_VALUED, TYPE_CHECKERS, _after, _bun_test, _endless,
                             _half, _program, _spelled, _sub, _vitest_watches, _watches, _words, never, usual)
 from shell_line import UNREADABLE, Pattern, Unsure, parse, without_variables
+
+
+# The files of a project may be written by somebody who wants this to hang or to fill the memory: before the user has agreed to anything
+# (the hook), and in `loadcap run` with nobody to end it. So a file has an end, and so has all that is done for one command: a large
+# workspace needs some hundred of these steps (each about 0.1 ms).
+MOST_TEXT, MOST_STEPS = 1 << 20, 20000
+_steps_left = [MOST_STEPS]
+
+
+def _spend(steps):
+    _steps_left[0] -= steps
+    if _steps_left[0] < 0:
+        raise Unsure("too much to look at")
+
+
+def read_text(path):
+    """A file that may come with a project. Raises Unsure for one without an end (a link to /dev/zero), a pipe that nobody writes to,
+    or a huge one, and FileNotFoundError."""
+    with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)), encoding="utf-8") as f:
+        text = f.read(MOST_TEXT + 1) if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else None
+    if text is None or len(text) > MOST_TEXT:
+        raise Unsure("not a file of the usual kind")
+    _spend(1 + len(text) // 5000)
+    return text
 
 
 class RunsOn(Unsure):
@@ -223,6 +248,7 @@ def _behind_run(args):
 def _script_commands(script, extra=()):
     """The words of each command in a package script. extra: words from the command line, which go to the last one."""
     out = []
+    _spend(1 + len(script) // 50)
     for c in parse(script):
         words = [w.text for w in c.words]
         if _waits_for_somebody(words):
@@ -309,8 +335,7 @@ def _up(folder):
 
 def _package_json(folder):
     try:
-        with open(os.path.join(folder, "package.json"), encoding="utf-8") as f:
-            return json.load(f)
+        return json.loads(read_text(os.path.join(folder, "package.json")))
     except FileNotFoundError:
         return None
 
@@ -339,8 +364,8 @@ def _workspace(cwd):
     """(folder, patterns) of the workspace around cwd, or None."""
     for d in _up(cwd):
         try:
-            with open(os.path.join(d, "pnpm-workspace.yaml"), encoding="utf-8") as f:
-                block = re.search(r"^packages:[ \t]*\n((?:[ \t]*(?:-.*|#.*)?(?:\n|$))+)", f.read(), re.M)
+            text = read_text(os.path.join(d, "pnpm-workspace.yaml"))
+            block = re.search(r"^packages:[ \t]*\n((?:[ \t]*(?:-.*|#.*)?(?:\n|$))+)", text, re.M)
             return d, re.findall(r"^[ \t]*-[ \t]*['\"]?([^'\"#\s]+)", block.group(1) if block else "", re.M)
         except FileNotFoundError:
             found = (_package_json(d) or {}).get("workspaces")
@@ -358,15 +383,28 @@ def _npm_child(folder, cwd, selector, from_root):
     return bool(parent) and not child.startswith(".") and parent in (re.sub(r"/+", "/", selector.rstrip("/")), from_root)
 
 
+def _folders(root, pattern):
+    """The folders with a package.json that a pattern of the workspace names, one level after another. (glob.glob() for the whole of
+    `*/../*/../*`, or of `*/*/*` where a link leads back, can go on for ever.)"""
+    import glob
+    found = [root]
+    for part in os.path.normpath(pattern).split(os.sep) + ["package.json"]:
+        some = []
+        for d in found:
+            some += glob.glob(os.path.join(glob.escape(d), part))
+            _spend(1 + len(some) // 100)
+        found = some
+    return map(os.path.dirname, found)
+
+
 def _chosen(prog, names, cwd):
     """(folder, scripts) of the packages with these names, folders or simple patterns (names None: of all), or None when
     that can't be said for sure."""
     import fnmatch
-    import glob
     root, patterns = _workspace(cwd) or (None, ())
     if not patterns or any("**" in p for p in patterns if p[:1] != "!"):        # (`**` could mean to search node_modules)
         return None
-    found = [os.path.dirname(f) for p in patterns if p[:1] != "!" for f in glob.glob(os.path.join(glob.escape(root), p, "package.json"))]
+    found = [f for p in patterns if p[:1] != "!" for f in _folders(root, p)]
     found = sorted({os.path.normpath(f) for f in found if not any(
         fnmatch.fnmatchcase(os.path.relpath(f, root).replace(os.sep, "/"), p[1:]) for p in patterns if p[:1] == "!")})
     if len(found) > MOST_PACKAGES:
@@ -563,11 +601,12 @@ def _deno_json(folder):
     """The deno.json or deno.jsonc of a folder. Both may have comments, and a comma behind the last entry."""
     for name in ("deno.json", "deno.jsonc"):
         try:
-            with open(os.path.join(folder, name), encoding="utf-8") as f:
-                text = re.sub(r'("(?:[^"\\]|\\.)*")|//[^\n]*|/\*.*?\*/', lambda m: m.group(1) or " ", f.read(), flags=re.S)
+            # (a text or comment without an end goes on to the end of the file: else every other quote would be tried up to there)
+            text = re.sub(r'("(?:\\.|[^"])*"?)|//[^\n]*|/\*.*?(?:\*/|\Z)', lambda m: m.group(1) or " ",
+                          read_text(os.path.join(folder, name)), flags=re.S)
         except FileNotFoundError:
             continue
-        return json.loads(re.sub(r'("(?:[^"\\]|\\.)*")|,(?=\s*[}\]])', lambda m: m.group(1) or "", text))
+        return json.loads(re.sub(r'("(?:\\.|[^"])*"?)|,(?=\s*[}\]])', lambda m: m.group(1) or "", text))
     return {}
 
 
@@ -616,8 +655,7 @@ def _composer_script(args, cwd):
     """(name, its commands as one shell line) of `composer test` and `composer run test`, or None. Words behind the name go to each command."""
     args = _skip_options(_behind_run(_skip_options(args, COMPOSER)), COMPOSER)
     try:
-        with open(os.path.join(cwd, "composer.json"), encoding="utf-8") as f:
-            script = (json.load(f).get("scripts") or {}).get(args[0]) if args else None
+        script = (json.loads(read_text(os.path.join(cwd, "composer.json"))).get("scripts") or {}).get(args[0]) if args else None
     except FileNotFoundError:
         return None
     if not script:
@@ -667,6 +705,8 @@ def _around(scripts, name, cwd, depth):
 def heavy(argv, cwd, depth=0, trusted=False):
     """(label, cores, GB) when argv is a heavy command, with MAY_BE_SHORT behind it for some, else None. The label never
     quotes the arguments. trusted: it stands in a package script that _trusted() knows."""
+    if not depth:
+        _steps_left[0] = MOST_STEPS
     if (not depth and _timed(argv)) or _waits_for_somebody(argv):       # (inside a package script it only counts what runs)
         return None
     argv = unwrap(argv)

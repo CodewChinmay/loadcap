@@ -11,6 +11,7 @@ import atexit
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -231,6 +232,13 @@ def private_folder(path):
     administrators, and what a program makes that runs as administrator belongs to the administrators. After that the same user could
     not open it from an ordinary terminal. (A folder in the user's own is private there anyway.)"""
     os.makedirs(path, 0o777 if WINDOWS else 0o700, exist_ok=True)
+
+
+def start_of(path, most=1 << 20):
+    """The text at the beginning of a file that comes with a project, "" for anything but a file: a link to /dev/zero has no end, and
+    nobody may ever write to a pipe. OSError when it isn't there."""
+    with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)), encoding="utf-8", errors="replace") as f:
+        return f.read(most) if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else ""
 
 
 def newline_of(path):

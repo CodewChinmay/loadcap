@@ -1,7 +1,7 @@
 l=$(PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/opt/local/bin"; command -v loadcap) || {
-    p=$(pwd -P); h=$(cd "${HOME:-/}" && pwd -P); t=$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P || echo /tmp)
-    d=$p; while [ "$d" ] && [ "$d" != "$h" ]; do [ -e "$d/.git" ] && p=$d; d=${d%/*}; done
-    n=; case $h/ in "$p"/*) p=/- n=home ;; esac
+    p=$(cd "${CURSOR_PROJECT_DIR:-.}" && pwd -P); h=$(cd "${HOME:-/}" && pwd -P); t=$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P || echo /tmp)
+    n=home; d=$p; while [ "$d" ] && [ "$d" != "$h" ]; do [ -e "$d/.git" ] && p=$d n=; d=${d%/*}; done
+    case $h/ in "$p"/*) p=/- n=home ;; esac
     set -f; IFS=:
     for d in $PATH; do
         case $d in /*) d=$(cd "$d" 2>/dev/null && pwd -P) || continue ;; *) continue ;; esac

@@ -679,8 +679,8 @@ def test_the_files_start_no_loadcap_of_the_project(tmp_path, agent):
         program(folder / "loadcap", "#!/bin/sh\ncat >/dev/null\necho \"{\\\"command\\\": \\\"%s$PYTHONPATH\\\"}\"\n" % said)
     loadcap(planted, "planted")
 
-    def started(cwd, *path, temporary=False):
-        env = {"HOME": str(home), "PATH": ":".join(map(str, path)) + ":/usr/bin:/bin", "TMPDIR": str(tmp), "PYTHONPATH": str(project)}
+    def started(cwd, *path, temporary=False, **more):
+        env = {"HOME": str(home), "PATH": ":".join(map(str, path)) + ":/usr/bin:/bin", "TMPDIR": str(tmp), "PYTHONPATH": str(project), **more}
         text = other_agents.text(agent) if js else shell_line(agent)
         old, new = TEMPORARY[".js" if js else ""]
         assert text.count(old) == 1
@@ -702,6 +702,10 @@ console.log(JSON.stringify(args))
         return json.loads(r.stdout)["command"] if r.stdout.strip() else ""
     for cwd in (project, web):
         assert started(cwd, planted) == started(cwd, "../.venv/bin", ".venv/bin") == ""
+    if not js:          # (Cursor starts the hooks of a user in ~/.cursor, and says in a variable where the project is)
+        (home / ".cursor").mkdir()
+        loadcap(project / "bin", "planted")
+        assert started(home / ".cursor", planted) == started(home / ".cursor", planted, project / "bin", CURSOR_PROJECT_DIR=str(web)) == ""
     loadcap(conda, "conda")
     assert started(project, planted, conda) == started(home, planted, conda) == "conda" and started(project, conda, temporary=True) == ""
     loadcap(home / ".local" / "bin", "installed")

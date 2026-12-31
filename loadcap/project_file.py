@@ -97,9 +97,8 @@ def watches(cmd, cwd):
 def _watch_off(cwd):
     for name in os.listdir(cwd):
         if re.match(r"(vitest|vite)\.config\.[cm]?[jt]s$", name):
-            with open(os.path.join(cwd, name), encoding="utf-8", errors="replace") as f:
-                if WATCH_OFF.search(f.read()):
-                    return True
+            if WATCH_OFF.search(system.start_of(os.path.join(cwd, name))):
+                return True
     return False
 
 
@@ -376,8 +375,8 @@ def candidates(folder):
     asked about a command, not listed.)"""
     out, scripts = [], []
     try:
-        with open(os.path.join(folder, "package.json"), encoding="utf-8") as f:
-            scripts = [s for s in json.load(f)["scripts"] if len(s.split()) == 1 and len(s) < 60 and s.isprintable()][:50]
+        scripts = json.loads(system.start_of(os.path.join(folder, "package.json")))["scripts"]
+        scripts = [s for s in scripts if len(s.split()) == 1 and len(s) < 60 and s.isprintable()][:50]
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         pass
     for s in scripts:
