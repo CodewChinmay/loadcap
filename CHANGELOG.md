@@ -7,11 +7,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **`loadcap status` and `loadcap report` stay fast after a busy week.** Both got slower with each job that had run: with 35,000 jobs in seven days, `status` took 1.8 s on a busy Mac. Now it takes
+  0.3 s, and the dashboard's older pages, `loadcap top` and the coordinator with many waiting jobs need less, too.
+- `GET /state` lists the newest 300 ended sessions and those of the jobs, tabs, leases and events in it, not all of the last 24 hours. `GET /sessions` still has them all.
+
 ### Fixed
 
 - When the computer's clock is set back, new jobs no longer overtake those that wait, a place kept by `--max-wait` stays, and a client that is gone gives its lease back.
 - A job that asks for its place in the moment the disk fills up waits in the queue instead of running outside it.
-- `loadcap status`, `loadcap report` and the dashboard stay fast after thousands of jobs.
 
 ## [0.6.2] - 2026-12-31
 
@@ -65,11 +70,6 @@ after the upgrade and run `loadcap hook NAME --write` again. The plugin is updat
 - It also leaves less behind: no copies (`*.loadcap-backup-*`) that are the same as your file or hold only loadcap's text, and no empty folders, such as a `~/.gemini` that
   `loadcap init` then took for Gemini CLI. Copies that differ stay and are named.
 - `loadcap agents uninstall --all` deletes the files that `loadcap hook NAME --write` saved. One that you have changed, or that another version wrote, stays and is named.
-### Changed
-
-- **`loadcap status` and `loadcap report` stay fast after a busy week.** Both got slower with each job that had run: with 35,000 jobs in seven days, `status` took 1.8 s on a busy Mac. Now it takes
-  0.3 s, and the dashboard's older pages, `loadcap top` and the coordinator with many waiting jobs need less, too.
-- `GET /state` lists the newest 300 ended sessions and those of the jobs, tabs, leases and events in it, not all of the last 24 hours. `GET /sessions` still has them all.
 
 ## [0.6.1] - 2026-12-31
 
